@@ -357,12 +357,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Reverb.rfplugin",
         "plugin_id": "org.rackforge.rf-reverb",
-        "version": "0.1.3",
+        "version": "0.2.0",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-reverb/"
-            "releases/download/v0.1.3/RF-Reverb.rfplugin"
+            "releases/download/v0.2.0/RF-Reverb.rfplugin"
         ),
-        "sha256": "ce314578c723c2a20fa23819c07062ac536004f874c38ae07de3e3bc6f3d782d",
+        "sha256": "655043d7376105f37ce29a12e392fb75a454c8370675a63bb1ef69f4e86e642e",
         "required": (
             "rackforge-plugin.toml", "component.wasm", "LICENSE", "NOTICE.md",
             "metadata/runtime.json", "metadata/parameters.json", "metadata/presets.json",

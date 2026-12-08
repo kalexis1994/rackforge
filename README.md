@@ -133,7 +133,7 @@ Standard builds include:
 - **RF-Soundfonts**, a sample-based instrument with the YDP Grand Piano
   factory bank and support for importing your own libraries.
 
-Concert Grand opens in PLAY on Concert 275 with [RF-Reverb](https://github.com/kalexis1994/rackforge-plugin-rf-reverb) set to Sala cálida. Saved chains take precedence. Other bundled effects include [RF-Comp](https://github.com/kalexis1994/rackforge-plugin-rf-comp),
+Concert Grand opens in PLAY on Concert 275 with [RF-Reverb](https://github.com/kalexis1994/rackforge-plugin-rf-reverb) set to Warm Hall. Saved chains take precedence. Other bundled effects include [RF-Comp](https://github.com/kalexis1994/rackforge-plugin-rf-comp),
 [RF-EQ](https://github.com/kalexis1994/rackforge-plugin-rf-eq) and
 [RF-Limiter](https://github.com/kalexis1994/rackforge-plugin-rf-limiter)
 

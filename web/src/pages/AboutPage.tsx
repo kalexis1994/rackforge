@@ -50,6 +50,7 @@ const INCLUDED_PLUGINS: Array<{ name: string; kind: "instrument" | "effect"; abo
   { name: "RF-106", kind: "instrument", about: "A six-voice analog polysynth with its lush stereo chorus and 128 factory programs." },
   { name: "RF-5", kind: "instrument", about: "A five-voice analog polysynth: two oscillators a voice, hard sync and a four-pole filter." },
   { name: "RF-Comp", kind: "effect", about: "A stereo compressor with a soft knee, parallel mix and live gain-reduction meters." },
+  { name: "RF-Reverb", kind: "effect", about: "Stereo room reflections and decay, from a close studio to warm and bright halls." },
   { name: "RF-EQ", kind: "effect", about: "An eight-band parametric equaliser with high- and low-pass filters and shelves." },
   { name: "RF-Limiter", kind: "effect", about: "A true-peak limiter that holds the output under its ceiling, whatever reaches it." },
 ];

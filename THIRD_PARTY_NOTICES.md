@@ -23,6 +23,7 @@ software component separate from RackForge. The pinned versions are listed in
 | `RF-Limiter.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-limiter> | GPL-3.0-only |
 | `RF-EQ.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-eq> | GPL-3.0-only |
 | `RF-Comp.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-comp> | GPL-3.0-only |
+| `RF-Reverb.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-reverb> | GPL-2.0-or-later |
 
 RF-Tines is redistributed by permission of the copyright holder and is not
 covered by RackForge's own license.

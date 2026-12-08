@@ -27,12 +27,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Concert-Grand.rfplugin",
         "plugin_id": "org.rackforge.concert-grand",
-        "version": "0.171.42",
+        "version": "0.171.43",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-concert-grand/"
-            "releases/download/v0.171.42/RF-Concert-Grand.rfplugin"
+            "releases/download/v0.171.43/RF-Concert-Grand.rfplugin"
         ),
-        "sha256": "0f8a1d54b3070ed2c5ddb15014a9897023a4970dbc8a4de0fa31e181c7669169",
+        "sha256": "84627ffd22ee69f7067493fd29330f8252cc3616b0e35c4715b6ad59ef514e7a",
         # The startup instrument is carried separately by native hosts.
         # Its source and release lifecycle are owned by the plugin repository.
         "default": True,
@@ -346,6 +346,21 @@ OFFICIAL_PLUGINS = (
             "branding/splash.png",
             "web/play.html",
             "web/play.js",
+        ),
+    },
+    {
+        "filename": "RF-Reverb.rfplugin",
+        "plugin_id": "org.rackforge.rf-reverb",
+        "version": "0.1.0",
+        "url": (
+            "https://github.com/kalexis1994/rackforge-plugin-rf-reverb/"
+            "releases/download/v0.1.0/RF-Reverb.rfplugin"
+        ),
+        "sha256": "53dafe137810dff80240b9f125ddc875db50c23d86a1532c4353f915db832206",
+        "required": (
+            "rackforge-plugin.toml", "component.wasm", "LICENSE", "NOTICE.md",
+            "metadata/runtime.json", "metadata/parameters.json", "metadata/presets.json",
+            "branding/icon.png", "branding/banner.png", "branding/splash.png",
         ),
     },
     {

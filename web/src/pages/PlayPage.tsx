@@ -178,10 +178,16 @@ export function PlayPage({
       installedPlugins, snapshot.instances);
     if (initial) {
       openingAttempt.current = key;
-      handleChainChange(initial);
+      void dispatchCommandAwait({
+        type: "set_play_chain",
+        instrument_id: initial.instrument_id,
+        effects: initial.effects,
+      }).catch(() => {
+        openingAttempt.current = null;
+      });
     }
   }, [snapshot, pluginCatalog.status, activeDescriptor, activeInstanceId, installedPlugins,
-    pendingChain, handleChainChange]);
+    pendingChain]);
   const handleSurfaceInfo = useCallback(
     (info: { label: string; value: string } | null) => {
       if (!activeInstanceId) return;

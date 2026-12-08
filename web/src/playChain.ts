@@ -190,4 +190,21 @@ export function withSuggestedEffects(
   }, chain);
 }
 
+/** A recorded chain, including an empty one, belongs to the player. */
+export function openingPianoChain(
+  instrument: PluginWebDescriptor,
+  instrumentId: string,
+  chains: PlayChain[] | undefined,
+  plugins: PluginWebDescriptor[],
+  instances: PluginInstance[],
+): PlayChain | null {
+  if (instrument.plugin_id !== "org.rackforge.concert-grand"
+    || chains?.some((chain) => chain.instrument_id === instrumentId)) return null;
+  const room = instrument.suggested_chain?.find((entry) => entry.plugin === "org.rackforge.rf-reverb");
+  if (!room || !effectPlugins(plugins, instances).some((effect) => effect.plugin_id === room.plugin)) {
+    return null;
+  }
+  return withEffect(emptyChain(instrumentId), room.plugin, room.preset);
+}
+
 export type { PlayChainEffect };

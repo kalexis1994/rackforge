@@ -323,13 +323,13 @@ const instanceId = snapshot.snapshot.active_instance_id;
  */
 function probePlayChain() {
   const catalog = JSON.parse(readResponse(host.rf_plugin_catalog())).catalog ?? [];
-  const effect = catalog.find((plugin) => plugin.kind === "effect");
+  const effect = catalog.find((plugin) => plugin.plugin_id === "org.rackforge.rf-reverb" && plugin.kind === "effect");
   check("an effect plugin is loaded", Boolean(effect), "the catalog holds no effect");
   if (effect) {
     const applied = dispatch({
       type: "set_play_chain",
       instrument_id: instanceId,
-      effects: [{ id: "fx-1", plugin_id: effect.plugin_id, enabled: true }],
+      effects: [{ id: "fx-1", plugin_id: effect.plugin_id, program_id: "sala_calida", enabled: true }],
     });
     check(
       "PLAY takes a chain of effects",
@@ -340,6 +340,9 @@ function probePlayChain() {
       op: "plugin_parameters",
       instance_id: `${instanceId}.fx.fx-1`,
     });
+    const room = request({ op: "snapshot" }).snapshot?.play_chains
+      ?.find((chain) => chain.instrument_id === instanceId)?.effects?.[0];
+    check("warm hall is enabled on the piano", room?.enabled && room.program_id === "sala_calida");
     check(
       "the effect in the chain has its own parameters",
       parameters.status === "plugin_parameters" && (parameters.values?.length ?? 0) > 0,
@@ -376,8 +379,8 @@ function probePlayChain() {
     }
   
     // The instrument's own suggestion reaches the drawer through the catalog.
-    const instrument = catalog.find((plugin) => plugin.kind === "instrument"
-      && (plugin.suggested_chain?.length ?? 0) > 0);
+    const instrument = catalog.find((plugin) => plugin.plugin_id === "org.rackforge.concert-grand"
+      && plugin.suggested_chain?.some((entry) => entry.plugin === effect.plugin_id && entry.preset === "sala_calida"));
     check(
       "an instrument's suggested chain reaches the catalog",
       Boolean(instrument),

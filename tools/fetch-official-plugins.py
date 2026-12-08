@@ -349,6 +349,21 @@ OFFICIAL_PLUGINS = (
         ),
     },
     {
+        "filename": "RF-Reverb.rfplugin",
+        "plugin_id": "org.rackforge.rf-reverb",
+        "version": "0.1.0",
+        "url": (
+            "https://github.com/kalexis1994/rackforge-plugin-rf-reverb/"
+            "releases/download/v0.1.0/RF-Reverb.rfplugin"
+        ),
+        "sha256": "53dafe137810dff80240b9f125ddc875db50c23d86a1532c4353f915db832206",
+        "required": (
+            "rackforge-plugin.toml", "component.wasm", "LICENSE", "NOTICE.md",
+            "metadata/runtime.json", "metadata/parameters.json", "metadata/presets.json",
+            "branding/icon.png", "branding/banner.png", "branding/splash.png",
+        ),
+    },
+    {
         "filename": "RF-Comp.rfplugin",
         "plugin_id": "org.rackforge.rf-comp",
         "version": "0.2.1",

@@ -302,6 +302,7 @@
 const WORKLET_B64 = "__WORKLET_B64__";
 const WASM_B64 = "__WASM_B64__";
 const FILES_B64 = __FILES_JSON__;
+const pianoChain = __PIANO_CHAIN__;
 
 function decode(b64) {
   const text = atob(b64);
@@ -386,6 +387,15 @@ async function boot() {
       (candidate) => candidate.instance_id === snapshot.snapshot.active_instance_id,
     ) ?? snapshot.snapshot.instances[0];
     instanceId = instance.instance_id;
+    if (pianoChain.length && !snapshot.snapshot.play_chains?.some(chain => chain.instrument_id === instanceId)) {
+      const applied = await dispatch({
+        type: "set_play_chain", instrument_id: instanceId,
+        effects: pianoChain.map((entry, index) => ({
+          id: "fx-" + (index + 1), plugin_id: entry.plugin, program_id: entry.preset, enabled: true,
+        })),
+      });
+      if (applied.status !== "command_applied") throw new Error(applied.message ?? "No se pudo cargar la sala");
+    }
 
     buildPresets(instance);
     await buildParams();

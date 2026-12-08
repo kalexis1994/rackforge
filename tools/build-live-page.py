@@ -21,6 +21,7 @@ import glob
 import json
 import pathlib
 import sys
+import tomllib
 
 
 def main() -> int:
@@ -40,10 +41,17 @@ def main() -> int:
         print("no demo assets; run tools/build-web-demo.sh first", file=sys.stderr)
         return 2
 
+    manifest = tomllib.loads((package / "rackforge-plugin.toml").read_text(encoding="utf-8"))
+    chain = manifest.get("suggested_chain", [])
+    packages = [package, *(package.parent / entry["plugin"] for entry in chain)]
+    for folder in packages:
+        if not (folder / "component.wasm").is_file():
+            raise SystemExit(f"Missing playable package: {folder}")
     files = {
-        "plugins/concert-grand/" + path.relative_to(package).as_posix():
+        "plugins/" + path.relative_to(package.parent).as_posix():
             base64.b64encode(path.read_bytes()).decode()
-        for path in sorted(package.rglob("*"))
+        for folder in packages
+        for path in sorted(folder.rglob("*"))
         if path.is_file()
     }
     page = (root / "tools/live-page/template.html").read_text()
@@ -53,6 +61,7 @@ def main() -> int:
     )
     page = page.replace("__WASM_B64__", base64.b64encode(host.read_bytes()).decode())
     page = page.replace("__FILES_JSON__", json.dumps(files))
+    page = page.replace("__PIANO_CHAIN__", json.dumps(chain))
 
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(page)

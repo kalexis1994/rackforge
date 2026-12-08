@@ -8332,7 +8332,7 @@ fn prune_play_chains(
             });
             chain
         })
-        .filter(|chain| !chain.effects.is_empty() && chain.validate().is_ok())
+        .filter(|chain| chain.validate().is_ok())
         .collect()
 }
 

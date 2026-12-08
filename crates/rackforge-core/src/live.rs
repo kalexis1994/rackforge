@@ -1446,7 +1446,7 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
         .unwrap_or_else(|| primary_instance_id.clone());
     // The chains the checkpoint kept, less any instrument or effect that
     // is no longer here: a plugin removed since is left out of its chain,
-    // and a chain with nothing left in it is forgotten.
+    // and an empty chain preserves the choice to play dry.
     let persisted_play_chains: Vec<PlayChainState> = checkpoint
         .as_ref()
         .and_then(|store| match store.play_chains(&session_id) {
@@ -1469,7 +1469,7 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
                 .retain(|effect| plugins.contains_key(&effect.plugin_id));
             chain
         })
-        .filter(|chain| !chain.effects.is_empty() && chain.validate().is_ok())
+        .filter(|chain| chain.validate().is_ok())
         .collect();
     let session = SessionState {
         schema_version: SESSION_SCHEMA_VERSION,

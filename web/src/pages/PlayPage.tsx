@@ -9,7 +9,7 @@ import { RfLoader } from "../components/RfLoader";
 import { PluginPickerModal } from "../dialogs/PluginPickerModal";
 import { PresetModal } from "../dialogs/PresetModal";
 import { dispatchCommandAwait } from "../gateway";
-import { type PlayChain, chainOf, sameChain } from "../playChain";
+import { type PlayChain, chainOf, openingPianoChain, sameChain } from "../playChain";
 import { usePluginCatalog } from "../pluginCatalog";
 import { formatPluginVersion } from "../pluginPresentation";
 import { type SessionSnapshot } from "../types";
@@ -165,6 +165,23 @@ export function PlayPage({
     },
     [snapshotRevision],
   );
+  const openingAttempt = useRef<string | null>(null);
+  useEffect(() => {
+    if (snapshot?.active_mode !== "play" || pluginCatalog.status !== "ready"
+      || !activeDescriptor || !activeInstanceId || activeInstanceId !== snapshot.active_instance_id) {
+      openingAttempt.current = null;
+      return;
+    }
+    const key = JSON.stringify([activeInstanceId, activeDescriptor.plugin_id]);
+    if (openingAttempt.current === key || pendingChain) return;
+    const initial = openingPianoChain(activeDescriptor, activeInstanceId, snapshot.play_chains,
+      installedPlugins, snapshot.instances);
+    if (initial) {
+      openingAttempt.current = key;
+      handleChainChange(initial);
+    }
+  }, [snapshot, pluginCatalog.status, activeDescriptor, activeInstanceId, installedPlugins,
+    pendingChain, handleChainChange]);
   const handleSurfaceInfo = useCallback(
     (info: { label: string; value: string } | null) => {
       if (!activeInstanceId) return;

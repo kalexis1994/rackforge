@@ -5,6 +5,7 @@ import {
   effectPlugins,
   emptyChain,
   isAddableSuggestion,
+  openingPianoChain,
   sameChain,
   suggestedEffects,
   withEffect,
@@ -43,6 +44,20 @@ function instance(pluginId: string): PluginInstance {
     sounds: [],
   } as unknown as PluginInstance;
 }
+
+it("opens Concert Grand with warm hall only on an undecided chain", () => {
+  const room = descriptor("org.rackforge.rf-reverb", "effect");
+  const piano = { ...descriptor("org.rackforge.concert-grand", "instrument"),
+    suggested_chain: [{ plugin: room.plugin_id, preset: "sala_calida" }] };
+  const available = [instance(room.plugin_id)];
+  const start = (chains: ReturnType<typeof emptyChain>[]) =>
+    openingPianoChain(piano, "piano", chains, [room], available);
+  const expected = withEffect(emptyChain("piano"), room.plugin_id, "sala_calida");
+  expect(start([])).toEqual(expected);
+  expect(start([expected])).toBeNull();
+  expect(start([emptyChain("piano")])).toBeNull();
+  expect(openingPianoChain(piano, "piano", [], [], [])).toBeNull();
+});
 
 describe("the PLAY chain", () => {
   it("appends effects under ids no other effect holds", () => {

@@ -27,12 +27,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Concert-Grand.rfplugin",
         "plugin_id": "org.rackforge.concert-grand",
-        "version": "0.171.41",
+        "version": "0.171.42",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-concert-grand/"
-            "releases/download/v0.171.41/RF-Concert-Grand.rfplugin"
+            "releases/download/v0.171.42/RF-Concert-Grand.rfplugin"
         ),
-        "sha256": "d733bffc95a6eee50528bd6d11a63dcec6e407ed0a2da4484cc463c9baef7b28",
+        "sha256": "0f8a1d54b3070ed2c5ddb15014a9897023a4970dbc8a4de0fa31e181c7669169",
         # The startup instrument is carried separately by native hosts.
         # Its source and release lifecycle are owned by the plugin repository.
         "default": True,

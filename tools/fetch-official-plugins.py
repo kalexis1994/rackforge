@@ -303,12 +303,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Limiter.rfplugin",
         "plugin_id": "org.rackforge.rf-limiter",
-        "version": "0.2.1",
+        "version": "0.2.3",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-limiter/"
-            "releases/download/v0.2.1/RF-Limiter.rfplugin"
+            "releases/download/v0.2.3/RF-Limiter.rfplugin"
         ),
-        "sha256": "6a897c0b102071358fde3bcfb854c75d1616ed27f80ec4a63c6effa08f3c1b38",
+        "sha256": "a39305d19afad8245ccbb03fd6704c2f02ff4945d1ee2b252ed71fe1dddebfe7",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -322,17 +322,20 @@ OFFICIAL_PLUGINS = (
             "branding/splash.png",
             "web/play.html",
             "web/play.js",
+            "web/room-art.webp",
+            "web/type.css", "web/fonts/BarlowSemiCondensed-Medium.ttf",
+            "web/fonts/BarlowSemiCondensed-SemiBold.ttf", "web/fonts/OFL-BarlowSemiCondensed.txt",
         ),
     },
     {
         "filename": "RF-EQ.rfplugin",
         "plugin_id": "org.rackforge.rf-eq",
-        "version": "0.2.1",
+        "version": "0.2.3",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-eq/"
-            "releases/download/v0.2.1/RF-EQ.rfplugin"
+            "releases/download/v0.2.3/RF-EQ.rfplugin"
         ),
-        "sha256": "0e685ff712255f397f60c263fa8d51450a74d370bbe9a1ba5bd6728cc7541231",
+        "sha256": "552a82f99c0c8dae71ae5836a985aef7783bcc600391379e074060ad58467c64",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -346,32 +349,38 @@ OFFICIAL_PLUGINS = (
             "branding/splash.png",
             "web/play.html",
             "web/play.js",
+            "web/room-art.webp",
+            "web/type.css", "web/fonts/BarlowSemiCondensed-Medium.ttf",
+            "web/fonts/BarlowSemiCondensed-SemiBold.ttf", "web/fonts/OFL-BarlowSemiCondensed.txt",
         ),
     },
     {
         "filename": "RF-Reverb.rfplugin",
         "plugin_id": "org.rackforge.rf-reverb",
-        "version": "0.1.0",
+        "version": "0.1.3",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-reverb/"
-            "releases/download/v0.1.0/RF-Reverb.rfplugin"
+            "releases/download/v0.1.3/RF-Reverb.rfplugin"
         ),
-        "sha256": "53dafe137810dff80240b9f125ddc875db50c23d86a1532c4353f915db832206",
+        "sha256": "ce314578c723c2a20fa23819c07062ac536004f874c38ae07de3e3bc6f3d782d",
         "required": (
             "rackforge-plugin.toml", "component.wasm", "LICENSE", "NOTICE.md",
             "metadata/runtime.json", "metadata/parameters.json", "metadata/presets.json",
             "branding/icon.png", "branding/banner.png", "branding/splash.png",
+            "web/play.html", "web/play.js", "web/play.css", "web/room-art.webp",
+            "web/type.css", "web/fonts/BarlowSemiCondensed-Medium.ttf",
+            "web/fonts/BarlowSemiCondensed-SemiBold.ttf", "web/fonts/OFL-BarlowSemiCondensed.txt",
         ),
     },
     {
         "filename": "RF-Comp.rfplugin",
         "plugin_id": "org.rackforge.rf-comp",
-        "version": "0.2.1",
+        "version": "0.2.3",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-comp/"
-            "releases/download/v0.2.1/RF-Comp.rfplugin"
+            "releases/download/v0.2.3/RF-Comp.rfplugin"
         ),
-        "sha256": "b0cb348660111bdfcc6600feed409da025f789ee25c4e9b5efe925fd5ffbc439",
+        "sha256": "d19e6862b1d4cfce4e7d60d2c1c38e7030288ee964b38abb9ef195b4f6722550",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -385,6 +394,9 @@ OFFICIAL_PLUGINS = (
             "branding/splash.png",
             "web/play.html",
             "web/play.js",
+            "web/room-art.webp",
+            "web/type.css", "web/fonts/BarlowSemiCondensed-Medium.ttf",
+            "web/fonts/BarlowSemiCondensed-SemiBold.ttf", "web/fonts/OFL-BarlowSemiCondensed.txt",
         ),
     },
 )

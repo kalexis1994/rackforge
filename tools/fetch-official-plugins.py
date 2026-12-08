@@ -303,12 +303,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Limiter.rfplugin",
         "plugin_id": "org.rackforge.rf-limiter",
-        "version": "0.2.1",
+        "version": "0.2.2",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-limiter/"
-            "releases/download/v0.2.1/RF-Limiter.rfplugin"
+            "releases/download/v0.2.2/RF-Limiter.rfplugin"
         ),
-        "sha256": "6a897c0b102071358fde3bcfb854c75d1616ed27f80ec4a63c6effa08f3c1b38",
+        "sha256": "35c1d299835cbe2cfb8450064830498988e22ee8ab7c6937b89fc5fe7dd88756",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -322,17 +322,18 @@ OFFICIAL_PLUGINS = (
             "branding/splash.png",
             "web/play.html",
             "web/play.js",
+            "web/room-art.webp",
         ),
     },
     {
         "filename": "RF-EQ.rfplugin",
         "plugin_id": "org.rackforge.rf-eq",
-        "version": "0.2.1",
+        "version": "0.2.2",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-eq/"
-            "releases/download/v0.2.1/RF-EQ.rfplugin"
+            "releases/download/v0.2.2/RF-EQ.rfplugin"
         ),
-        "sha256": "0e685ff712255f397f60c263fa8d51450a74d370bbe9a1ba5bd6728cc7541231",
+        "sha256": "9c9044ea0729dc2eefc830e6cce24f34b9dd8b68a1ef677f60802f9509f4ce3f",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -346,32 +347,34 @@ OFFICIAL_PLUGINS = (
             "branding/splash.png",
             "web/play.html",
             "web/play.js",
+            "web/room-art.webp",
         ),
     },
     {
         "filename": "RF-Reverb.rfplugin",
         "plugin_id": "org.rackforge.rf-reverb",
-        "version": "0.1.0",
+        "version": "0.1.2",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-reverb/"
-            "releases/download/v0.1.0/RF-Reverb.rfplugin"
+            "releases/download/v0.1.2/RF-Reverb.rfplugin"
         ),
-        "sha256": "53dafe137810dff80240b9f125ddc875db50c23d86a1532c4353f915db832206",
+        "sha256": "0cc89597fba3f44deb2b3cd54375750f8e4989e4cb0e398c2ed3ae249357eb7e",
         "required": (
             "rackforge-plugin.toml", "component.wasm", "LICENSE", "NOTICE.md",
             "metadata/runtime.json", "metadata/parameters.json", "metadata/presets.json",
             "branding/icon.png", "branding/banner.png", "branding/splash.png",
+            "web/play.html", "web/play.js", "web/play.css", "web/room-art.webp",
         ),
     },
     {
         "filename": "RF-Comp.rfplugin",
         "plugin_id": "org.rackforge.rf-comp",
-        "version": "0.2.1",
+        "version": "0.2.2",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-comp/"
-            "releases/download/v0.2.1/RF-Comp.rfplugin"
+            "releases/download/v0.2.2/RF-Comp.rfplugin"
         ),
-        "sha256": "b0cb348660111bdfcc6600feed409da025f789ee25c4e9b5efe925fd5ffbc439",
+        "sha256": "4b79aeef0b8a75e69f9043fd1a3700371e7fdb859f26fe11b2f74e46c144d273",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -385,6 +388,7 @@ OFFICIAL_PLUGINS = (
             "branding/splash.png",
             "web/play.html",
             "web/play.js",
+            "web/room-art.webp",
         ),
     },
 )

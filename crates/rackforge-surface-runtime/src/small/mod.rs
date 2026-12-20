@@ -14,6 +14,8 @@ mod instrument_tests;
 mod interaction_tests;
 mod keys;
 mod live;
+mod loading;
+mod modal;
 mod output;
 mod pickup_example;
 mod pixels;
@@ -21,6 +23,9 @@ mod program;
 mod projection;
 mod rack;
 mod retained;
+mod status;
+#[cfg(test)]
+mod status_tests;
 mod synthesis;
 #[cfg(test)]
 mod synthesis_tests;
@@ -34,6 +39,8 @@ pub use editor::TextField;
 pub use gallery::ComponentGallery;
 pub use header::{ControlFeedback, Section};
 pub use keys::SoftKey;
+pub use loading::Loading;
+pub use modal::{Modal, Severity};
 pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
 pub use retained::{Change, RetainedSurface};
 pub use synthesis::{Envelope, Stage, Waveform};
@@ -60,6 +67,8 @@ pub enum Body {
     },
     Controls(ControlPanel),
     Text(TextField),
+    Modal(Modal),
+    Loading(Loading),
     Message {
         first: String,
         second: String,
@@ -166,8 +175,13 @@ impl SmallScreen {
             }
             Body::Controls(panel) => panel.description(),
             Body::Text(field) => field.description(),
+            Body::Modal(modal) => modal.description(),
+            Body::Loading(loading) => format!("{}  {}", loading.label, loading.detail),
             Body::Message { first, second } => format!("{first}  {second}"),
         };
+        if matches!(self.body, Body::Modal(_) | Body::Loading(_)) {
+            return format!("{}  {}", self.title, body.trim());
+        }
         let context = self
             .feedback
             .as_ref()

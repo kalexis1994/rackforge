@@ -22,9 +22,18 @@ enum Example {
     Name,
     Password,
     Pickup,
+    Status(StatusExample),
     Velocity,
     Split,
     Slot(SlotField),
+}
+
+#[derive(Clone, Copy)]
+enum StatusExample {
+    Unsaved,
+    Delete,
+    Retry,
+    Spinner,
 }
 
 /// Indices in the host's RACK_SLOT_EDITOR_ITEMS.
@@ -36,7 +45,7 @@ enum SlotField {
     Pan = 9,
 }
 
-const EXAMPLES: [(&str, Example); 12] = [
+const EXAMPLES: [(&str, Example); 16] = [
     ("Studio", Example::Studio),
     ("Velocity", Example::Velocity),
     ("Low key", Example::Slot(SlotField::LowKey)),
@@ -49,6 +58,10 @@ const EXAMPLES: [(&str, Example); 12] = [
     ("Text", Example::Name),
     ("Password", Example::Password),
     ("Pickup", Example::Pickup),
+    ("Unsaved", Example::Status(StatusExample::Unsaved)),
+    ("Delete", Example::Status(StatusExample::Delete)),
+    ("Error", Example::Status(StatusExample::Retry)),
+    ("Spinner", Example::Status(StatusExample::Spinner)),
 ];
 
 const LEVELS: [f64; 4] = [-12.0, -2.0, -38.0, -24.0];
@@ -89,6 +102,10 @@ impl ComponentGallery {
         }
         if !self.browsing {
             match EXAMPLES[self.selected].1 {
+                Example::Status(_) => {
+                    self.navigate_status(input);
+                    return;
+                }
                 Example::Name | Example::Password => {
                     self.menu.apply_input(input);
                     self.menu.take_command();
@@ -178,6 +195,24 @@ impl ComponentGallery {
             Example::Pickup => {
                 self.pickup = Default::default();
             }
+            Example::Status(status) => match status {
+                StatusExample::Unsaved => {
+                    menu.performance_confirm = crate::performance_confirmation();
+                    menu.page = Page::PerformanceUnsaved;
+                }
+                StatusExample::Delete => {
+                    menu.performance_confirm = crate::delete_confirmation();
+                    menu.page = Page::PerformanceDelete;
+                }
+                StatusExample::Retry | StatusExample::Spinner => {
+                    menu.page = Page::SystemUpdate;
+                    menu.software.phase = if matches!(status, StatusExample::Retry) {
+                        crate::UpdatePhase::Failed
+                    } else {
+                        crate::UpdatePhase::Checking
+                    };
+                }
+            },
             Example::Velocity => menu.page = Page::MidiVelocityPoints,
             Example::Slot(_) | Example::Split => {
                 menu.performance_child_editor_index = match example {
@@ -187,6 +222,33 @@ impl ComponentGallery {
                 menu.page = Page::ConfigRackSlotEditor;
                 menu.apply_input(Input::EncoderPress);
             }
+        }
+    }
+
+    /// Exercise the host's choice navigation, but resolve the selection
+    /// locally so neither the sample rack nor any real data can be deleted.
+    fn navigate_status(&mut self, input: Input) {
+        match input.default_navigation() {
+            Some(Action::Back) => self.browsing = true,
+            Some(Action::Select) => {
+                let message = match (self.menu.page, self.menu.performance_confirm.selected()) {
+                    (Page::SystemUpdate, _) => {
+                        self.menu.software.phase = crate::UpdatePhase::Checking;
+                        return;
+                    }
+                    (Page::PerformanceUnsaved, 0) => "CHANGES SAVED",
+                    (Page::PerformanceUnsaved, _) => "CHANGES DISCARDED",
+                    (Page::PerformanceDelete, 0) => "ITEM DELETED",
+                    _ => {
+                        self.browsing = true;
+                        return;
+                    }
+                };
+                self.menu.performance_result = Some((true, message.into()));
+                self.menu.page = Page::PerformanceResult;
+            }
+            Some(Action::Previous | Action::Next) => self.menu.apply_input(input),
+            None => {}
         }
     }
 
@@ -204,9 +266,11 @@ impl ComponentGallery {
                     Example::Studio => "6".into(),
                     Example::Envelope => "ADSR".into(),
                     Example::Waveform => "OSC".into(),
-                    Example::Name | Example::Password | Example::Pickup | Example::Velocity => {
-                        "".into()
-                    }
+                    Example::Status(_)
+                    | Example::Name
+                    | Example::Password
+                    | Example::Pickup
+                    | Example::Velocity => "".into(),
                     Example::Split => crate::midi_note_name(self.menu.keyboard_split_key()),
                     Example::Slot(field) => self
                         .menu
@@ -223,7 +287,7 @@ impl ComponentGallery {
     }
 }
 
-fn example_rack() -> RackDefinition {
+pub(super) fn example_rack() -> RackDefinition {
     RackDefinition {
         schema_version: PERFORMANCE_SCHEMA_VERSION,
         id: RackId::new("preview.rack").unwrap(),

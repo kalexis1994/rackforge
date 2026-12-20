@@ -5,6 +5,12 @@ use super::Role;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SoftKey {
     Confirm,
+    Save,
+    Discard,
+    Delete,
+    Cancel,
+    Install,
+    Retry,
     Previous,
     Next,
     Back,
@@ -29,6 +35,12 @@ impl SoftKey {
     pub fn label(self) -> &'static str {
         match self {
             Self::Confirm => "OK",
+            Self::Save => "SAVE",
+            Self::Discard => "DISCARD",
+            Self::Delete => "DELETE",
+            Self::Cancel => "CANCEL",
+            Self::Install => "INSTALL",
+            Self::Retry => "RETRY",
             Self::Previous => "PREV",
             Self::Next => "NEXT",
             Self::Back => "BACK",
@@ -45,7 +57,10 @@ impl SoftKey {
 
     pub fn accent(self) -> Role {
         match self {
-            Self::Confirm | Self::Done => Role::Active,
+            Self::Confirm | Self::Done | Self::Save => Role::Active,
+            Self::Delete | Self::Discard => Role::Peak,
+            Self::Retry | Self::Install => Role::Value,
+            Self::Cancel => Role::Brand,
             Self::Edit => Role::Edit,
             Self::Trigger => Role::Peak,
             Self::Previous | Self::Next => Role::Brand,
@@ -59,6 +74,10 @@ impl SoftKey {
     pub(super) fn icon(self) -> [u8; 7] {
         match self {
             Self::Done | Self::Confirm => [0, 1, 3, 70, 108, 56, 16],
+            Self::Save => [126, 82, 82, 127, 65, 93, 127],
+            Self::Delete => [28, 127, 34, 42, 42, 34, 62],
+            Self::Discard | Self::Cancel => [65, 34, 20, 8, 20, 34, 65],
+            Self::Install => [8, 8, 42, 28, 8, 65, 127],
             Self::Previous => [4, 12, 24, 48, 24, 12, 4],
             Self::Next => [16, 24, 12, 6, 12, 24, 16],
             Self::Back => [0, 16, 49, 127, 48, 16, 0],
@@ -67,7 +86,7 @@ impl SoftKey {
             Self::Decrease => [0, 0, 0, 127, 0, 0, 0],
             Self::Increase => [8, 8, 8, 127, 8, 8, 8],
             Self::Undo => [16, 48, 126, 49, 17, 1, 30],
-            Self::Reset => [28, 98, 65, 113, 1, 34, 28],
+            Self::Reset | Self::Retry => [28, 98, 65, 113, 1, 34, 28],
             Self::Unavailable => [28, 34, 34, 127, 119, 119, 127],
         }
     }

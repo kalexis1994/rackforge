@@ -16,6 +16,9 @@ describe("SMALL LCD transport", () => {
       };
       const frame = decodeFrame(data, data);
       expect(frame.lights).toEqual(lights);
+      expect(frame.animated).toBe(false);
+      expect(decodeFrame({ ...data, animated: true }, data).animated).toBe(true);
+      expect(() => decodeFrame({ ...data, animated: "yes" }, data)).toThrow();
       expect(() => decodeFrame({ ...data, lights: [[0, 0, 256], ...lights.slice(1)] }, data)).toThrow();
       expect(() => decodeFrame({ ...data, lights: lights.slice(1) }, data)).toThrow();
       const buffer = new Uint8ClampedArray(size.width * size.height * 4);

@@ -3,6 +3,8 @@ use super::{Artwork, Body, Role, SmallScreen, Viewport, font, viewport::Layout};
 mod editor;
 mod footer;
 mod header;
+mod loading;
+mod modal;
 mod panel;
 mod widgets;
 
@@ -88,6 +90,8 @@ impl SmallScreen {
                     lcd.fill(lcd.grid.width - 2, start, 2, length);
                 }
             }
+            Body::Modal(modal) => lcd.modal(&self.title, modal),
+            Body::Loading(loading) => lcd.loading(&self.title, loading, self.keys[3].enabled()),
             Body::Text(field) => lcd.text_field(&self.title, field),
             Body::Controls(panel) => lcd.panel(&self.title, panel),
             Body::Message { first, second } => {
@@ -99,10 +103,15 @@ impl SmallScreen {
                 lcd.centered(lcd.grid.top + 7 + gap * 2, second.trim(), 1);
             }
         }
-        if let Some(feedback) = &self.feedback {
+        if let Some(feedback) = &self.feedback
+            && !matches!(self.body, Body::Modal(_) | Body::Loading(_))
+        {
             lcd.control_header(feedback);
         }
-        lcd.footer(self.keys);
+        lcd.footer(
+            self.keys,
+            matches!(self.body, Body::Modal(_) | Body::Loading(_)),
+        );
         Artwork {
             viewport: self.viewport,
             roles: lcd.roles,

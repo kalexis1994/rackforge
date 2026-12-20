@@ -10,8 +10,7 @@ impl Menu {
     }
     pub fn render_small_for(&self, viewport: Viewport) -> SmallScreen {
         let mut screen = self.small_page(viewport).unwrap_or_else(|| {
-            // Preserve the original handling of busy states, confirmations,
-            // empty collections and less common settings.
+            // Preserve the original handling of empty collections and less common settings.
             let screen = self.render();
             SmallScreen {
                 section: Default::default(),
@@ -25,11 +24,7 @@ impl Menu {
                     first: screen.line_1,
                     second: screen.line_2,
                 },
-                keys: if self.is_plugin_loading() {
-                    [super::SoftKey::Unavailable; 4]
-                } else {
-                    super::SoftKey::BROWSE
-                },
+                keys: super::SoftKey::BROWSE,
             }
         });
         screen.section = super::Section::for_page(self.page);
@@ -37,8 +32,8 @@ impl Menu {
     }
 
     fn small_page(&self, viewport: Viewport) -> Option<SmallScreen> {
-        if self.is_plugin_loading() {
-            return None;
+        if let Some(screen) = self.small_status(viewport) {
+            return Some(screen);
         }
 
         match self.page {

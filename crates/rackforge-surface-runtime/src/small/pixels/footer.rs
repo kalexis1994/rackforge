@@ -2,12 +2,15 @@ use super::{Area, Canvas, Role};
 use crate::small::SoftKey;
 
 impl Canvas {
-    pub(super) fn footer(&mut self, keys: [SoftKey; 4]) {
+    pub(super) fn footer(&mut self, keys: [SoftKey; 4], hide_inactive: bool) {
         let top = self.grid.top + self.grid.body;
         let height = self.grid.height - top;
         let top_gap = usize::from(height > 9);
         let gutter = if self.grid.width >= 192 { 2 } else { 1 };
         for (index, key) in keys.into_iter().enumerate() {
+            if hide_inactive && !key.enabled() {
+                continue;
+            }
             let left = index * self.grid.width / 4;
             let width = (index + 1) * self.grid.width / 4 - left;
             let area = Area {
@@ -42,10 +45,9 @@ impl Canvas {
             }
         }
 
-        let label = if key == SoftKey::Reset && width < 32 {
-            "RST"
-        } else {
-            key.label()
+        let label = match key {
+            SoftKey::Reset if width < 32 => "RST",
+            _ => key.label(),
         };
         let icon_only = matches!(
             key,
@@ -53,7 +55,19 @@ impl Canvas {
         );
         let full_width = label.len() * 6 + 9;
         let compact_width = label.len() * 4 + 8 + usize::from(label.contains('N'));
-        let (used, compact) = if icon_only || width < compact_width + 4 {
+        let text_width = compact_width - 9;
+        let label_only = matches!(
+            key,
+            SoftKey::Delete
+                | SoftKey::Discard
+                | SoftKey::Cancel
+                | SoftKey::Install
+                | SoftKey::Retry
+        ) && width < compact_width + 4
+            && width >= text_width + 2;
+        let (used, compact) = if label_only {
+            (text_width, true)
+        } else if icon_only || width < compact_width + 4 {
             (7, false)
         } else if width >= 38 && width >= full_width + 5 && height >= 10 {
             (full_width, false)
@@ -63,10 +77,12 @@ impl Canvas {
         let left = x + (width - used) / 2;
         let top = y + (height - 7) / 2;
         self.ink = if primary { Role::OnFocus } else { accent };
-        for (row, bits) in key.icon().iter().enumerate() {
-            for column in 0..7 {
-                if bits & (64 >> column) != 0 {
-                    self.fill(left + column, top + row, 1, 1);
+        if !label_only {
+            for (row, bits) in key.icon().iter().enumerate() {
+                for column in 0..7 {
+                    if bits & (64 >> column) != 0 {
+                        self.fill(left + column, top + row, 1, 1);
+                    }
                 }
             }
         }
@@ -75,7 +91,7 @@ impl Canvas {
         }
         self.ink = if primary { Role::OnFocus } else { Role::Label };
         if compact {
-            let mut pen = left + 9;
+            let mut pen = if label_only { left } else { left + 9 };
             for letter in label.bytes() {
                 let columns = if letter == b'N' { 4 } else { 3 };
                 for (row, bits) in condensed(letter).iter().enumerate() {
@@ -104,6 +120,8 @@ fn condensed(letter: u8) -> [u8; 5] {
         b'F' => [7, 4, 6, 4, 4],
         b'I' => [7, 2, 2, 2, 7],
         b'K' => [5, 5, 6, 5, 5],
+        b'L' => [4, 4, 4, 4, 7],
+        b'Y' => [5, 5, 2, 2, 2],
         b'N' => [9, 13, 11, 9, 9],
         b'O' => [2, 5, 5, 5, 2],
         b'P' => [6, 5, 6, 4, 4],

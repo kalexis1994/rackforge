@@ -7,6 +7,7 @@ export type Gesture = "confirm" | "previous" | "next" | "back" | "left" | "right
 export interface DisplayFrame extends DisplayProfile {
   description: string;
   revision: number;
+  animated: boolean;
   enabled: boolean[];
   lights: [number, number, number][];
   keys: string[];
@@ -24,6 +25,7 @@ export const displays = [
 export function decodeFrame(data: unknown, size: DisplayProfile): DisplayFrame {
   const frame = data as Partial<DisplayFrame> | null;
   if (!frame || frame.width !== size.width || frame.height !== size.height ||
+      (frame.animated !== undefined && typeof frame.animated !== "boolean") ||
       typeof frame.description !== "string" || frame.format !== size.format || typeof frame.pixels !== "string" ||
       typeof frame.revision !== "number" || !Number.isSafeInteger(frame.revision) || frame.revision < 1 ||
       !Array.isArray(frame.enabled) || frame.enabled.length !== 4 || !frame.enabled.every(flag => typeof flag === "boolean") ||
@@ -41,7 +43,7 @@ export function decodeFrame(data: unknown, size: DisplayProfile): DisplayFrame {
   if (pixels.length !== bytes) {
     throw new Error("Incomplete LCD frame");
   }
-  return { ...size, pixels, revision: frame.revision, enabled: frame.enabled, lights: frame.lights, description: frame.description, keys: frame.keys };
+  return { ...size, pixels, animated: frame.animated ?? false, revision: frame.revision, enabled: frame.enabled, lights: frame.lights, description: frame.description, keys: frame.keys };
 }
 
 /** Expand transport bytes without recalculating layout or colors in the preview. */

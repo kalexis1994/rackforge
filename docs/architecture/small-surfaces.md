@@ -32,6 +32,30 @@ to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the
 gallery restores the examples. Choose **Session** to return to the live menu.
 
+### Alerts and loading
+
+Open **Unsaved**, **Delete**, **Error** or **Spinner** from the component
+browser. The gallery simulates the choices locally. No files, settings or
+sample racks change. Confirming Save or Delete shows the success alert.
+Retry opens the checking spinner. Use Back to leave the example.
+
+Session projects the same confirmation state as the host. The encoder or
+keys 2 and 3 select an option. Press the encoder or key 1 to execute the
+highlighted action. Key 4 leaves the dialog. The primary tab follows the
+selection. Delete inherits the host's initial Delete selection. Installation
+defaults to Cancel. A result offers Retry only when the host can retry it.
+Narrow displays show the selected action between arrows. Short ones move
+the question into the header. Alerts and loaders retain their headings
+during controller movement.
+
+The display samples `SmallScreen::set_animation_time` using elapsed monotonic
+time. A loading indicator cycles through twelve 80 ms steps. The length and
+weight of the moving spokes also convey rotation in monochrome. Only loading
+screens change with time. Sampling leaves menu state, commands and LITTLE
+animation untouched. The Desktop transport reports `animated` to let the
+preview poll faster during loading. The spinner is indeterminate. Back on
+the update screen leaves that page while the update continues.
+
 ### Text and password entry
 
 Open **Text** or **Password** in the component browser to rehearse editing.
@@ -139,7 +163,7 @@ key's RGB light independently of the LCD format.
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control panel, text field or message. The list stores the visible rows, absolute focus,
+   list, control panel, text field, modal, loader or message. The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
 3. `Viewport` sets type scale, margins, visible rows and available columns.
@@ -175,8 +199,9 @@ programs, presets and parameter schemas. The host selects the instance and
 handles ranges, trigger actions, read-only values and cancellation.
 
 LIVE, PLAY, effects, the plugin library, parameter pages and the main settings
-lists have graphical layouts. Loading, empty collections, confirmations and
-other pages use the existing two-line body until they get a dedicated layout.
+lists have graphical layouts. Program and performance decisions, updates,
+plugin loading, preset saves, audio changes and Wi-Fi operations use the
+status components. Empty collections and other pages retain a two-line fallback.
 Labels use uppercase Latin text with selected accent substitutions. The
 password wheel preserves case. Unsupported glyphs display a question mark.
 

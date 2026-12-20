@@ -16,6 +16,7 @@ export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
     let ready = false;
     let revision = 0;
     let followUntil = 0;
+    let animated = false;
     async function exchange() {
       if (pending || controller.signal.aborted) return;
       window.clearTimeout(timer);
@@ -36,6 +37,7 @@ export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
         if (controller.signal.aborted) return;
         // Follow moving controls closely while the host is publishing frames.
         if (!gallery && revision && next.revision !== revision) followUntil = performance.now() + 500;
+        animated = next.animated;
         revision = next.revision;
         setFrame({ ...next, gallery });
         setOffline(false);
@@ -49,7 +51,7 @@ export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
       } finally {
         pending = false;
         if (!controller.signal.aborted) {
-          const pollDelay = gallery ? 350 : performance.now() < followUntil ? 32 : 120;
+          const pollDelay = animated ? 55 : gallery ? 350 : performance.now() < followUntil ? 32 : 120;
           timer = window.setTimeout(exchange, queue.length ? 0 : ready ? pollDelay : 1800);
         }
       }

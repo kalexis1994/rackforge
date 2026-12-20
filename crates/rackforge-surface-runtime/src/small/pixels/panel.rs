@@ -240,7 +240,14 @@ impl Canvas {
         }
     }
 
-    fn label_in(&mut self, left: usize, width: usize, y: usize, text: &str, scale: usize) {
+    pub(super) fn label_in(
+        &mut self,
+        left: usize,
+        width: usize,
+        y: usize,
+        text: &str,
+        scale: usize,
+    ) {
         let columns = width / (6 * scale);
         let used = text.chars().take(columns).count() * 6 * scale;
         self.text(left + (width - used) / 2, y, text, columns, scale);

@@ -39,6 +39,14 @@ impl Spinner {
         self.detail = detail.into();
     }
 
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
+
     pub fn advance(&mut self) {
         self.frame = (self.frame + 1) % ASCII_FRAMES.len();
     }

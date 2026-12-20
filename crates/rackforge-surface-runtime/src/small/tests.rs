@@ -154,14 +154,15 @@ fn browsing_a_program_keeps_the_playing_marker_until_confirmation() {
 }
 
 #[test]
-fn unavailable_pages_and_loading_use_the_canonical_status_message() {
+fn unavailable_pages_keep_the_message_and_loading_blocks_input() {
     let mut menu = instrument_menu();
     menu.page = Page::LiveRacks;
     assert!(matches!(menu.render_small().body, Body::Message { .. }));
     menu.page = Page::PluginLibrary;
     menu.begin_plugin_loading("play.synth");
     assert!(menu.render_small().keys.iter().all(|key| !key.enabled()));
-    assert!(matches!(menu.render_small().body, Body::Message { .. }));
+    assert!(matches!(menu.render_small().body, Body::Loading(_)));
+    assert!(menu.render_small().description().contains("SYNTH"));
 }
 
 #[test]

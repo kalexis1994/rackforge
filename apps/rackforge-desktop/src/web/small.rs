@@ -14,11 +14,13 @@ use rackforge_surface_runtime::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 use tokio::sync::oneshot;
 
 #[derive(Clone, Default)]
 pub(super) struct Cache {
+    animation_start: Arc<OnceLock<Instant>>,
     frame: Arc<Mutex<Option<RetainedSurface>>>,
     gallery: Arc<Mutex<Option<ComponentGallery>>>,
 }
@@ -152,12 +154,15 @@ async fn exchange(
 fn encode_frame(
     cache: &Cache,
     size: Dimensions,
-    screen: rackforge_surface_runtime::small::SmallScreen,
+    mut screen: rackforge_surface_runtime::small::SmallScreen,
     read_only: bool,
 ) -> Response {
     let Ok(mut slot) = cache.frame.lock() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    if screen.is_animated() {
+        screen.set_animation_time(cache.animation_start.get_or_init(Instant::now).elapsed());
+    }
     let frame = if let Some(frame) = slot.as_mut() {
         let change = frame.update(screen, size.format.into());
         if change == Change::Unchanged && read_only && size.known == Some(frame.revision()) {
@@ -177,6 +182,7 @@ fn encode_frame(
         Json(json!({
             "width":size.width,"height":size.height,"format":size.format,
             "revision":frame.revision(),
+            "animated":model.is_animated(),
             "pixels":STANDARD.encode(frame.pixels()),
             "description":model.description(),
             "keys":model.keys.map(|key| key.label()),

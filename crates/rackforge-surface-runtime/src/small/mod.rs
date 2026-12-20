@@ -1,5 +1,6 @@
 //! SMALL is a graphical projection of the host's current menu. It never
 //! advances navigation, triggers commands or calls a plugin while painting.
+mod clips;
 #[cfg(test)]
 mod component_tests;
 mod components;
@@ -35,6 +36,9 @@ mod tests;
 mod velocity;
 mod viewport;
 
+pub use clips::{
+    Boundary, ClipAction, ClipFrame, ClipLane, ClipLauncher, ClipSession, Transport, VARIATIONS,
+};
 pub use components::{Control, ControlPanel, Position, Widget};
 pub use editor::TextField;
 pub use gallery::ComponentGallery;
@@ -69,6 +73,7 @@ pub enum Body {
     },
     Controls(ControlPanel),
     Text(TextField),
+    Clips(Box<ClipFrame>),
     Mixer(MixerBank),
     Modal(Modal),
     Loading(Loading),
@@ -178,6 +183,7 @@ impl SmallScreen {
             }
             Body::Controls(panel) => panel.description(),
             Body::Text(field) => field.description(),
+            Body::Clips(frame) => frame.description(),
             Body::Mixer(bank) => bank.description(),
             Body::Modal(modal) => modal.description(),
             Body::Loading(loading) => format!("{}  {}", loading.label, loading.detail),

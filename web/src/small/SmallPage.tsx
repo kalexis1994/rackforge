@@ -4,7 +4,7 @@ import { SmallDisplay } from "./SmallDisplay";
 import { SmallEncoder } from "./SmallEncoder";
 import { SmallKeys } from "./SmallKeys";
 import { displays, keyGesture, type PixelFormat, type Size } from "./surface";
-import { useSmallSurface, type SmallSource } from "./useSmallSurface";
+import { smallSources, useSmallSurface, type SmallSource } from "./useSmallSurface";
 import "./small.css";
 
 function DisplaySize({ size, onChange }: { size: Size; onChange: (size: Size) => void }) {
@@ -38,6 +38,7 @@ export function SmallPage() {
   const [source, setSource] = useState<SmallSource>("Session");
   const gallery = source === "Components";
   const mixer = source === "Live mixer";
+  const clips = source === "Live clips";
   const [size, setSize] = useState(displays[1]);
   const [format, setFormat] = useState<PixelFormat>("rgb888");
   const { frame, offline, send } = useSmallSurface({ ...size, format }, source);
@@ -64,7 +65,7 @@ export function SmallPage() {
         <div className="small-source">
           <h1><PanelTop aria-hidden /> SMALL</h1>
           <div role="group" aria-label="Control source">
-            {(["Session", "Components", "Live mixer"] as const).map(label =>
+            {smallSources.map(label =>
               <button key={label} aria-pressed={source === label}
                 onClick={event => {
                   setSource(label);
@@ -96,14 +97,18 @@ export function SmallPage() {
         </div>
       </div>
       {gallery && <p className="small-guide">
-        Press Back in Studio for all examples. In Mixer, turn to select a channel and press to edit its level. Hold the fourth key to reset.
+        Press Back in Studio for all examples. Press the dial in Mixer for level or in Clips for variations. Hold the fourth key to reset.
+      </p>}
+      {clips && <p className="small-guide">
+        Controls the host sequencer. Turn to select a lane. Press to browse A-D, then press again to launch.
+        Key 3 cycles Bar, Beat and Now in the slot view. In Tempo, turn for whole BPM or use +/- for tenths.
       </p>}
       {mixer && <p className="small-guide">
         LIVE rack outputs only. Turn to select a channel, press for level or use Pan. Clear resets held peaks.
         Changes affect the sound immediately and last until the rack reloads.
       </p>}
       <div className="small-foot">
-        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? (gallery ? "Gallery · Local values only" : mixer ? "Live mixer · Temporary controls" : "Host connected") : "Connecting…"}</span>
+        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? (gallery ? "Gallery · Local values only" : clips ? "Live clips · Host sequencer" : mixer ? "Live mixer · Temporary controls" : "Host connected") : "Connecting…"}</span>
         <span>← → Turn · Enter Select · Esc Back · 1–4 Keys · Shift Hold</span>
       </div>
     </div>

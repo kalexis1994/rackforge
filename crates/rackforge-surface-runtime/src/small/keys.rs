@@ -1,10 +1,17 @@
-use super::Role;
+use super::{Boundary, Role};
 
 /// Intent and availability survive projection to a shorter legend or another palette.
 /// Physical input still goes through the host's normal Menu::apply_input path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SoftKey {
     Confirm,
+    Play,
+    Pause,
+    Launch,
+    Stop,
+    Quantize(Boundary),
+    Tempo,
+    Slots,
     Mute(bool),
     Solo(bool),
     Pan,
@@ -39,6 +46,15 @@ impl SoftKey {
     pub fn label(self) -> &'static str {
         match self {
             Self::Confirm => "OK",
+            Self::Play => "PLAY",
+            Self::Pause => "PAUSE",
+            Self::Launch => "LAUNCH",
+            Self::Stop => "STOP",
+            Self::Quantize(Boundary::Now) => "NOW",
+            Self::Quantize(Boundary::Beat) => "BEAT",
+            Self::Quantize(Boundary::Bar) => "BAR",
+            Self::Tempo => "TEMPO",
+            Self::Slots => "SLOTS",
             Self::Mute(false) => "MUTE",
             Self::Mute(true) => "UNMUTE",
             Self::Solo(false) => "SOLO",
@@ -67,6 +83,11 @@ impl SoftKey {
 
     pub fn accent(self) -> Role {
         match self {
+            Self::Play | Self::Launch => Role::Active,
+            Self::Pause | Self::Quantize(_) => Role::Value,
+            Self::Stop => Role::Cancel,
+            Self::Tempo => Role::Edit,
+            Self::Slots => Role::Brand,
             Self::Mute(true) => Role::Peak,
             Self::Solo(true) => Role::Value,
             Self::Mute(false) | Self::Solo(false) => Role::Secondary,
@@ -88,6 +109,12 @@ impl SoftKey {
     /// Seven columns per row, with the most significant used bit at the left.
     pub(super) fn icon(self) -> [u8; 7] {
         match self {
+            Self::Play | Self::Launch => [32, 48, 60, 63, 60, 48, 32],
+            Self::Pause => [0, 54, 54, 54, 54, 54, 0],
+            Self::Stop => [0, 62, 62, 62, 62, 62, 0],
+            Self::Slots => [0, 119, 119, 0, 119, 119, 0],
+            Self::Quantize(_) => [0, 42, 127, 42, 127, 42, 0],
+            Self::Tempo => [12, 10, 18, 21, 37, 34, 127],
             Self::Mute(_) => [0, 8, 26, 121, 26, 8, 0],
             Self::Solo(_) => [28, 34, 65, 65, 99, 99, 34],
             Self::Pan => [0, 8, 42, 127, 42, 8, 0],

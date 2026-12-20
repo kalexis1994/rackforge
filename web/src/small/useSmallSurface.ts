@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { decodeFrame, type DisplayFrame, type Gesture, type DisplayProfile } from "./surface";
 
-export type SmallSource = "Session" | "Components" | "Live mixer";
+export const smallSources = ["Session", "Components", "Live mixer", "Live clips"] as const;
+export type SmallSource = typeof smallSources[number];
 
 // One exchange at a time. Never retry a write when the outcome is unknown.
 export function useSmallSurface(size: DisplayProfile, source: SmallSource) {
@@ -13,6 +14,7 @@ export function useSmallSurface(size: DisplayProfile, source: SmallSource) {
   useEffect(() => {
     const gallery = source === "Components";
     const mixer = source === "Live mixer";
+    const clips = source === "Live clips";
     const controller = new AbortController();
     const queue: Gesture[] = [];
     let timer: number | undefined;
@@ -27,7 +29,7 @@ export function useSmallSurface(size: DisplayProfile, source: SmallSource) {
       pending = true;
       const gesture = queue.shift();
       try {
-        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&gallery=${gallery}&mixer=${mixer}&known=${revision}`, {
+        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&gallery=${gallery}&mixer=${mixer}&clips=${clips}&known=${revision}`, {
           method: gesture ? "POST" : "GET",
           signal: controller.signal,
           cache: "no-store",

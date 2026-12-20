@@ -5,6 +5,8 @@ mod desktop_audio;
 #[cfg(desktop_host)]
 mod desktop_webview;
 #[cfg(desktop_host)]
+mod live_clips;
+#[cfg(desktop_host)]
 mod live_mixer;
 #[cfg(desktop_host)]
 mod message_dialog;
@@ -542,6 +544,8 @@ struct DesktopApp {
     #[cfg(desktop_host)]
     small_feedback: Option<ControlFeedback>,
     #[cfg(desktop_host)]
+    clip_launcher: rackforge_surface_runtime::small::ClipLauncher,
+    #[cfg(desktop_host)]
     live_mixer: std::cell::RefCell<Option<live_mixer::LiveMixer>>,
     /// The last parameter touch the header showed.
     #[cfg(desktop_host)]
@@ -1016,6 +1020,8 @@ impl DesktopApp {
             #[cfg(desktop_host)]
             small_feedback: None,
             #[cfg(desktop_host)]
+            clip_launcher: Default::default(),
+            #[cfg(desktop_host)]
             live_mixer: Default::default(),
             #[cfg(desktop_host)]
             parameter_touch_seen: rackforge_core::parameter_touch::PARAMETER_TOUCHES
@@ -1277,6 +1283,7 @@ impl DesktopApp {
     fn stop_audio_runtime(&mut self) {
         self.web_servers.set_injected_midi(None);
         self.audio = None;
+        self.clip_launcher = Default::default();
         self.live_mixer.take();
         self.audio_watchdog = None;
     }
@@ -2939,7 +2946,7 @@ impl DesktopApp {
         while let Ok(call) = self.web_control.try_recv() {
             match call {
                 web::DesktopControlCall::SmallSurface {
-                    mixer,
+                    target,
                     viewport,
                     input,
                     response,
@@ -2947,7 +2954,22 @@ impl DesktopApp {
                     if response.is_closed() {
                         continue;
                     }
-                    if mixer {
+                    if target == web::SmallTarget::Clips {
+                        #[cfg(desktop_host)]
+                        let screen = live_clips::screen(
+                            self.audio.as_ref(),
+                            &mut self.clip_launcher,
+                            viewport,
+                            input,
+                        );
+                        #[cfg(not(desktop_host))]
+                        let screen = rackforge_surface_runtime::small::ClipLauncher::unavailable(
+                            viewport, "NO AUDIO",
+                        );
+                        let _ = response.send(screen);
+                        continue;
+                    }
+                    if target == web::SmallTarget::Mixer {
                         #[cfg(desktop_host)]
                         if let Some(mixer) = self.live_mixer.borrow_mut().as_mut() {
                             let _ = response.send(mixer.screen(viewport, input));

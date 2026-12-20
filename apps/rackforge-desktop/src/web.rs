@@ -162,9 +162,16 @@ struct UninstallPluginRequest {
     delete_plugin_data: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmallTarget {
+    Session,
+    Mixer,
+    Clips,
+}
+
 pub enum DesktopControlCall {
     SmallSurface {
-        mixer: bool,
+        target: SmallTarget,
         viewport: rackforge_surface_runtime::small::Viewport,
         input: Option<rackforge_surface_runtime::Input>,
         response: tokio::sync::oneshot::Sender<rackforge_surface_runtime::small::SmallScreen>,
@@ -2910,6 +2917,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn small_clips_rejects_mixed_sources_and_routes_only_to_the_launcher() {
+        use rackforge_surface_runtime::small::{ClipLauncher, ClipSession};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |gallery: bool, mixer: bool| {
+            Query(
+                serde_json::from_value(json!({
+                    "width":128, "height":64, "gallery":gallery, "mixer":mixer, "clips":true
+                }))
+                .unwrap(),
+            )
+        };
+        for flags in [(true, false), (false, true)] {
+            let response = small::read(
+                State(local.clone()),
+                cache.clone(),
+                query(flags.0, flags.1),
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                target: SmallTarget::Clips,
+                viewport,
+                input: None,
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected a read-only clip launcher request")
+            };
+            let screen = ClipLauncher::default().screen(viewport, ClipSession::default());
+            response.send(screen).unwrap();
+        });
+        let frame = small::read(State(local), cache, query(false, false)).await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn small_only_routes_live_mixer_separately_from_gallery() {
         use axum::body::to_bytes;
         use rackforge_surface_runtime::{Input, small::Mixer};
@@ -2930,7 +2979,7 @@ mod tests {
 
         let worker = std::thread::spawn(move || {
             let DesktopControlCall::SmallSurface {
-                mixer: true,
+                target: SmallTarget::Mixer,
                 viewport,
                 input: Some(Input::EncoderPress),
                 response,
@@ -3008,7 +3057,7 @@ mod tests {
             let mut menu = Menu::default();
             for expected in [Some(Input::EncoderRight), None] {
                 let DesktopControlCall::SmallSurface {
-                    mixer: false,
+                    target: SmallTarget::Session,
                     viewport,
                     input,
                     response,

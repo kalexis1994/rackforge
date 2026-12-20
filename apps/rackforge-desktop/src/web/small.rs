@@ -1,6 +1,6 @@
 //! The embedded desktop preview speaks the same inputs as a controller.
 //! Only the local router registers these endpoints.
-use super::{DesktopControlCall, WebState};
+use super::{DesktopControlCall, SmallTarget, WebState};
 use axum::{
     Extension, Json,
     extract::{Query, State},
@@ -89,6 +89,8 @@ pub(super) struct Dimensions {
     gallery: bool,
     #[serde(default)]
     mixer: bool,
+    #[serde(default)]
+    clips: bool,
 }
 
 pub(super) async fn read(
@@ -120,7 +122,12 @@ async fn exchange(
     let Some(viewport) = Viewport::new(size.width, size.height) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if size.gallery && size.mixer {
+    if [size.gallery, size.mixer, size.clips]
+        .into_iter()
+        .filter(|on| *on)
+        .count()
+        > 1
+    {
         return StatusCode::BAD_REQUEST.into_response();
     }
     if size.gallery {
@@ -129,6 +136,7 @@ async fn exchange(
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             };
             let gallery = slot.get_or_insert_with(ComponentGallery::default);
+            gallery.advance_to(cache.animation_start.get_or_init(Instant::now).elapsed());
             if let Some(input) = input {
                 gallery.apply_input(input);
             }
@@ -140,7 +148,13 @@ async fn exchange(
     if state
         .control
         .send(DesktopControlCall::SmallSurface {
-            mixer: size.mixer,
+            target: if size.mixer {
+                SmallTarget::Mixer
+            } else if size.clips {
+                SmallTarget::Clips
+            } else {
+                SmallTarget::Session
+            },
             viewport,
             input,
             response,

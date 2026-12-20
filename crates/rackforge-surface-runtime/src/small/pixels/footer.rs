@@ -50,6 +50,9 @@ impl Canvas {
         }
 
         let label = match key {
+            SoftKey::Tempo if width < 36 => "BPM",
+            SoftKey::Launch if width < 40 => "GO",
+            SoftKey::Slots if width < 36 => "ABCD",
             SoftKey::Mute(_) => "MUTE",
             SoftKey::Solo(_) => "SOLO",
             SoftKey::ClearPeaks if width < 32 => "CLR",
@@ -73,9 +76,10 @@ impl Canvas {
                 | SoftKey::Retry
         ) && width < compact_width + 4
             && width >= text_width + 2;
+        let padding = if key == SoftKey::Pause { 2 } else { 4 };
         let (used, compact) = if label_only {
             (text_width, true)
-        } else if icon_only || width < compact_width + 4 {
+        } else if icon_only || width < compact_width + padding {
             (7, false)
         } else if width >= 38 && width >= full_width + 5 && height >= 10 {
             (full_width, false)
@@ -126,6 +130,9 @@ fn condensed(letter: u8) -> [u8; 5] {
         b'D' => [6, 5, 5, 5, 6],
         b'E' => [7, 4, 6, 4, 7],
         b'F' => [7, 4, 6, 4, 4],
+        b'G' => [7, 4, 5, 5, 7],
+        b'H' => [5, 5, 7, 5, 5],
+        b'W' => [5, 5, 7, 7, 5],
         b'I' => [7, 2, 2, 2, 7],
         b'K' => [5, 5, 6, 5, 5],
         b'M' => [9, 15, 15, 9, 9],

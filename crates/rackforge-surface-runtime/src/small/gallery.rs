@@ -12,6 +12,7 @@ pub struct ComponentGallery {
     browsing: bool,
     selected: usize,
     pickup: super::pickup_example::PickupExample,
+    clips: super::clips::ClipDemo,
     mixer: super::Mixer,
 }
 
@@ -23,6 +24,7 @@ enum Example {
     Name,
     Password,
     Pickup,
+    Clips,
     Mixer,
     Status(StatusExample),
     Velocity,
@@ -47,7 +49,7 @@ enum SlotField {
     Pan = 9,
 }
 
-const EXAMPLES: [(&str, Example); 17] = [
+const EXAMPLES: [(&str, Example); 18] = [
     ("Studio", Example::Studio),
     ("Velocity", Example::Velocity),
     ("Low key", Example::Slot(SlotField::LowKey)),
@@ -63,6 +65,7 @@ const EXAMPLES: [(&str, Example); 17] = [
     ("Unsaved", Example::Status(StatusExample::Unsaved)),
     ("Delete", Example::Status(StatusExample::Delete)),
     ("Error", Example::Status(StatusExample::Retry)),
+    ("Clips", Example::Clips),
     ("Mixer", Example::Mixer),
     ("Spinner", Example::Status(StatusExample::Spinner)),
 ];
@@ -93,12 +96,18 @@ impl Default for ComponentGallery {
             browsing: false,
             selected: 0,
             pickup: Default::default(),
+            clips: Default::default(),
             mixer: super::Mixer::demo(),
         }
     }
 }
 
 impl ComponentGallery {
+    /// Advance only the gallery clock, before dispatching a gesture or rendering.
+    pub fn advance_to(&mut self, elapsed: std::time::Duration) {
+        self.clips.advance(elapsed);
+    }
+
     pub fn apply_input(&mut self, input: Input) {
         if input == Input::Button4Long {
             *self = Self::default();
@@ -106,6 +115,10 @@ impl ComponentGallery {
         }
         if !self.browsing {
             match EXAMPLES[self.selected].1 {
+                Example::Clips => {
+                    self.browsing = self.clips.apply_input(input);
+                    return;
+                }
                 Example::Mixer => {
                     self.browsing = self.mixer.apply_input(input);
                     return;
@@ -203,7 +216,7 @@ impl ComponentGallery {
             Example::Pickup => {
                 self.pickup = Default::default();
             }
-            Example::Mixer => {}
+            Example::Clips | Example::Mixer => {}
             Example::Status(status) => match status {
                 StatusExample::Unsaved => {
                     menu.performance_confirm = crate::performance_confirmation();
@@ -263,6 +276,12 @@ impl ComponentGallery {
 
     pub fn screen(&self, viewport: Viewport) -> SmallScreen {
         if !self.browsing {
+            if matches!(EXAMPLES[self.selected].1, Example::Clips) {
+                return self
+                    .clips
+                    .cursor
+                    .screen(viewport, self.clips.session.clone());
+            }
             if matches!(EXAMPLES[self.selected].1, Example::Mixer) {
                 return self.mixer.screen(viewport);
             }
@@ -275,6 +294,7 @@ impl ComponentGallery {
             .list("COMPONENTS", self.selected, EXAMPLES.len(), |i| {
                 let (name, example) = EXAMPLES[i];
                 let value = match example {
+                    Example::Clips => "8X4".into(),
                     Example::Mixer => "6 CH".into(),
                     Example::Studio => "6".into(),
                     Example::Envelope => "ADSR".into(),

@@ -1,5 +1,6 @@
 use super::{Artwork, Body, Role, SmallScreen, Viewport, font, viewport::Layout};
 
+mod clips;
 mod editor;
 mod footer;
 mod header;
@@ -91,6 +92,7 @@ impl SmallScreen {
                     lcd.fill(lcd.grid.width - 2, start, 2, length);
                 }
             }
+            Body::Clips(frame) => lcd.clips(frame),
             Body::Mixer(bank) => lcd.mixer(bank),
             Body::Modal(modal) => lcd.modal(&self.title, modal),
             Body::Loading(loading) => lcd.loading(&self.title, loading, self.keys[3].enabled()),

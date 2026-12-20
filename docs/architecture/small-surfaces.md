@@ -32,6 +32,37 @@ to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the
 gallery restores the examples. Choose **Session** to return to the live menu.
 
+### Clip launcher and transport
+
+Open **Components**, press **Back** in Studio and select **Clips** to rehearse
+with eight silent lanes. The gallery uses a private clock. Desktop calls
+`ComponentGallery::advance_to` before each input and frame. Pausing freezes
+the current beat and pending launches until playback resumes.
+
+**Live clips** controls the Desktop sequencer. Load patterns in the session
+grid or through a song part. The launcher reads the host clock and the four
+variation slots on each lane. The position shows bar and beat starting at
+one. The progress strip advances through the bar. Wide screens also show
+the time signature and lane status. Smaller screens scroll around the
+selected lane. A triangle means playing, an hourglass means queued, a solid
+square means stopping and M means muted.
+
+| Gesture | Lanes | Variations A-D | Tempo |
+| --- | --- | --- | --- |
+| Turn | Select a lane | Browse slots | Adjust by 1 BPM |
+| Press | Open variations | Launch selected slot | Apply |
+| Key 1 | Play or pause transport | Launch selected slot | Apply |
+| Key 2 | Toggle lane mute | Stop this lane | Decrease by 0.1 BPM |
+| Key 3 | Open tempo | Cycle Bar, Beat and Now | Increase by 0.1 BPM |
+| Key 4 | Open variations in Live clips or leave the example | Return to lanes | Discard |
+
+The outlined pad is the browsing cursor. The filled pad marks the host's
+active slot, including a queued destination before it starts. Empty slots
+cannot launch. Browsing leaves the capture focus untouched. The host schedules
+launches and stops against its clock. Pausing preserves the position.
+Changing tabs leaves playback running. The tempo ruler edits a draft from
+20 to 400 BPM while the header continues to show the host tempo.
+
 ### Mixer
 
 Choose **Components**, press **Back** in Studio and open **Mixer** to try six
@@ -88,7 +119,7 @@ The display samples `SmallScreen::set_animation_time` using elapsed monotonic
 time. A loading indicator cycles through twelve 80 ms steps. The length and
 weight of the moving spokes also convey rotation in monochrome. Sampling
 leaves menu state, commands and LITTLE animation untouched. The Desktop
-transport reports `animated` for loading screens and active mixers so the
+transport reports `animated` for loading screens, running transports and active mixers so the
 preview can poll faster. Only the gallery mixer synthesizes levels. The spinner is indeterminate. Back on
 the update screen leaves that page while the update continues.
 
@@ -199,7 +230,7 @@ key's RGB light independently of the LCD format.
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control panel, mixer bank, text field, modal, loader or message.
+   list, control panel, mixer bank, clip launcher, text field, modal, loader or message.
    The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
@@ -246,8 +277,8 @@ The local Desktop router exposes `/api/v1/small` for this preview. GET takes
 `width`, `height`, `format` (rgb888, rgb565 or mono) and an optional `known`
 revision. An unchanged GET with the current revision returns HTTP 204.
 POST accepts one JSON gesture and returns a frame. The optional query
-flags `gallery=true` and `mixer=true` select the isolated gallery and the
-live mixer respectively. They are mutually exclusive. The client serializes
+flags `gallery=true`, `mixer=true` and `clips=true` select the isolated
+gallery, live mixer or live clip launcher. They are mutually exclusive. The client serializes
 requests and drops queued gestures after a failed exchange to prevent replay.
 The router keeps one latest preview frame. Remote Web clients have no route.
 
@@ -259,6 +290,6 @@ display geometry, pixel order, refresh limits and input events.
 
 ```sh
 cargo test --locked -p rackforge-surface-runtime
-cargo test --locked -p rackforge-desktop small_only
+cargo test --locked -p rackforge-desktop small_
 pnpm --dir web exec vitest run src/small
 ```

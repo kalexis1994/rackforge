@@ -50,6 +50,20 @@ impl TextEditor {
         self.cursor = self.cursor.min(self.value.len().saturating_sub(1));
     }
 
+    pub fn maximum_length(&self) -> usize {
+        self.maximum_length
+    }
+
+    /// The same circular alphabet drives the encoder and its preview.
+    pub fn glyph_at_offset(&self, delta: isize) -> u8 {
+        let index = GLYPHS
+            .iter()
+            .position(|&glyph| glyph == self.value[self.cursor])
+            .unwrap_or(0);
+        let offset = delta.rem_euclid(GLYPHS.len() as isize) as usize;
+        GLYPHS[(index + offset) % GLYPHS.len()]
+    }
+
     pub fn cursor(&self) -> usize {
         self.cursor
     }
@@ -108,13 +122,7 @@ impl TextEditor {
     }
 
     fn cycle_glyph(&mut self, delta: isize) -> ComponentEvent {
-        let current = self.value[self.cursor];
-        let index = GLYPHS
-            .iter()
-            .position(|glyph| *glyph == current)
-            .unwrap_or(0);
-        let next = (index as isize + delta).rem_euclid(GLYPHS.len() as isize) as usize;
-        self.value[self.cursor] = GLYPHS[next];
+        self.value[self.cursor] = self.glyph_at_offset(delta);
         self.event(ComponentEvent::Changed)
     }
 

@@ -1,6 +1,8 @@
 use super::{Artwork, Body, Role, SmallScreen, Viewport, font, viewport::Layout};
 
+mod editor;
 mod footer;
+mod header;
 mod panel;
 mod widgets;
 
@@ -13,6 +15,7 @@ struct Area {
 }
 
 struct Canvas {
+    section: super::Section,
     viewport: Viewport,
     grid: Layout,
     roles: Vec<Role>,
@@ -22,6 +25,7 @@ struct Canvas {
 impl SmallScreen {
     pub fn artwork(&self) -> Artwork {
         let mut lcd = Canvas {
+            section: self.section,
             viewport: self.viewport,
             grid: self.viewport.layout(),
             roles: vec![Role::Background; self.viewport.width() * self.viewport.height()],
@@ -84,6 +88,7 @@ impl SmallScreen {
                     lcd.fill(lcd.grid.width - 2, start, 2, length);
                 }
             }
+            Body::Text(field) => lcd.text_field(&self.title, field),
             Body::Controls(panel) => lcd.panel(&self.title, panel),
             Body::Message { first, second } => {
                 lcd.header(&self.title, "");
@@ -93,6 +98,9 @@ impl SmallScreen {
                 lcd.ink = Role::Value;
                 lcd.centered(lcd.grid.top + 7 + gap * 2, second.trim(), 1);
             }
+        }
+        if let Some(feedback) = &self.feedback {
+            lcd.control_header(feedback);
         }
         lcd.footer(self.keys);
         Artwork {
@@ -124,39 +132,6 @@ fn clipped(text: &str, columns: usize) -> String {
 }
 
 impl Canvas {
-    fn header(&mut self, title: &str, counter: &str) {
-        let width = self.grid.width;
-        let y = (self.grid.top - 8) / 2;
-        self.ink = Role::Strip;
-        self.fill(0, 0, width, self.grid.top);
-        self.ink = Role::Brand;
-        let inset = if width >= 100 {
-            for (i, h) in [4, 7, 5, 3].into_iter().enumerate() {
-                self.fill(1 + i * 3, y + 7 - h, 2, h);
-            }
-            16
-        } else {
-            1
-        };
-        let columns = (width - inset) / 6;
-        let reserved = if counter.is_empty() || counter.len() + 5 > columns {
-            0
-        } else {
-            counter.len() + 1
-        };
-        self.text(inset, y, title, columns - reserved, 1);
-        self.ink = if counter == "EDIT" {
-            Role::Edit
-        } else {
-            Role::Secondary
-        };
-        if reserved > 0 {
-            self.text(width - 6 * counter.len(), y, counter, counter.len(), 1);
-        }
-        self.ink = Role::Rule;
-        self.fill(0, self.grid.top - 1, width, 1);
-    }
-
     fn centered(&mut self, y: usize, text: &str, scale: usize) {
         let columns = self.grid.width / (6 * scale);
         let width = text.chars().take(columns).count() * 6 * scale;
@@ -165,16 +140,15 @@ impl Canvas {
 
     fn text(&mut self, x: usize, y: usize, text: &str, columns: usize, scale: usize) {
         for (index, glyph) in clipped(text, columns).bytes().enumerate() {
-            for (column, bits) in font::columns(glyph).iter().enumerate() {
-                for row in 0..7 {
-                    if bits & (1 << row) != 0 {
-                        self.fill(
-                            x + (index * 6 + column) * scale,
-                            y + row * scale,
-                            scale,
-                            scale,
-                        );
-                    }
+            self.glyph(x + index * 6 * scale, y, glyph, scale);
+        }
+    }
+
+    fn glyph(&mut self, x: usize, y: usize, glyph: u8, scale: usize) {
+        for (column, bits) in font::columns(glyph).iter().enumerate() {
+            for row in 0..7 {
+                if bits & (1 << row) != 0 {
+                    self.fill(x + column * scale, y + row * scale, scale, scale);
                 }
             }
         }

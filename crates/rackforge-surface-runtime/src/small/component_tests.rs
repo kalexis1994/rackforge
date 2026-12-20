@@ -12,7 +12,7 @@ fn panel(screen: &SmallScreen) -> &ControlPanel {
 }
 
 #[test]
-fn gallery_covers_every_widget_and_preserves_focus_when_reflowing() {
+fn studio_bank_preserves_widget_identity_and_focus_when_reflowing() {
     let wide = Viewport::new(240, 128).unwrap();
     let mut gallery = ComponentGallery::default();
     let original = gallery.screen(wide);
@@ -21,13 +21,7 @@ fn gallery_covers_every_widget_and_preserves_focus_when_reflowing() {
     assert!(matches!(controls[0].widget,Widget::Knob{position,..} if position.at(100)==60));
     assert!(matches!(controls[1].widget,Widget::Fader{position,..} if position.at(100)==65));
     assert_eq!(controls[2].widget, Widget::Toggle { on: true });
-    assert_eq!(
-        controls[3].widget,
-        Widget::Selector {
-            selected: 1,
-            count: 4
-        }
-    );
+    assert_eq!(controls[3].widget, Widget::Waveform(super::Waveform::Saw));
     assert_eq!(controls[4].widget, Widget::Trigger);
     assert_eq!(
         controls[5].widget,
@@ -135,6 +129,8 @@ fn display_positions_clamp_and_track_endpoints_in_both_palettes() {
     ] {
         let screen = |position| {
             SmallScreen {
+                section: Default::default(),
+                feedback: None,
                 title: "Level".into(),
                 viewport: Viewport::KEYLAB,
                 keys: SoftKey::EDIT,
@@ -197,28 +193,24 @@ fn soft_keys_are_open_tabs_with_rounded_tops_and_straight_sides() {
             let top = grid.top + grid.body + usize::from(grid.height > grid.top + grid.body + 9);
             let bottom = grid.height - 1;
             let gutter = if grid.width >= 192 { 2 } else { 1 };
-            for i in 0..4 {
+            for (i, key) in keys.iter().enumerate() {
                 let left = i * grid.width / 4 + gutter;
                 let right = (i + 1) * grid.width / 4 - gutter - 1;
                 assert!(!ink(left, top) && !ink(right, top));
                 assert!(ink((left + right) / 2, top));
                 assert!(ink(left, bottom) && ink(right, bottom));
-                let primary = i == 0 && keys[i].enabled();
+                let primary = i == 0 && key.enabled();
                 assert_eq!(ink((left + right) / 2, bottom), primary);
                 let base =
                     &artwork.roles[bottom * grid.scale * width..(bottom * grid.scale + 1) * width];
-                let face = if primary {
-                    keys[i].accent()
-                } else {
-                    Role::Face
-                };
+                let face = if primary { key.accent() } else { Role::Face };
                 assert!(
                     base[(left + 1) * grid.scale..right * grid.scale]
                         .iter()
                         .all(|role| *role == face)
                 );
                 assert!(!ink(left - 1, bottom) && !ink(right + 1, bottom));
-                let accent = keys[i].accent();
+                let accent = key.accent();
                 assert!(
                     artwork
                         .roles

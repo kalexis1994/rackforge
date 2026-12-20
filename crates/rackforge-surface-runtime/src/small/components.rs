@@ -19,6 +19,8 @@ impl Position {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widget {
+    Envelope(super::Envelope),
+    Waveform(super::Waveform),
     Velocity {
         curve: VelocityCurve,
         handle: VelocityHandle,
@@ -92,6 +94,8 @@ impl Viewport {
             keys[0] = control.action;
         }
         SmallScreen {
+            section: Default::default(),
+            feedback: None,
             viewport: self,
             title: title.into(),
             keys,

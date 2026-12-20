@@ -32,6 +32,73 @@ to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the
 gallery restores the examples. Choose **Session** to return to the live menu.
 
+### Text and password entry
+
+Open **Text** or **Password** in the component browser to rehearse editing.
+The examples discard the draft on exit. Use sample characters in the gallery.
+Session uses the host's name editors for racks, slots, songs, parts, setlists,
+presets and programs. Secured Wi-Fi networks use the password editor.
+
+| Gesture | While editing |
+| --- | --- |
+| Turn the encoder or tap 2 / 3 | Cycle the active character |
+| Hold 2 / 3 | Move the cursor left or right, extending the draft at the end |
+| Hold 1 | Delete the current character |
+| Press the encoder or tap 1 | Commit through the host |
+| Tap 4 | Cancel the edit |
+
+The header counts the cursor position against the field limit. The text strip
+scrolls to keep the cursor in view. A small tray represents a blank space.
+Taller displays show the neighboring choices for names. Passwords use the
+full printable ASCII range with distinct lowercase glyphs. Only the current
+character reaches the password painter. The accessible description and debug
+output omit that character. In Desktop Session the host masks it again after
+1.5 seconds without input. The preview pixels can show it during this interval.
+
+### Section and control headers
+
+The header shows the current page, a section icon and a position or edit badge.
+When both names fit it also shows the parent section. Moving a linked control
+temporarily replaces the header without changing the body, selection or keys.
+Desktop uses the same 1.5 second deadline for SMALL and LITTLE. The master
+volume and pan report their positions directly.
+
+The bar shows the current position as a square and a pending pickup point as
+a T-shaped mark. The arrow indicates which way to move when both readings fit.
+The mark disappears when the link engages. The audio thread publishes both
+normalized positions in one additional atomic word with the existing touch.
+This preserves custom ranges and inverted faders even if the displayed values
+are rounded. The link still makes every takeover decision.
+
+Open **Pickup** to try a local fader starting at 20% with the parameter at
+65%. Turn the dial to reach the mark and keep turning to move the parameter.
+**Reset** separates the fader from the current parameter again. This example
+keeps the bar visible while the live session restores the page header.
+
+### Synthesis and program editing
+
+From the example browser select **Envelope** to move between attack, decay,
+sustain and release. Press the encoder to adjust one stage. **Waveform**
+opens the same choice used by Studio's Wave control. Both keep their values
+when moving between examples. Undo discards the edit in progress.
+
+SMALL uses the parameter schema and the resolved program editor tree. The
+host still owns preview commands, restoring a cancelled preview and saving
+a draft. Program sections show fields and child pages in host order. Sound
+lists mark the current choice separately from the browsing cursor.
+
+- The envelope matches a full set of numeric `attack`, `decay`, `sustain`
+  and `release` fields on one page with the same dot-separated prefix.
+  Times accept `s` or `ms`. Sustain accepts a fraction, `x`, or `%`.
+  Inherited stages use dotted guides. The drawing compresses time with a
+  square root and reserves a sustain plateau for legibility. Its timing is
+  schematic. Read the exact value next to the stage name.
+- The waveform selector recognizes `wave`, `waveform` and `shape` identifiers
+  whose choices all identify sine, sawtooth, square or triangle waves.
+  These are static shape previews. They do not sample plugin audio.
+- Unknown groups and choice sets retain their standard controls. No new
+  plugin ABI, layout file or audio thread callback is required.
+
 ### MIDI and rack editors
 
 | Component | Session page | Display |
@@ -57,7 +124,7 @@ choice, trigger and meter parameters use a switch, segmented selector,
 momentary button and level meter. Read-only controls cannot enter edit mode.
 
 A control bank shows up to four columns and two rows. At 128 × 64 it shows
-two controls per bank. At 240 × 128 it fits all six examples. Editing
+two controls per bank. At 240 × 128 it fits all six Studio controls. Editing
 enlarges the focused control. On the smallest screens the name and value
 take priority. Changes to controls outside the visible bank do not invalidate
 the retained frame.
@@ -72,7 +139,7 @@ key's RGB light independently of the LCD format.
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control panel or message. The list stores the visible rows, absolute focus,
+   list, control panel, text field or message. The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
 3. `Viewport` sets type scale, margins, visible rows and available columns.
@@ -110,8 +177,8 @@ handles ranges, trigger actions, read-only values and cancellation.
 LIVE, PLAY, effects, the plugin library, parameter pages and the main settings
 lists have graphical layouts. Loading, empty collections, confirmations and
 other pages use the existing two-line body until they get a dedicated layout.
-The bitmap font covers uppercase Latin text, common symbols and selected
-accent substitutions. Unsupported glyphs display a question mark.
+Labels use uppercase Latin text with selected accent substitutions. The
+password wheel preserves case. Unsupported glyphs display a question mark.
 
 The local Desktop router exposes `/api/v1/small` for this preview. GET takes
 `width`, `height`, `format` (rgb888, rgb565 or mono) and an optional `known`

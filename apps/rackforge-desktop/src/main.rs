@@ -65,6 +65,8 @@ use rackforge_session_api::{
     SessionState, SoundSummary,
 };
 use rackforge_surface_api::{SurfaceActivationRequest, SurfaceMode};
+#[cfg(desktop_host)]
+use rackforge_surface_runtime::small::ControlFeedback;
 use rackforge_surface_runtime::{
     ActiveMode, Header, Input, Menu, MenuCommand, PlayChainEffectItem, PlayPlugin, PlayPreset,
     PlaySound, ProgramExitDecision, ProgramExitDestination,
@@ -520,6 +522,7 @@ struct DesktopApp {
     /// saved a breath after the last touch, and restored at the next start.
     live_state_dirty: Option<Instant>,
     menu: Menu,
+    password_visible_until: Option<Instant>,
     session: Arc<RwLock<SessionState>>,
     session_checkpoint: SessionCheckpointStore,
     button_down: [Option<Instant>; 4],
@@ -534,6 +537,8 @@ struct DesktopApp {
     controller_encoder_down: Option<Instant>,
     #[cfg(desktop_host)]
     controller_header_restore_at: Option<Instant>,
+    #[cfg(desktop_host)]
+    small_feedback: Option<ControlFeedback>,
     /// The last parameter touch the header showed.
     #[cfg(desktop_host)]
     parameter_touch_seen: u64,
@@ -989,6 +994,7 @@ impl DesktopApp {
             };
         let mut app = Self {
             menu,
+            password_visible_until: None,
             session,
             session_checkpoint,
             button_down: [None; 4],
@@ -1003,6 +1009,8 @@ impl DesktopApp {
             controller_encoder_down: None,
             #[cfg(desktop_host)]
             controller_header_restore_at: None,
+            #[cfg(desktop_host)]
+            small_feedback: None,
             #[cfg(desktop_host)]
             parameter_touch_seen: rackforge_core::parameter_touch::PARAMETER_TOUCHES
                 .current_sequence(),
@@ -2403,6 +2411,10 @@ impl DesktopApp {
     fn apply_input(&mut self, input: Input) {
         let target_before = self.menu.parameter_target_instance_id().map(str::to_owned);
         self.menu.apply_input(input);
+        self.password_visible_until = self
+            .menu
+            .editing_password()
+            .then(|| Instant::now() + Duration::from_millis(1_500));
         while let Some(command) = self.menu.take_command() {
             self.apply_command(command);
         }
@@ -2471,15 +2483,25 @@ impl DesktopApp {
         // -- in PLAY or in a Rack's Slot.
         if let Some(touch) = rackforge_core::parameter_touch::PARAMETER_TOUCHES
             .latest(&mut self.parameter_touch_seen)
-            && let Some(header) = self.parameter_touch_header(&touch)
+            && let Some(report) = self.parameter_touch_report(&touch)
         {
-            self.show_controller_host_value(header);
+            let pickup = report.control.map(|_| (touch.value, f64::from(touch.parameter_position)));
+            let feedback = ControlFeedback::parameter(
+                &report.parameter,
+                report.display_decimals,
+                touch.control,
+                f64::from(touch.control_position),
+                pickup,
+                touch.fn_layer,
+            );
+            self.show_controller_host_value(Self::parameter_touch_header(&report), feedback);
         }
         if self
             .controller_header_restore_at
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             self.controller_header_restore_at = None;
+            self.small_feedback = None;
             self.render_controller_screen();
         } else if self.controller_header_restore_at.is_none() {
             // The glass follows the machine's state, not the player's
@@ -2734,7 +2756,10 @@ impl DesktopApp {
                     self.status = error;
                     return;
                 }
-                self.show_controller_host_value(parameter.little_header());
+                self.show_controller_host_value(
+                    parameter.little_header(),
+                    ControlFeedback::master(parameter),
+                );
             }
             // The header names the parameter the control actually moved,
             // once its link has run; the role's fixed label and the raw CC
@@ -2874,17 +2899,13 @@ impl DesktopApp {
 
     /// LITTLE's header for a touch: the parameter's own name and value.
     #[cfg(desktop_host)]
-    fn parameter_touch_header(
-        &self,
-        touch: &rackforge_core::parameter_touch::ParameterTouch,
-    ) -> Option<String> {
-        let report = self.parameter_touch_report(touch)?;
+    fn parameter_touch_header(report: &ParameterTouchReport) -> String {
         let arrow = match report.pickup {
             ParameterTouchPickup::Engaged => None,
             ParameterTouchPickup::MoveUp => Some(rackforge_surface_runtime::PickupArrow::Up),
             ParameterTouchPickup::MoveDown => Some(rackforge_surface_runtime::PickupArrow::Down),
         };
-        Some(rackforge_surface_runtime::fn_layer_header(
+        rackforge_surface_runtime::fn_layer_header(
             rackforge_surface_runtime::parameter_touch_header(
                 &report.parameter,
                 report.value,
@@ -2893,11 +2914,12 @@ impl DesktopApp {
                 report.control,
             ),
             report.fn_layer,
-        ))
+        )
     }
 
     #[cfg(desktop_host)]
-    fn show_controller_host_value(&mut self, header: String) {
+    fn show_controller_host_value(&mut self, header: String, feedback: ControlFeedback) {
+        self.small_feedback = Some(feedback);
         let mut screen = self.menu.render();
         screen.header = Header::Visible(header);
         if let Some(audio) = &self.audio {
@@ -2920,7 +2942,16 @@ impl DesktopApp {
                     if let Some(input) = input {
                         self.apply_input(input);
                     }
-                    let _ = response.send(self.menu.render_small_for(viewport));
+                    let mut screen = self.menu.render_small_for(viewport);
+                    let now = Instant::now();
+                    if self.password_visible_until.is_none_or(|end| now >= end) {
+                        screen.mask_password_cursor();
+                    }
+                    #[cfg(desktop_host)]
+                    if self.controller_header_restore_at.is_some_and(|end| now < end) {
+                        screen.feedback.clone_from(&self.small_feedback);
+                    }
+                    let _ = response.send(screen);
                 }
                 web::DesktopControlCall::Session { request, response } => {
                     let _ = response.send(self.handle_web_control(request));

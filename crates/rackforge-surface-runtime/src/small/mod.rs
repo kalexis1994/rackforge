@@ -4,27 +4,39 @@
 mod component_tests;
 mod components;
 mod controls;
+mod editor;
 mod font;
 mod gallery;
+mod header;
 #[cfg(test)]
 mod instrument_tests;
+#[cfg(test)]
+mod interaction_tests;
 mod keys;
 mod live;
 mod output;
+mod pickup_example;
 mod pixels;
+mod program;
 mod projection;
 mod rack;
 mod retained;
+mod synthesis;
+#[cfg(test)]
+mod synthesis_tests;
 #[cfg(test)]
 mod tests;
 mod velocity;
 mod viewport;
 
 pub use components::{Control, ControlPanel, Position, Widget};
+pub use editor::TextField;
 pub use gallery::ComponentGallery;
+pub use header::{ControlFeedback, Section};
 pub use keys::SoftKey;
 pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
 pub use retained::{Change, RetainedSurface};
+pub use synthesis::{Envelope, Stage, Waveform};
 pub use velocity::VelocityHandle;
 pub use viewport::Viewport;
 
@@ -32,6 +44,8 @@ pub use viewport::Viewport;
 pub struct SmallScreen {
     pub viewport: Viewport,
     pub title: String,
+    pub section: Section,
+    pub feedback: Option<ControlFeedback>,
     pub body: Body,
     pub keys: [SoftKey; 4],
 }
@@ -45,6 +59,7 @@ pub enum Body {
         total: usize,
     },
     Controls(ControlPanel),
+    Text(TextField),
     Message {
         first: String,
         second: String,
@@ -94,6 +109,8 @@ impl Viewport {
             .min(total.saturating_sub(capacity));
         let rows = (first..total.min(first + capacity)).map(row).collect();
         Some(SmallScreen {
+            section: Default::default(),
+            feedback: None,
             viewport: self,
             title: title.into(),
             body: Body::List {
@@ -148,8 +165,14 @@ impl SmallScreen {
                 )
             }
             Body::Controls(panel) => panel.description(),
+            Body::Text(field) => field.description(),
             Body::Message { first, second } => format!("{first}  {second}"),
         };
-        format!("{}  {}", self.title, body.trim())
+        let context = self
+            .feedback
+            .as_ref()
+            .map(|feedback| format!("  {}", feedback.description()))
+            .unwrap_or_default();
+        format!("{}  {}{context}", self.title, body.trim())
     }
 }

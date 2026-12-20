@@ -9,11 +9,13 @@ impl Menu {
         self.render_small_for(Viewport::KEYLAB)
     }
     pub fn render_small_for(&self, viewport: Viewport) -> SmallScreen {
-        self.small_page(viewport).unwrap_or_else(|| {
+        let mut screen = self.small_page(viewport).unwrap_or_else(|| {
             // Preserve the original handling of busy states, confirmations,
-            // text editing, empty collections and less common settings.
+            // empty collections and less common settings.
             let screen = self.render();
             SmallScreen {
+                section: Default::default(),
+                feedback: None,
                 viewport,
                 title: screen
                     .header
@@ -29,7 +31,9 @@ impl Menu {
                     super::SoftKey::BROWSE
                 },
             }
-        })
+        });
+        screen.section = super::Section::for_page(self.page);
+        screen
     }
 
     fn small_page(&self, viewport: Viewport) -> Option<SmallScreen> {
@@ -38,6 +42,18 @@ impl Menu {
         }
 
         match self.page {
+            Page::ConfigRackName
+            | Page::ConfigRackSlotName
+            | Page::ConfigSongName
+            | Page::ConfigSongPartName
+            | Page::ConfigSetlistName
+            | Page::PluginPresetName
+            | Page::PluginName
+            | Page::SystemWifiPassword => self.small_text_field(viewport),
+            Page::ProgramEditorRoot
+            | Page::ProgramEditorSection
+            | Page::ProgramEditorField
+            | Page::ProgramEditorSound => self.small_program(viewport),
             Page::Home => viewport.labels("RACKFORGE", self.home_index, &HOME_ITEMS),
             Page::Live => {
                 viewport.menu_with_details("LIVE", self.live_index, &LIVE_ITEMS, &LIVE_DETAILS)

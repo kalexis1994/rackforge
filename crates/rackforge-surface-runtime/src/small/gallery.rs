@@ -11,11 +11,17 @@ pub struct ComponentGallery {
     pulse: usize,
     browsing: bool,
     selected: usize,
+    pickup: super::pickup_example::PickupExample,
 }
 
 #[derive(Clone, Copy)]
 enum Example {
     Studio,
+    Envelope,
+    Waveform,
+    Name,
+    Password,
+    Pickup,
     Velocity,
     Split,
     Slot(SlotField),
@@ -30,7 +36,7 @@ enum SlotField {
     Pan = 9,
 }
 
-const EXAMPLES: [(&str, Example); 7] = [
+const EXAMPLES: [(&str, Example); 12] = [
     ("Studio", Example::Studio),
     ("Velocity", Example::Velocity),
     ("Low key", Example::Slot(SlotField::LowKey)),
@@ -38,6 +44,11 @@ const EXAMPLES: [(&str, Example); 7] = [
     ("Split key", Example::Split),
     ("Level", Example::Slot(SlotField::Level)),
     ("Pan", Example::Slot(SlotField::Pan)),
+    ("Envelope", Example::Envelope),
+    ("Waveform", Example::Waveform),
+    ("Text", Example::Name),
+    ("Password", Example::Password),
+    ("Pickup", Example::Pickup),
 ];
 
 const LEVELS: [f64; 4] = [-12.0, -2.0, -38.0, -24.0];
@@ -65,6 +76,7 @@ impl Default for ComponentGallery {
             pulse: 0,
             browsing: false,
             selected: 0,
+            pickup: Default::default(),
         }
     }
 }
@@ -74,6 +86,32 @@ impl ComponentGallery {
         if input == Input::Button4Long {
             *self = Self::default();
             return;
+        }
+        if !self.browsing {
+            match EXAMPLES[self.selected].1 {
+                Example::Name | Example::Password => {
+                    self.menu.apply_input(input);
+                    self.menu.take_command();
+                    self.browsing = !matches!(
+                        self.menu.page,
+                        Page::PluginPresetName | Page::SystemWifiPassword
+                    );
+                    if self.menu.page == Page::SystemWifiPassword
+                        && !self.menu.wifi_password.is_editing()
+                    {
+                        self.menu.wifi_password.clear();
+                        self.browsing = true;
+                    }
+                    return;
+                }
+                Example::Pickup => {
+                    if let Some(action) = input.default_navigation() {
+                        self.browsing = self.pickup.navigate(action);
+                    }
+                    return;
+                }
+                _ => {}
+            }
         }
         let Some(action) = input.default_navigation() else {
             return;
@@ -103,7 +141,9 @@ impl ComponentGallery {
                 .complete_plugin_parameter_set(OUTPUT, LEVELS[self.pulse]);
         }
         // A completed rack edit normally returns to the slot editor.
-        self.browsing = self.menu.page == Page::ConfigRackSlotEditor;
+        self.browsing = self.menu.page == Page::ConfigRackSlotEditor
+            || (matches!(EXAMPLES[self.selected].1, Example::Waveform)
+                && self.menu.page == Page::PluginParameters);
     }
 
     fn open_example(&mut self) {
@@ -112,7 +152,32 @@ impl ComponentGallery {
         self.browsing = false;
         menu.keyboard_parts_editing = matches!(example, Example::Split);
         match example {
-            Example::Studio => menu.page = Page::PluginParameters,
+            Example::Studio | Example::Envelope | Example::Waveform => {
+                menu.page = Page::PluginParameters;
+                menu.plugin_parameter_page_index =
+                    usize::from(matches!(example, Example::Envelope));
+                menu.plugin_parameter_index = if matches!(example, Example::Waveform) {
+                    3
+                } else {
+                    0
+                };
+                if matches!(example, Example::Waveform) {
+                    menu.apply_input(Input::EncoderPress);
+                }
+            }
+            Example::Name => {
+                menu.page = Page::PluginPresetName;
+                menu.plugin_preset_name = crate::plugin_preset_name_editor("NEON KEYS");
+                menu.apply_input(Input::EncoderPress);
+            }
+            Example::Password => {
+                menu.page = Page::SystemWifiPassword;
+                menu.wifi_password.clear();
+                menu.apply_input(Input::EncoderPress);
+            }
+            Example::Pickup => {
+                self.pickup = Default::default();
+            }
             Example::Velocity => menu.page = Page::MidiVelocityPoints,
             Example::Slot(_) | Example::Split => {
                 menu.performance_child_editor_index = match example {
@@ -127,6 +192,9 @@ impl ComponentGallery {
 
     pub fn screen(&self, viewport: Viewport) -> SmallScreen {
         if !self.browsing {
+            if matches!(EXAMPLES[self.selected].1, Example::Pickup) {
+                return self.pickup.screen(viewport);
+            }
             return self.menu.render_small_for(viewport);
         }
         let mut screen = viewport
@@ -134,7 +202,11 @@ impl ComponentGallery {
                 let (name, example) = EXAMPLES[i];
                 let value = match example {
                     Example::Studio => "6".into(),
-                    Example::Velocity => "".into(),
+                    Example::Envelope => "ADSR".into(),
+                    Example::Waveform => "OSC".into(),
+                    Example::Name | Example::Password | Example::Pickup | Example::Velocity => {
+                        "".into()
+                    }
                     Example::Split => crate::midi_note_name(self.menu.keyboard_split_key()),
                     Example::Slot(field) => self
                         .menu
@@ -145,6 +217,7 @@ impl ComponentGallery {
                 Row::new(name).value(value)
             })
             .expect("Gallery selection is always in range");
+        screen.section = super::Section::Gallery;
         screen.keys[3] = SoftKey::Reset;
         screen
     }
@@ -175,4 +248,28 @@ fn example_rack() -> RackDefinition {
             pan_per_mille: -350,
         }],
     }
+}
+
+#[cfg(test)]
+pub(super) fn example(label: &str) -> ComponentGallery {
+    let mut gallery = ComponentGallery::default();
+    gallery.apply_input(Input::Button4);
+    for _ in 0..EXAMPLES.len() {
+        let screen = gallery.screen(Viewport::KEYLAB);
+        let super::Body::List {
+            rows,
+            selected,
+            first,
+            ..
+        } = screen.body
+        else {
+            panic!("Expected the example browser")
+        };
+        if rows[selected - first].label == label {
+            gallery.apply_input(Input::EncoderPress);
+            return gallery;
+        }
+        gallery.apply_input(Input::EncoderRight);
+    }
+    panic!("Missing example {label}");
 }

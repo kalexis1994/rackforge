@@ -28,6 +28,12 @@ impl Canvas {
         }
         self.header(title, &counter);
         if panel.visible.len() == 1 {
+            if let Widget::Envelope(envelope) = control.widget
+                && body >= 28
+            {
+                self.envelope_editor(control, envelope);
+                return;
+            }
             self.detail(control);
             return;
         }
@@ -45,6 +51,53 @@ impl Canvas {
                 height: (row + 1) * body / rows - y,
             };
             self.tile(control, area, index == panel.focus);
+        }
+    }
+
+    fn envelope_editor(&mut self, control: &Control, envelope: crate::small::Envelope) {
+        let width = self.grid.width;
+        let height = self.grid.body;
+        let top = self.grid.top;
+        let scale = if height >= 62 && width >= 176 { 2 } else { 1 };
+        let columns = (width - 4) / (6 * scale);
+        let value_width = control.value.chars().count().min(columns.saturating_sub(3));
+        self.ink = Role::Label;
+        self.text(2, top + 1, &control.name, columns - value_width - 1, scale);
+        self.ink = Role::Value;
+        self.text(
+            width - 2 - 6 * scale * value_width,
+            top + 1,
+            &control.value,
+            value_width,
+            scale,
+        );
+        let heading = 7 * scale + 4;
+        let show_stages = height >= 48;
+        let legend = if show_stages { 12 } else { 0 };
+        self.widget(
+            Area {
+                x: 1,
+                y: top + heading,
+                width: width - 2,
+                height: height - heading - legend - 1,
+            },
+            control.widget,
+        );
+        if show_stages {
+            for (i, letter) in ["A", "D", "S", "R"].into_iter().enumerate() {
+                let x = i * width / 4;
+                let w = (i + 1) * width / 4 - x;
+                let y = top + height - legend;
+                let active = i == envelope.focus as usize;
+                self.ink = if active { Role::Value } else { Role::Strip };
+                self.fill(x + 1, y, w - 2, 10);
+                self.ink = if active {
+                    Role::OnFocus
+                } else {
+                    Role::Secondary
+                };
+                self.label_in(x, w, y + 1, letter, 1);
+            }
         }
     }
 
@@ -153,11 +206,12 @@ impl Canvas {
             }
             _ => None,
         };
-        let (preferred, limit) = if readout.is_some() {
-            (width / 2, height * 2)
-        } else {
-            (width * 2 / 5, height + 12)
-        };
+        let (preferred, limit) =
+            if readout.is_some() || matches!(control.widget, Widget::Waveform(_)) {
+                (width / 2, height * 2)
+            } else {
+                (width * 2 / 5, height + 12)
+            };
         let left = preferred.min(width - 6 - value_width).min(limit);
         self.widget(
             Area {

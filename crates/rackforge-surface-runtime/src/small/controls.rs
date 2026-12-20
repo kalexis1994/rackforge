@@ -30,40 +30,60 @@ impl Menu {
         if editing {
             self.plugin_parameter_editor.as_ref()?;
         }
-        let panel = ControlPanel::new(
-            viewport,
-            parameters.len(),
-            self.plugin_parameter_index,
-            editing,
-            |i| {
-                let parameter = parameters[i];
-                let value = self.plugin_parameter_value(parameter);
-                let widget = parameter_widget(parameter, value);
-                let action = match widget {
-                    _ if parameter.flags.read_only => SoftKey::Unavailable,
-                    Widget::Trigger => SoftKey::Trigger,
-                    Widget::Meter { .. }
-                        if matches!(parameter.kind, ParameterKind::Meter { .. }) =>
-                    {
-                        SoftKey::Unavailable
-                    }
-                    _ => SoftKey::Edit,
-                };
-                Control {
-                    name: parameter.name.clone(),
-                    value: if widget == Widget::Trigger {
-                        "FIRE".to_owned()
-                    } else {
-                        little_parameter_display(parameter, value, schema.display_decimals)
-                    },
-                    widget,
-                    action,
+        let index = self.plugin_parameter_index;
+        let selected = *parameters.get(index)?;
+        let control = |i: usize| {
+            let parameter = parameters[i];
+            let value = self.plugin_parameter_value(parameter);
+            let widget = parameter_widget(parameter, value);
+            let action = match widget {
+                _ if parameter.flags.read_only => SoftKey::Unavailable,
+                Widget::Trigger => SoftKey::Trigger,
+                Widget::Meter { .. } if matches!(parameter.kind, ParameterKind::Meter { .. }) => {
+                    SoftKey::Unavailable
                 }
+                _ => SoftKey::Edit,
+            };
+            Control {
+                name: parameter.name.clone(),
+                value: if widget == Widget::Trigger {
+                    "FIRE".to_owned()
+                } else {
+                    little_parameter_display(parameter, value, schema.display_decimals)
+                },
+                widget,
+                action,
+            }
+        };
+        if let Some(envelope) = super::Envelope::resolve(
+            &selected.id,
+            parameters.iter().copied(),
+            |parameter| &parameter.id,
+            |parameter| {
+                let unit = match &parameter.kind {
+                    ParameterKind::Float { unit, .. } | ParameterKind::Integer { unit, .. } => {
+                        unit.as_deref().unwrap_or("")
+                    }
+                    _ => return None,
+                };
+                Some(super::synthesis::Reading {
+                    unit,
+                    value: Some(self.plugin_parameter_value(parameter)),
+                })
             },
-        )?;
+        ) {
+            let focused = Control {
+                widget: Widget::Envelope(envelope),
+                ..control(index)
+            };
+            return Some(viewport.spotlight(&page.name, focused, index, parameters.len(), editing));
+        }
+        let panel = ControlPanel::new(viewport, parameters.len(), index, editing, control)?;
         let mut keys = SoftKey::BROWSE;
         keys[0] = panel.focused().action;
         Some(SmallScreen {
+            section: Default::default(),
+            feedback: None,
             title: page.name.clone(),
             viewport,
             body: Body::Controls(panel),
@@ -77,11 +97,20 @@ fn parameter_widget(parameter: &ParameterDescriptor, value: f64) -> Widget {
         ParameterKind::Boolean { .. } => return Widget::Toggle { on: value >= 0.5 },
         ParameterKind::Trigger => return Widget::Trigger,
         ParameterKind::Enum { choices, .. } => {
+            let selected = choices
+                .iter()
+                .position(|choice| f64::from(choice.value) == value);
+            if let Some(wave) = selected.and_then(|index| {
+                super::Waveform::choice(
+                    &parameter.id,
+                    choices.iter().map(|c| c.name.as_str()),
+                    index,
+                )
+            }) {
+                return Widget::Waveform(wave);
+            }
             return Widget::Selector {
-                selected: choices
-                    .iter()
-                    .position(|choice| f64::from(choice.value) == value)
-                    .unwrap_or(0),
+                selected: selected.unwrap_or(0),
                 count: choices.len(),
             };
         }

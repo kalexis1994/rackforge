@@ -29,8 +29,10 @@ fn instrument_menu() -> Menu {
 
 #[test]
 fn geometry_changes_rows_and_preserves_focus_and_padding() {
-    let mut menu = Menu::default();
-    menu.page = Page::Config;
+    let mut menu = Menu {
+        page: Page::Config,
+        ..Menu::default()
+    };
     assert_eq!(Viewport::KEYLAB.visible_rows(), 3);
     assert_eq!(PixelFormat::MonoPages.frame_bytes(Viewport::KEYLAB), 1024);
     assert_eq!(Viewport::new(96, 32).unwrap().visible_rows(), 1);
@@ -319,9 +321,11 @@ fn parameter_actions_follow_the_schema_without_consulting_the_legend() {
 
 #[test]
 fn extra_horizontal_space_reveals_detail_without_changing_navigation() {
-    let mut menu = Menu::default();
-    menu.page = Page::Config;
-    menu.config_index = 3;
+    let mut menu = Menu {
+        page: Page::Config,
+        config_index: 3,
+        ..Menu::default()
+    };
     for width in [96, 128, 240] {
         let screen = menu.render_small_for(Viewport::new(width, 64).unwrap());
         let Body::List {

@@ -37,6 +37,11 @@ pub struct ParameterTouch {
     /// once engaged, and while it is on its way, where it has got to -- so
     /// a screen can show the fader closing in rather than a frozen number.
     pub control: f64,
+    /// Normalized travel on the link, in physical order for inverted faders.
+    /// The two positions coincide
+    /// when engaged. Keep these separate from rounded parameter values.
+    pub control_position: f32,
+    pub parameter_position: f32,
     /// Made through the controller's Fn layer.
     pub fn_layer: bool,
 }
@@ -51,6 +56,7 @@ pub struct ParameterTouchCell {
     index_and_pickup: AtomicU64,
     value: AtomicU64,
     control: AtomicU64,
+    travel: AtomicU64,
 }
 
 impl Default for ParameterTouchCell {
@@ -67,6 +73,7 @@ impl ParameterTouchCell {
             index_and_pickup: AtomicU64::new(0),
             value: AtomicU64::new(0),
             control: AtomicU64::new(0),
+            travel: AtomicU64::new(0),
         }
     }
 
@@ -87,6 +94,9 @@ impl ParameterTouchCell {
         self.value.store(touch.value.to_bits(), Ordering::Relaxed);
         self.control
             .store(touch.control.to_bits(), Ordering::Relaxed);
+        let travel = u64::from(touch.control_position.to_bits())
+            | (u64::from(touch.parameter_position.to_bits()) << 32);
+        self.travel.store(travel, Ordering::Relaxed);
         self.sequence.fetch_add(1, Ordering::Release);
     }
 
@@ -106,6 +116,7 @@ impl ParameterTouchCell {
             let packed = self.index_and_pickup.load(Ordering::Relaxed);
             let value = f64::from_bits(self.value.load(Ordering::Relaxed));
             let control = f64::from_bits(self.control.load(Ordering::Relaxed));
+            let travel = self.travel.load(Ordering::Relaxed);
             fence(Ordering::Acquire);
             if self.sequence.load(Ordering::Relaxed) != before {
                 continue;
@@ -122,6 +133,8 @@ impl ParameterTouchCell {
                 value,
                 pickup,
                 control,
+                control_position: f32::from_bits(travel as u32),
+                parameter_position: f32::from_bits((travel >> 32) as u32),
                 fn_layer: packed & (1 << 34) != 0,
             });
         }
@@ -171,6 +184,8 @@ mod tests {
             value: 1462.5,
             pickup: TouchPickup::Engaged,
             control: 1462.5,
+            control_position: 0.8,
+            parameter_position: 0.8,
             fn_layer: false,
         });
         cell.record(ParameterTouch {
@@ -179,6 +194,8 @@ mod tests {
             value: 45.0,
             pickup: TouchPickup::MoveDown,
             control: 900.0,
+            control_position: 0.6,
+            parameter_position: 0.25,
             fn_layer: true,
         });
         let touch = cell.latest(&mut seen).unwrap();
@@ -187,6 +204,10 @@ mod tests {
         assert_eq!(touch.value, 45.0);
         assert_eq!(touch.pickup, TouchPickup::MoveDown);
         assert_eq!(touch.control, 900.0);
+        assert_eq!(
+            (touch.control_position, touch.parameter_position),
+            (0.6, 0.25)
+        );
         assert!(touch.fn_layer);
         assert_eq!(cell.latest(&mut seen), None);
         assert!(touch_names(&touch, "slot.piano"));

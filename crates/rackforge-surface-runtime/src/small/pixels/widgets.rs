@@ -1,17 +1,22 @@
 use super::{Area, Canvas, Role};
 use crate::small::{Position, Widget};
 
+mod envelope;
 mod fader;
 mod keyboard;
 mod knob;
 mod pan;
 mod switches;
+mod trace;
 mod velocity;
+mod waveform;
 
 impl Canvas {
     pub(super) fn widget(&mut self, area: Area, widget: Widget) {
         debug_assert!(area.width >= 24 && area.height >= 15);
         match widget {
+            Widget::Waveform(shape) => self.waveform(area, shape),
+            Widget::Envelope(envelope) => self.envelope(area, envelope),
             Widget::Velocity { curve, handle } => self.velocity_curve(area, curve, handle),
             Widget::KeyRange {
                 low,

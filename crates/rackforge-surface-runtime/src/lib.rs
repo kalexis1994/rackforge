@@ -10425,7 +10425,7 @@ mod tests {
         }
     }
 
-    fn draft(draft_id: u64, preview_sound_id: &str) -> ProgramDraftState {
+    pub(super) fn draft(draft_id: u64, preview_sound_id: &str) -> ProgramDraftState {
         ProgramDraftState {
             draft_id,
             instance_id: InstanceId::new("live.main.instrument.1").unwrap(),

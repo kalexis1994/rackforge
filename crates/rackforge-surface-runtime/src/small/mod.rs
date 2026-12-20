@@ -6,14 +6,18 @@ mod components;
 mod controls;
 mod font;
 mod gallery;
+#[cfg(test)]
+mod instrument_tests;
 mod keys;
 mod live;
 mod output;
 mod pixels;
 mod projection;
+mod rack;
 mod retained;
 #[cfg(test)]
 mod tests;
+mod velocity;
 mod viewport;
 
 pub use components::{Control, ControlPanel, Position, Widget};
@@ -21,6 +25,7 @@ pub use gallery::ComponentGallery;
 pub use keys::SoftKey;
 pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
 pub use retained::{Change, RetainedSurface};
+pub use velocity::VelocityHandle;
 pub use viewport::Viewport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

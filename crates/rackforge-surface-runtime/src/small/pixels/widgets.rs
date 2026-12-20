@@ -2,13 +2,24 @@ use super::{Area, Canvas, Role};
 use crate::small::{Position, Widget};
 
 mod fader;
+mod keyboard;
 mod knob;
+mod pan;
 mod switches;
+mod velocity;
 
 impl Canvas {
     pub(super) fn widget(&mut self, area: Area, widget: Widget) {
         debug_assert!(area.width >= 24 && area.height >= 15);
         match widget {
+            Widget::Velocity { curve, handle } => self.velocity_curve(area, curve, handle),
+            Widget::KeyRange {
+                low,
+                high,
+                cursor,
+                split,
+            } => self.keyboard(area, low, high, cursor, split),
+            Widget::Pan { position } => self.pan(area, position),
             Widget::Knob { position, origin } => self.knob(area, position, origin),
             Widget::Fader { position, origin } => self.fader(area, position, origin),
             Widget::Toggle { on } => self.toggle(area, on),

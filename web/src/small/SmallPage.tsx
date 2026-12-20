@@ -94,7 +94,7 @@ export function SmallPage() {
         </div>
       </div>
       {gallery && <p className="small-guide">
-        Turn to browse and press to edit. Pulse changes the output meter. Reset restores the examples.
+        Press Back in Studio for all examples. Turn to browse, press to edit. Hold the fourth key to reset.
       </p>}
       <div className="small-foot">
         <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? (gallery ? "Gallery · Local values only" : "Host connected") : "Connecting…"}</span>

@@ -113,6 +113,8 @@ fn real_gallery_edits_undo_commit_pulse_and_reset_stay_in_the_preview() {
     gallery.apply_input(Input::EncoderPress);
     assert_eq!(screen(&gallery), output);
     gallery.apply_input(Input::Button4);
+    assert_eq!(screen(&gallery).keys[3], SoftKey::Reset);
+    gallery.apply_input(Input::Button4);
     assert_eq!(screen(&gallery), first);
 }
 

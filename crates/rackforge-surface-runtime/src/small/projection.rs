@@ -51,6 +51,15 @@ impl Menu {
             Page::Midi => {
                 viewport.menu_with_details("MIDI", self.midi_index, &MIDI_ITEMS, &MIDI_DETAILS)
             }
+            Page::MidiVelocityTarget | Page::MidiVelocityPoints | Page::MidiVelocityValue => {
+                self.small_velocity(viewport)
+            }
+            Page::ConfigRackSlotEditor
+            | Page::ConfigRackSlotLowKey
+            | Page::ConfigRackSlotHighKey
+            | Page::ConfigRackSlotPan
+            | Page::ConfigRackSlotLevel
+            | Page::KeyboardParts => self.small_rack(viewport),
             Page::Audio => viewport.list("AUDIO", self.audio_index, AUDIO_ITEMS.len(), |index| {
                 Row::new(AUDIO_ITEMS[index]).value(self.audio_setting_detail(index))
             }),

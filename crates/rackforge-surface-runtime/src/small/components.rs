@@ -1,6 +1,7 @@
 //! The renderer consumes these presentation values without knowing about
 //! plugin schemas, parameter IDs, or the host's editing state machine.
-use super::{SoftKey, Viewport};
+use super::{Body, SmallScreen, SoftKey, VelocityHandle, Viewport};
+use rackforge_midi_api::velocity_curve::VelocityCurve;
 
 /// A normalized physical position with stable equality for frame reuse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,6 +19,19 @@ impl Position {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Widget {
+    Velocity {
+        curve: VelocityCurve,
+        handle: VelocityHandle,
+    },
+    KeyRange {
+        low: u8,
+        high: u8,
+        cursor: u8,
+        split: bool,
+    },
+    Pan {
+        position: Position,
+    },
     Knob {
         position: Position,
         origin: Position,
@@ -57,6 +71,40 @@ pub struct ControlPanel {
     pub(super) total: usize,
     pub(super) focus: usize,
     pub(super) editing: bool,
+}
+
+impl Viewport {
+    /// Keep the encoder's absolute position when a diagram needs the whole body.
+    pub(super) fn spotlight(
+        self,
+        title: impl Into<String>,
+        control: Control,
+        index: usize,
+        total: usize,
+        editing: bool,
+    ) -> SmallScreen {
+        let mut keys = if editing {
+            SoftKey::EDIT
+        } else {
+            SoftKey::BROWSE
+        };
+        if !editing {
+            keys[0] = control.action;
+        }
+        SmallScreen {
+            viewport: self,
+            title: title.into(),
+            keys,
+            body: Body::Controls(ControlPanel {
+                visible: vec![control],
+                columns: 1,
+                selected: index,
+                total,
+                focus: 0,
+                editing,
+            }),
+        }
+    }
 }
 
 impl ControlPanel {
@@ -105,8 +153,18 @@ impl ControlPanel {
 
     pub(super) fn description(&self) -> String {
         let control = self.focused();
+        let detail = match control.widget {
+            Widget::Velocity { curve, handle } => {
+                let (input, output) = handle.coordinates(curve);
+                format!("  MIDI {input} to {output}")
+            }
+            Widget::KeyRange {
+                low, high, cursor, ..
+            } => format!("  MIDI {cursor}  range {low} to {high}"),
+            _ => String::new(),
+        };
         if self.editing {
-            format!("{}  {}", control.name, control.value)
+            format!("{}  {}{detail}", control.name, control.value)
         } else {
             let availability = if control.action.enabled() {
                 ""
@@ -114,7 +172,7 @@ impl ControlPanel {
                 "  read only"
             };
             format!(
-                "{} of {}  {}  {}{}",
+                "{} of {}  {}  {}{}{detail}",
                 self.selected + 1,
                 self.total,
                 control.name,

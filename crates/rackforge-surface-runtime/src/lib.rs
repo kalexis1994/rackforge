@@ -5043,36 +5043,25 @@ impl Menu {
         )
     }
 
-    fn render_rack_slot_editor(&self) -> Screen {
-        if self.keyboard_parts_editing {
-            let part = self.keyboard_part_config();
-            let detail = match self.performance_child_editor_index {
-                0 => part.midi_channel.to_string(),
-                1 => midi_note_name(self.keyboard_split_key()),
-                2 => {
-                    let octave = part.transpose / 12;
-                    if octave == 0 {
-                        "ORIGINAL".into()
-                    } else {
-                        format!("{octave:+}")
-                    }
+    fn keyboard_part_detail(&self, index: usize) -> String {
+        let part = self.keyboard_part_config();
+        match index {
+            0 => part.midi_channel.to_string(),
+            1 => midi_note_name(self.keyboard_split_key()),
+            2 => {
+                let octave = part.transpose / 12;
+                if octave == 0 {
+                    "ORIGINAL".into()
+                } else {
+                    format!("{octave:+}")
                 }
-                _ => " ".into(),
-            };
-            return Screen::with_header(
-                indexed_title(
-                    &format!("PART {}", self.keyboard_parts_index + 1),
-                    self.performance_child_editor_index,
-                    KEYBOARD_PART_EDITOR_ITEMS.len(),
-                ),
-                KEYBOARD_PART_EDITOR_ITEMS[self.performance_child_editor_index],
-                normalized_display_text(&detail, " "),
-            );
+            }
+            _ => " ".into(),
         }
-        let Some(slot) = self.focused_rack_slot() else {
-            return Screen::with_header("SLOT", "EMPTY", "BACK");
-        };
-        let detail = match self.performance_child_editor_index {
+    }
+
+    fn rack_slot_detail(&self, slot: &RackSlot, index: usize) -> String {
+        match index {
             0 => slot.name.clone(),
             1 if slot.plugin_id == self.active_plugin_id => self.active_plugin_name.clone(),
             1 => slot.plugin_id.clone(),
@@ -5113,7 +5102,26 @@ impl Menu {
                 }
             }
             _ => "Remove Slot".into(),
+        }
+    }
+
+    fn render_rack_slot_editor(&self) -> Screen {
+        if self.keyboard_parts_editing {
+            let detail = self.keyboard_part_detail(self.performance_child_editor_index);
+            return Screen::with_header(
+                indexed_title(
+                    &format!("PART {}", self.keyboard_parts_index + 1),
+                    self.performance_child_editor_index,
+                    KEYBOARD_PART_EDITOR_ITEMS.len(),
+                ),
+                KEYBOARD_PART_EDITOR_ITEMS[self.performance_child_editor_index],
+                normalized_display_text(&detail, " "),
+            );
+        }
+        let Some(slot) = self.focused_rack_slot() else {
+            return Screen::with_header("SLOT", "EMPTY", "BACK");
         };
+        let detail = self.rack_slot_detail(slot, self.performance_child_editor_index);
         Screen::with_header(
             indexed_title(
                 "SLOT",

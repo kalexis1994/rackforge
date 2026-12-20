@@ -1,7 +1,7 @@
 //! The bank and the enlarged editor share one widget painter. All placement
 //! is in logical pixels, so a scale change also scales strokes and type.
 use super::{Area, Canvas, Role};
-use crate::small::{Control, ControlPanel};
+use crate::small::{Control, ControlPanel, Widget};
 
 impl Canvas {
     pub(super) fn panel(&mut self, title: &str, panel: &ControlPanel) {
@@ -14,6 +14,12 @@ impl Canvas {
         let body = self.grid.body;
         let width = self.grid.width;
         let top = self.grid.top;
+        if panel.visible.len() == 1
+            && matches!(control.widget, Widget::KeyRange { .. } | Widget::Pan { .. })
+        {
+            self.horizontal_editor(title, control, &counter, panel.editing);
+            return;
+        }
         if body < 22 {
             self.header(&control.name, &counter);
             self.ink = Role::Value;
@@ -40,6 +46,44 @@ impl Canvas {
             };
             self.tile(control, area, index == panel.focus);
         }
+    }
+
+    fn horizontal_editor(&mut self, title: &str, control: &Control, counter: &str, editing: bool) {
+        let width = self.grid.width;
+        let height = self.grid.body;
+        let top = self.grid.top;
+        let heading = if editing {
+            control.name.as_str()
+        } else {
+            title
+        };
+        let value_width = control.value.chars().count() * 6;
+        if height < 29 {
+            self.header(heading, "");
+            self.ink = Role::Value;
+            self.centered(top + (height - 7) / 2, &control.value, 1);
+            return;
+        }
+        let note = match control.widget {
+            Widget::KeyRange { cursor, .. } if editing && width >= 120 => format!("MIDI {cursor}"),
+            _ => counter.to_owned(),
+        };
+        self.header(heading, &note);
+        let scale = ((height - 20) / 7)
+            .min(width / value_width.max(1))
+            .clamp(1, 3);
+        self.ink = Role::Value;
+        self.centered(top + 1, &control.value, scale);
+        let label_height = scale * 7 + 3;
+        self.widget(
+            Area {
+                x: 2,
+                y: top + label_height,
+                width: width - 4,
+                height: height - label_height - 1,
+            },
+            control.widget,
+        );
     }
 
     fn tile(&mut self, control: &Control, area: Area, focused: bool) {
@@ -102,9 +146,19 @@ impl Canvas {
             }
             return;
         }
-        let left = (width * 2 / 5)
-            .min(width - 6 - value_width)
-            .min(height + 12);
+        let readout = match control.widget {
+            Widget::Velocity { curve, handle } => {
+                let (input, output) = handle.coordinates(curve);
+                Some(format!("{input} > {output}"))
+            }
+            _ => None,
+        };
+        let (preferred, limit) = if readout.is_some() {
+            (width / 2, height * 2)
+        } else {
+            (width * 2 / 5, height + 12)
+        };
+        let left = preferred.min(width - 6 - value_width).min(limit);
         self.widget(
             Area {
                 x: 2,
@@ -115,15 +169,21 @@ impl Canvas {
             control.widget,
         );
         let right = width - left - 2;
-        let scale = (right / value_width.max(6))
-            .min((height - 11) / 7)
-            .clamp(1, 4);
+        let readout = readout.filter(|text| height >= 36 && text.len() * 6 <= right);
+        let extra = if readout.is_some() { 10 } else { 0 };
         let gap = if height > 42 { 6 } else { 3 };
-        let label_y = top + (height - 7 - 7 * scale - gap) / 2;
+        let scale = (right / value_width.max(6))
+            .min((height - 7 - gap - extra) / 7)
+            .clamp(1, 4);
+        let label_y = top + (height - 7 - 7 * scale - gap - extra) / 2;
         self.ink = Role::Label;
         self.label_in(left, right, label_y, &control.name, 1);
         self.ink = Role::Value;
         self.label_in(left, right, label_y + 7 + gap, &control.value, scale);
+        if let Some(text) = readout {
+            self.ink = Role::Brand;
+            self.label_in(left, right, label_y + 7 + gap + 7 * scale + 3, &text, 1);
+        }
     }
 
     fn label_in(&mut self, left: usize, width: usize, y: usize, text: &str, scale: usize) {

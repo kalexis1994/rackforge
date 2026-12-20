@@ -27,8 +27,27 @@ Select **Components** in the preview to try a private instrument defined in
 [gallery.json](../../crates/rackforge-surface-runtime/src/small/gallery.json).
 This menu runs entirely inside the local preview. Its commands never reach
 the host, audio engine or a controller. **Pulse** steps through sample output
-levels. **Reset** restores defaults. While editing, the fourth key undoes
-changes. Choose **Session** to return to the live RackForge menu.
+levels. Press **Back** in Studio to open the example browser. Turn the encoder
+to choose a demonstration and press it to enter. The fourth key cancels an
+edit. **Reset** in the browser or holding the fourth key anywhere in the
+gallery restores the examples. Choose **Session** to return to the live menu.
+
+### MIDI and rack editors
+
+| Component | Session page | Display |
+| --- | --- | --- |
+| Velocity curve | Settings → MIDI → Velocity | The host curve, selected handle, normalized draft and handle coordinates when space permits |
+| Key range | Rack slot low and high keys | A scrolling piano and a fixed strip spanning MIDI 0–127 |
+| Keyboard split | Keyboard parts and split editor | Left and right zones with a marker at the first key of the right zone |
+| Level | Rack slot level | Vertical fader and percentage |
+| Stereo pan | Rack slot pan | Center reference, left/right scale and position |
+
+The curve renderer samples `VelocityCurve::evaluate`. Preview and confirmation
+share the same constraints. Coordinates describe the curve handles, including
+the floor at input zero. MIDI note-off handling remains with the host.
+Rack edits update the rack draft on confirmation. The existing rack save
+flow decides when that draft is persisted. In the gallery everything stays
+in memory. Short displays prioritize the name and value over the diagram.
 
 The same Rust components render both sources. The plugin schema provides
 the parameter type, range, unit, taper and control hint. A linear numeric

@@ -1,7 +1,11 @@
 //! SMALL is a graphical projection of the host's current menu. It never
 //! advances navigation, triggers commands or calls a plugin while painting.
+#[cfg(test)]
+mod component_tests;
+mod components;
 mod controls;
 mod font;
+mod gallery;
 mod keys;
 mod live;
 mod output;
@@ -12,6 +16,8 @@ mod retained;
 mod tests;
 mod viewport;
 
+pub use components::{Control, ControlPanel, Position, Widget};
+pub use gallery::ComponentGallery;
 pub use keys::SoftKey;
 pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
 pub use retained::{Change, RetainedSurface};
@@ -33,11 +39,7 @@ pub enum Body {
         selected: usize,
         total: usize,
     },
-    Control {
-        name: String,
-        value: String,
-        percent: u8,
-    },
+    Controls(ControlPanel),
     Message {
         first: String,
         second: String,
@@ -140,7 +142,7 @@ impl SmallScreen {
                     if row.active { "active" } else { "" }
                 )
             }
-            Body::Control { name, value, .. } => format!("{name}  {value}"),
+            Body::Controls(panel) => panel.description(),
             Body::Message { first, second } => format!("{first}  {second}"),
         };
         format!("{}  {}", self.title, body.trim())

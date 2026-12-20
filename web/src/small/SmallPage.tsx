@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { PanelTop } from "lucide-react";
 import { SmallDisplay } from "./SmallDisplay";
 import { SmallEncoder } from "./SmallEncoder";
-import { displays, keyGesture, longPress, shortPress, type PixelFormat, type Size } from "./surface";
+import { SmallKeys } from "./SmallKeys";
+import { displays, keyGesture, type PixelFormat, type Size } from "./surface";
 import { useSmallSurface } from "./useSmallSurface";
 import "./small.css";
 
@@ -34,10 +35,11 @@ function DisplaySize({ size, onChange }: { size: Size; onChange: (size: Size) =>
 }
 
 export function SmallPage() {
+  const [gallery, setGallery] = useState(false);
   const [size, setSize] = useState(displays[1]);
   const [format, setFormat] = useState<PixelFormat>("rgb888");
-  const { frame, offline, send } = useSmallSurface({ ...size, format });
-  const held = useRef(0);
+  const { frame, offline, send } = useSmallSurface({ ...size, format }, gallery);
+
 
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
@@ -57,7 +59,17 @@ export function SmallPage() {
   return <section className="small-page" aria-label="SMALL controller">
     <div className="small-module">
       <div className="small-head">
-        <h1><PanelTop aria-hidden /> SMALL</h1>
+        <div className="small-source">
+          <h1><PanelTop aria-hidden /> SMALL</h1>
+          <div role="group" aria-label="Control source">
+            {["Session", "Components"].map((label, index) =>
+              <button key={label} aria-pressed={gallery === (index === 1)}
+                onClick={event => {
+                  setGallery(index === 1);
+                  if (event.detail > 0) event.currentTarget.blur();
+                }}>{label}</button>)}
+          </div>
+        </div>
         <div className="small-size">
           <DisplaySize size={size} onChange={setSize} />
           <label>Output
@@ -74,24 +86,18 @@ export function SmallPage() {
           <div className="small-glass" style={{aspectRatio: `${size.width}/${size.height}`}}>
             {frame ? <SmallDisplay frame={frame} /> : <span>{offline ? "Offline" : "Connecting…"}</span>}
           </div>
-          <div className="small-buttons">
-            {(frame?.keys ?? ["OK","PREV","NEXT","BACK"]).map((key, index) =>
-              <button key={index} disabled={!frame || offline || !frame.enabled[index]} title={`${index + 1} · ${key}`}
-                onPointerDown={() => { held.current = performance.now(); }}
-                onClick={event => {
-                  const long = event.shiftKey || (event.detail > 0 && performance.now() - held.current >= 650);
-                  send((long ? longPress : shortPress)[index]);
-                  if (event.detail > 0) event.currentTarget.blur();
-                }}>{key}</button>)}
-          </div>
+          <SmallKeys frame={frame} offline={offline} send={send} />
         </div>
         <div className="small-turn">
           <SmallEncoder disabled={!frame || offline} send={send} />
           <span>Turn · Push</span>
         </div>
       </div>
+      {gallery && <p className="small-guide">
+        Turn to browse and press to edit. Pulse changes the output meter. Reset restores the examples.
+      </p>}
       <div className="small-foot">
-        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? "Host connected" : "Connecting…"}</span>
+        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? (gallery ? "Gallery · Local values only" : "Host connected") : "Connecting…"}</span>
         <span>← → Turn · Enter Select · Esc Back · 1–4 Keys · Shift Hold</span>
       </div>
     </div>

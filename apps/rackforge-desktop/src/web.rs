@@ -2930,6 +2930,24 @@ mod tests {
                 .status(),
             StatusCode::NOT_FOUND
         );
+        let gallery_size = Query(
+            serde_json::from_value(json!({
+                "width":128, "height":64, "format":"mono", "gallery":true
+            }))
+            .unwrap(),
+        );
+        let gallery = small::navigate(
+            State(local.clone()),
+            cache.clone(),
+            gallery_size,
+            Json(small::Gesture::Right),
+        )
+        .await;
+        assert_eq!(gallery.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(gallery.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(body["description"].as_str().unwrap().contains("Mix"));
+        assert!(receiver.try_recv().is_err());
         let invalid = small::navigate(
             State(local.clone()),
             cache.clone(),
@@ -2978,6 +2996,9 @@ mod tests {
         );
         assert!(data["description"].as_str().unwrap().contains("PLAY"));
         assert_eq!(data["enabled"], json!([true, true, true, true]));
+        assert_eq!(data["lights"].as_array().unwrap().len(), 4);
+        assert_eq!(data["lights"][1], data["lights"][2]);
+        assert_ne!(data["lights"][0], data["lights"][3]);
         let same = small::read(State(local), cache, query(99, data["revision"].as_u64())).await;
         assert_eq!(same.status(), StatusCode::NO_CONTENT);
         worker.join().unwrap();

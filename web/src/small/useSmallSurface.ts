@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { decodeFrame, type DisplayFrame, type Gesture, type DisplayProfile } from "./surface";
 
 // One exchange at a time. Never retry a write when the outcome is unknown.
-export function useSmallSurface(size: DisplayProfile) {
-  const [frame, setFrame] = useState<DisplayFrame | null>(null);
+export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
+  const [frame, setFrame] = useState<(DisplayFrame & { gallery: boolean }) | null>(null);
   const [offline, setOffline] = useState(false);
   const enqueue = useRef<(gesture: Gesture) => void>(() => {});
   const send = useCallback((gesture: Gesture) => enqueue.current(gesture), []);
@@ -21,7 +21,7 @@ export function useSmallSurface(size: DisplayProfile) {
       pending = true;
       const gesture = queue.shift();
       try {
-        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&known=${revision}`, {
+        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&gallery=${gallery}&known=${revision}`, {
           method: gesture ? "POST" : "GET",
           signal: controller.signal,
           cache: "no-store",
@@ -34,7 +34,7 @@ export function useSmallSurface(size: DisplayProfile) {
         const next = decodeFrame(await response.json(), { width, height, format });
         if (controller.signal.aborted) return;
         revision = next.revision;
-        setFrame(next);
+        setFrame({ ...next, gallery });
         setOffline(false);
         ready = true;
       } catch {
@@ -61,6 +61,6 @@ export function useSmallSurface(size: DisplayProfile) {
       window.clearTimeout(timer);
       enqueue.current = () => {};
     };
-  }, [width, height, format]);
-  return { frame: frame?.width === width && frame.height === height && frame.format === format ? frame : null, offline, send };
+  }, [width, height, format, gallery]);
+  return { frame: frame?.width === width && frame.height === height && frame.format === format && frame.gallery === gallery ? frame : null, offline, send };
 }

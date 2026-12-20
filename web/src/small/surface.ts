@@ -8,6 +8,7 @@ export interface DisplayFrame extends DisplayProfile {
   description: string;
   revision: number;
   enabled: boolean[];
+  lights: [number, number, number][];
   keys: string[];
   pixels: string;
 }
@@ -26,6 +27,9 @@ export function decodeFrame(data: unknown, size: DisplayProfile): DisplayFrame {
       typeof frame.description !== "string" || frame.format !== size.format || typeof frame.pixels !== "string" ||
       typeof frame.revision !== "number" || !Number.isSafeInteger(frame.revision) || frame.revision < 1 ||
       !Array.isArray(frame.enabled) || frame.enabled.length !== 4 || !frame.enabled.every(flag => typeof flag === "boolean") ||
+      !Array.isArray(frame.lights) || frame.lights.length !== 4 ||
+      !frame.lights.every(rgb => Array.isArray(rgb) && rgb.length === 3 &&
+        rgb.every(value => Number.isInteger(value) && value >= 0 && value <= 255)) ||
       !Array.isArray(frame.keys) || frame.keys.length !== 4 ||
       !frame.keys.every(key => typeof key === "string")) {
     throw new Error("Invalid SMALL response");
@@ -37,7 +41,7 @@ export function decodeFrame(data: unknown, size: DisplayProfile): DisplayFrame {
   if (pixels.length !== bytes) {
     throw new Error("Incomplete LCD frame");
   }
-  return { ...size, pixels, revision: frame.revision, enabled: frame.enabled, description: frame.description, keys: frame.keys };
+  return { ...size, pixels, revision: frame.revision, enabled: frame.enabled, lights: frame.lights, description: frame.description, keys: frame.keys };
 }
 
 /** Expand transport bytes without recalculating layout or colors in the preview. */

@@ -35,6 +35,9 @@ pub enum Role {
     Cancel,
     Meter,
     Tick,
+    Track,
+    Face,
+    Peak,
 }
 
 pub type Rgb = [u8; 3];
@@ -55,6 +58,9 @@ pub fn rackforge_color(role: Role) -> Rgb {
         Role::Cancel => [255, 146, 128],
         Role::Meter => [96, 232, 167],
         Role::Tick => [84, 107, 131],
+        Role::Track => [45, 64, 87],
+        Role::Face => [26, 43, 64],
+        Role::Peak => [255, 97, 118],
     }
 }
 
@@ -62,7 +68,10 @@ impl Role {
     /// Ink is semantic. A brightness threshold would erase muted tick marks
     /// and could reverse the contrast of a selected label after a theme change.
     fn mono_ink(self) -> bool {
-        !matches!(self, Self::Background | Self::Strip | Self::OnFocus)
+        !matches!(
+            self,
+            Self::Background | Self::Strip | Self::OnFocus | Self::Track | Self::Face
+        )
     }
 }
 

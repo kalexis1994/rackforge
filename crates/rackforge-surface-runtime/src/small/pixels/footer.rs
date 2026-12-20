@@ -1,0 +1,118 @@
+use super::{Area, Canvas, Role};
+use crate::small::SoftKey;
+
+impl Canvas {
+    pub(super) fn footer(&mut self, keys: [SoftKey; 4]) {
+        let top = self.grid.top + self.grid.body;
+        let height = self.grid.height - top;
+        let top_gap = usize::from(height > 9);
+        let gutter = if self.grid.width >= 192 { 2 } else { 1 };
+        for (index, key) in keys.into_iter().enumerate() {
+            let left = index * self.grid.width / 4;
+            let width = (index + 1) * self.grid.width / 4 - left;
+            let area = Area {
+                x: left + gutter,
+                y: top + top_gap,
+                width: width - 2 * gutter,
+                height: height - top_gap,
+            };
+            self.key_face(area, key, index == 0 && key.enabled());
+        }
+    }
+
+    fn key_face(&mut self, area: Area, key: SoftKey, primary: bool) {
+        let Area {
+            x,
+            y,
+            width,
+            height,
+        } = area;
+        let radius: usize = if height >= 10 { 2 } else { 1 };
+        let accent = key.accent();
+        let edge = if primary { accent } else { Role::Rule };
+        let face = if primary { accent } else { Role::Face };
+        for row in 0..height {
+            let inset = radius.saturating_sub(row);
+            self.ink = edge;
+            self.fill(x + inset, y + row, width - inset * 2, 1);
+            // Open the lower edge where the tab meets the display bezel.
+            if row > 0 {
+                self.ink = face;
+                self.fill(x + inset + 1, y + row, width - 2 * inset - 2, 1);
+            }
+        }
+
+        let label = if key == SoftKey::Reset && width < 32 {
+            "RST"
+        } else {
+            key.label()
+        };
+        let icon_only = matches!(
+            key,
+            SoftKey::Decrease | SoftKey::Increase | SoftKey::Unavailable
+        );
+        let full_width = label.len() * 6 + 9;
+        let compact_width = label.len() * 4 + 8 + usize::from(label.contains('N'));
+        let (used, compact) = if icon_only || width < compact_width + 4 {
+            (7, false)
+        } else if width >= 38 && width >= full_width + 5 && height >= 10 {
+            (full_width, false)
+        } else {
+            (compact_width, true)
+        };
+        let left = x + (width - used) / 2;
+        let top = y + (height - 7) / 2;
+        self.ink = if primary { Role::OnFocus } else { accent };
+        for (row, bits) in key.icon().iter().enumerate() {
+            for column in 0..7 {
+                if bits & (64 >> column) != 0 {
+                    self.fill(left + column, top + row, 1, 1);
+                }
+            }
+        }
+        if used == 7 {
+            return;
+        }
+        self.ink = if primary { Role::OnFocus } else { Role::Label };
+        if compact {
+            let mut pen = left + 9;
+            for letter in label.bytes() {
+                let columns = if letter == b'N' { 4 } else { 3 };
+                for (row, bits) in condensed(letter).iter().enumerate() {
+                    for column in 0..columns {
+                        if bits & (1 << (columns - column - 1)) != 0 {
+                            self.fill(pen + column, top + 1 + row, 1, 1);
+                        }
+                    }
+                }
+                pen += columns + 1;
+            }
+        } else {
+            self.text(left + 10, top, label, label.len(), 1);
+        }
+    }
+}
+
+/// Five-pixel capitals for the short legends on 128-pixel controllers.
+fn condensed(letter: u8) -> [u8; 5] {
+    match letter {
+        b'A' => [2, 5, 7, 5, 5],
+        b'B' => [6, 5, 6, 5, 6],
+        b'C' => [3, 4, 4, 4, 3],
+        b'D' => [6, 5, 5, 5, 6],
+        b'E' => [7, 4, 6, 4, 7],
+        b'F' => [7, 4, 6, 4, 4],
+        b'I' => [7, 2, 2, 2, 7],
+        b'K' => [5, 5, 6, 5, 5],
+        b'N' => [9, 13, 11, 9, 9],
+        b'O' => [2, 5, 5, 5, 2],
+        b'P' => [6, 5, 6, 4, 4],
+        b'R' => [6, 5, 6, 5, 5],
+        b'S' => [3, 4, 2, 1, 6],
+        b'T' => [7, 2, 2, 2, 2],
+        b'U' => [5, 5, 5, 5, 7],
+        b'V' => [5, 5, 5, 5, 2],
+        b'X' => [5, 5, 2, 5, 5],
+        _ => [7, 1, 2, 0, 2],
+    }
+}

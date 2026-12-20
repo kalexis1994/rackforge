@@ -1,5 +1,17 @@
 use super::{Artwork, Body, Role, SmallScreen, Viewport, font, viewport::Layout};
 
+mod footer;
+mod panel;
+mod widgets;
+
+#[derive(Clone, Copy)]
+struct Area {
+    x: usize,
+    y: usize,
+    width: usize,
+    height: usize,
+}
+
 struct Canvas {
     viewport: Viewport,
     grid: Layout,
@@ -72,11 +84,7 @@ impl SmallScreen {
                     lcd.fill(lcd.grid.width - 2, start, 2, length);
                 }
             }
-            Body::Control {
-                name,
-                value,
-                percent,
-            } => lcd.control(&self.title, name, value, *percent),
+            Body::Controls(panel) => lcd.panel(&self.title, panel),
             Body::Message { first, second } => {
                 lcd.header(&self.title, "");
                 let gap = (lcd.grid.body - 14) / 3;
@@ -147,59 +155,6 @@ impl Canvas {
         }
         self.ink = Role::Rule;
         self.fill(0, self.grid.top - 1, width, 1);
-    }
-
-    fn control(&mut self, title: &str, name: &str, value: &str, percent: u8) {
-        let body = self.grid.body;
-        let top = self.grid.top;
-        if body < 23 {
-            self.header(name, "");
-            self.ink = Role::Value;
-            self.centered(top + (body - 7) / 2, value, 1);
-            return;
-        }
-        self.header(title, "EDIT");
-        self.ink = Role::Label;
-        self.centered(top + 1, name, 1);
-        let glyphs = value.chars().count().max(1);
-        let scale = ((body - 16) / 7)
-            .min(self.grid.width / (glyphs * 6))
-            .clamp(1, 4);
-        self.ink = Role::Value;
-        self.centered(top + 9 + (body - 16 - scale * 7) / 2, value, scale);
-        let segments = (self.grid.width - 6) / 5;
-        for i in 0..segments {
-            let h = if i % 6 == 0 { 6 } else { 4 };
-            let filled = i * 100 < usize::from(percent) * segments;
-            self.ink = if filled { Role::Meter } else { Role::Tick };
-            self.fill(3 + i * 5, top + body - h - 1, if filled { 4 } else { 1 }, h);
-        }
-    }
-
-    fn footer(&mut self, keys: [super::SoftKey; 4]) {
-        let top = self.grid.top + self.grid.body;
-        self.ink = Role::Strip;
-        self.fill(0, top, self.grid.width, self.grid.height - top);
-        self.ink = Role::Rule;
-        self.fill(0, top, self.grid.width, 1);
-        let y = top + 1 + (self.grid.height - top - 8) / 2;
-        for (i, key) in keys.into_iter().enumerate() {
-            let left = i * self.grid.width / 4;
-            let width = (i + 1) * self.grid.width / 4 - left;
-            self.ink = Role::Rule;
-            if i > 0 {
-                self.fill(left, y, 1, 7);
-            }
-            let (label, role) = key.fit(width);
-            self.ink = role;
-            self.text(
-                left + (width - label.len() * 6) / 2 + 1,
-                y,
-                label,
-                label.len(),
-                1,
-            );
-        }
     }
 
     fn centered(&mut self, y: usize, text: &str, scale: usize) {

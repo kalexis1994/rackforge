@@ -101,12 +101,12 @@ fn control_edit_and_undo_reach_the_same_host_instance_across_sizes() {
         menu.apply_input(input);
     }
     let initial = menu.render_small();
-    assert!(matches!(initial.body, Body::Control { percent: 50, .. }));
+    assert!(matches!(initial.body, Body::Controls(ref panel) if panel.focused().value == "0.50"));
     menu.apply_input(Input::EncoderRight);
     for (w, h) in [(64, 32), (96, 39), (128, 64), (240, 128), (320, 240)] {
         let screen = menu.render_small_for(Viewport::new(w, h).unwrap());
         assert!(
-            matches!(&screen.body,Body::Control{name,value,percent:60} if name=="Gain" && value=="0.60")
+            matches!(&screen.body,Body::Controls(panel) if panel.focused().name=="Gain" && panel.focused().value=="0.60")
         );
         assert_ne!(
             screen.artwork().encode(PixelFormat::MonoPages),

@@ -1,0 +1,231 @@
+use super::{
+    Body, ComponentGallery, ControlPanel, PixelFormat, Position, SmallScreen, SoftKey, Viewport,
+    Widget,
+};
+use crate::Input;
+
+fn panel(screen: &SmallScreen) -> &ControlPanel {
+    let Body::Controls(panel) = &screen.body else {
+        panic!("Expected control bank")
+    };
+    panel
+}
+
+#[test]
+fn gallery_covers_every_widget_and_preserves_focus_when_reflowing() {
+    let wide = Viewport::new(240, 128).unwrap();
+    let mut gallery = ComponentGallery::default();
+    let original = gallery.screen(wide);
+    let controls = panel(&original).controls();
+    assert_eq!(controls.len(), 6);
+    assert!(matches!(controls[0].widget,Widget::Knob{position,..} if position.at(100)==60));
+    assert!(matches!(controls[1].widget,Widget::Fader{position,..} if position.at(100)==65));
+    assert_eq!(controls[2].widget, Widget::Toggle { on: true });
+    assert_eq!(
+        controls[3].widget,
+        Widget::Selector {
+            selected: 1,
+            count: 4
+        }
+    );
+    assert_eq!(controls[4].widget, Widget::Trigger);
+    assert_eq!(
+        controls[5].widget,
+        Widget::Meter {
+            level: Position::from_fraction(0.8)
+        }
+    );
+    for expected in controls {
+        for (w, h) in [
+            (64, 32),
+            (88, 42),
+            (115, 61),
+            (116, 62),
+            (128, 64),
+            (160, 80),
+            (237, 125),
+            (240, 128),
+            (320, 240),
+            (1024, 512),
+        ] {
+            let viewport = Viewport::new(w, h).unwrap();
+            let screen = gallery.screen(viewport);
+            assert_eq!(panel(&screen).focused(), expected);
+            assert_eq!(screen.keys[0], expected.action);
+            if w == 128 {
+                assert_eq!(panel(&screen).controls().len(), 2);
+            }
+            let artwork = screen.artwork();
+            for format in [
+                PixelFormat::MonoPages,
+                PixelFormat::Rgb888,
+                PixelFormat::Rgb565Be,
+            ] {
+                assert_eq!(artwork.encode(format).len(), format.frame_bytes(viewport));
+            }
+        }
+        gallery.apply_input(Input::EncoderRight);
+    }
+}
+
+#[test]
+fn real_gallery_edits_undo_commit_pulse_and_reset_stay_in_the_preview() {
+    let mut gallery = ComponentGallery::default();
+    let screen = |gallery: &ComponentGallery| gallery.screen(Viewport::KEYLAB);
+    let first = screen(&gallery);
+    for _ in 0..4 {
+        let before = screen(&gallery);
+        gallery.apply_input(Input::EncoderPress);
+        let editing = screen(&gallery);
+        assert!(panel(&editing).editing());
+        assert_eq!(panel(&editing).controls().len(), 1);
+        assert_eq!(editing.keys, SoftKey::EDIT);
+        let old = panel(&editing).focused().widget;
+        let adjust = if old == (Widget::Toggle { on: true }) {
+            Input::EncoderLeft
+        } else {
+            Input::EncoderRight
+        };
+        gallery.apply_input(adjust);
+        let changed = screen(&gallery);
+        assert_ne!(panel(&changed).focused().widget, old);
+        gallery.apply_input(Input::Button4);
+        assert_eq!(screen(&gallery), before);
+        gallery.apply_input(Input::Button1);
+        gallery.apply_input(adjust);
+        gallery.apply_input(Input::EncoderPress);
+        assert_eq!(
+            panel(&screen(&gallery)).focused(),
+            panel(&changed).focused()
+        );
+        gallery.apply_input(Input::Button3);
+    }
+    let pulse = screen(&gallery);
+    assert_eq!(pulse.keys[0], SoftKey::Trigger);
+    gallery.apply_input(Input::Button1);
+    assert_ne!(
+        panel(&screen(&gallery)).controls()[1],
+        panel(&pulse).controls()[1]
+    );
+    gallery.apply_input(Input::Button3);
+    let output = screen(&gallery);
+    assert_eq!(output.keys[0], SoftKey::Unavailable);
+    gallery.apply_input(Input::EncoderPress);
+    assert_eq!(screen(&gallery), output);
+    gallery.apply_input(Input::Button4);
+    assert_eq!(screen(&gallery), first);
+}
+
+#[test]
+fn display_positions_clamp_and_track_endpoints_in_both_palettes() {
+    assert_eq!(Position::from_fraction(-0.25).at(99), 0);
+    assert_eq!(Position::from_fraction(1.2).at(99), 99);
+    for widget in [
+        |position| Widget::Knob {
+            position,
+            origin: Position::from_fraction(0.5),
+        },
+        |position| Widget::Fader {
+            position,
+            origin: Position::from_fraction(0.5),
+        },
+        |level| Widget::Meter { level },
+    ] {
+        let screen = |position| {
+            SmallScreen {
+                title: "Level".into(),
+                viewport: Viewport::KEYLAB,
+                keys: SoftKey::EDIT,
+                body: Body::Controls(
+                    ControlPanel::new(Viewport::KEYLAB, 1, 0, true, |_| super::Control {
+                        name: "Pan".into(),
+                        value: "0".into(),
+                        widget: widget(Position::from_fraction(position)),
+                        action: SoftKey::Edit,
+                    })
+                    .unwrap(),
+                ),
+            }
+            .artwork()
+        };
+        for format in [PixelFormat::Rgb888, PixelFormat::MonoPages] {
+            assert_ne!(screen(0.0).encode(format), screen(0.5).encode(format));
+            assert_ne!(screen(0.5).encode(format), screen(1.0).encode(format));
+            assert_ne!(screen(0.0).encode(format), screen(1.0).encode(format));
+        }
+    }
+}
+
+#[test]
+fn soft_keys_are_open_tabs_with_rounded_tops_and_straight_sides() {
+    use super::Role;
+    let mut screen = ComponentGallery::default().screen(Viewport::KEYLAB);
+    for (width, height) in [
+        (64, 32),
+        (99, 41),
+        (128, 64),
+        (163, 91),
+        (240, 128),
+        (320, 240),
+    ] {
+        let viewport = Viewport::new(width, height).unwrap();
+        let grid = viewport.layout();
+        screen.viewport = viewport;
+        screen.body = Body::Message {
+            first: String::new(),
+            second: String::new(),
+        };
+        for keys in [
+            SoftKey::BROWSE,
+            SoftKey::EDIT,
+            [
+                SoftKey::Unavailable,
+                SoftKey::Edit,
+                SoftKey::Trigger,
+                SoftKey::Reset,
+            ],
+        ] {
+            screen.keys = keys;
+            let artwork = screen.artwork();
+            let mono = artwork.encode(PixelFormat::MonoPages);
+            let ink = |x: usize, y: usize| {
+                let (x, y) = (x * grid.scale, y * grid.scale);
+                mono[y / 8 * width + x] & (1 << (y % 8)) != 0
+            };
+            let top = grid.top + grid.body + usize::from(grid.height > grid.top + grid.body + 9);
+            let bottom = grid.height - 1;
+            let gutter = if grid.width >= 192 { 2 } else { 1 };
+            for i in 0..4 {
+                let left = i * grid.width / 4 + gutter;
+                let right = (i + 1) * grid.width / 4 - gutter - 1;
+                assert!(!ink(left, top) && !ink(right, top));
+                assert!(ink((left + right) / 2, top));
+                assert!(ink(left, bottom) && ink(right, bottom));
+                let primary = i == 0 && keys[i].enabled();
+                assert_eq!(ink((left + right) / 2, bottom), primary);
+                let base =
+                    &artwork.roles[bottom * grid.scale * width..(bottom * grid.scale + 1) * width];
+                let face = if primary {
+                    keys[i].accent()
+                } else {
+                    Role::Face
+                };
+                assert!(
+                    base[(left + 1) * grid.scale..right * grid.scale]
+                        .iter()
+                        .all(|role| *role == face)
+                );
+                assert!(!ink(left - 1, bottom) && !ink(right + 1, bottom));
+                let accent = keys[i].accent();
+                assert!(
+                    artwork
+                        .roles
+                        .chunks_exact(width)
+                        .skip(top * grid.scale)
+                        .any(|row| row[left * grid.scale..(right + 1) * grid.scale]
+                            .contains(&accent))
+                );
+            }
+        }
+    }
+}

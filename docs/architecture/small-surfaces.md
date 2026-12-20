@@ -21,12 +21,39 @@ KeyLab target size. Other presets include 96 × 32, 160 × 80, 240 × 128 and
 | Press the fourth key | Escape | Go back or undo an edit |
 | Hold the fourth key | Shift + Escape | Return to the active mode through the host |
 
+## Components
+
+Select **Components** in the preview to try a private instrument defined in
+[gallery.json](../../crates/rackforge-surface-runtime/src/small/gallery.json).
+This menu runs entirely inside the local preview. Its commands never reach
+the host, audio engine or a controller. **Pulse** steps through sample output
+levels. **Reset** restores defaults. While editing, the fourth key undoes
+changes. Choose **Session** to return to the live RackForge menu.
+
+The same Rust components render both sources. The plugin schema provides
+the parameter type, range, unit, taper and control hint. A linear numeric
+parameter defaults to a fader. Logarithmic travel and an explicit knob hint
+select a rotary dial. Bipolar ranges start their fill at zero. Boolean,
+choice, trigger and meter parameters use a switch, segmented selector,
+momentary button and level meter. Read-only controls cannot enter edit mode.
+
+A control bank shows up to four columns and two rows. At 128 × 64 it shows
+two controls per bank. At 240 × 128 it fits all six examples. Editing
+enlarges the focused control. On the smallest screens the name and value
+take priority. Changes to controls outside the visible bank do not invalidate
+the retained frame.
+
+The four footer actions form open tabs aligned with the keys beneath the
+display. The painter chooses a full or condensed legend with a seven-pixel
+icon, or the icon alone when space is limited. The preview receives each
+key's RGB light independently of the LCD format.
+
 ## Rendering contract
 
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control or message. The list stores the visible rows, absolute focus,
+   list, control panel or message. The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
 3. `Viewport` sets type scale, margins, visible rows and available columns.
@@ -70,7 +97,8 @@ accent substitutions. Unsupported glyphs display a question mark.
 The local Desktop router exposes `/api/v1/small` for this preview. GET takes
 `width`, `height`, `format` (rgb888, rgb565 or mono) and an optional `known`
 revision. An unchanged GET with the current revision returns HTTP 204.
-POST accepts one JSON gesture and returns a frame. The client serializes
+POST accepts one JSON gesture and returns a frame. The optional query
+flag `gallery=true` selects the isolated gallery for either method. The client serializes
 requests and drops queued gestures after a failed exchange to prevent replay.
 The router keeps one latest preview frame. Remote Web clients have no route.
 

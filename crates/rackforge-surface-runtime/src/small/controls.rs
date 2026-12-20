@@ -1,5 +1,6 @@
-use super::{Body, Row, SmallScreen, Viewport};
+use super::{Body, Control, ControlPanel, Position, Row, SmallScreen, SoftKey, Viewport, Widget};
 use crate::{Menu, Page, ParameterKind, ParameterTaper, little_parameter_display};
+use rackforge_plugin_api::{ParameterDescriptor, SuggestedControl};
 
 impl Menu {
     pub(super) fn small_controls(&self, viewport: Viewport) -> Option<SmallScreen> {
@@ -24,72 +25,98 @@ impl Menu {
         }
         let page = pages.get(self.plugin_parameter_page_index)?;
         let parameters = self.current_plugin_parameters();
-        let current = parameters.get(self.plugin_parameter_index)?;
-        if self.page == Page::PluginParameterValue {
+
+        let editing = self.page == Page::PluginParameterValue;
+        if editing {
             self.plugin_parameter_editor.as_ref()?;
-            let value = self.plugin_parameter_value(current);
-            return Some(SmallScreen {
-                viewport,
-                title: page.name.clone(),
-                body: Body::Control {
-                    name: current.name.clone(),
-                    value: little_parameter_display(current, value, schema.display_decimals),
-                    percent: travel(&current.kind, value),
-                },
-                keys: super::SoftKey::EDIT,
-            });
         }
-        let mut screen = viewport.list(
-            &page.name,
-            self.plugin_parameter_index,
+        let panel = ControlPanel::new(
+            viewport,
             parameters.len(),
+            self.plugin_parameter_index,
+            editing,
             |i| {
                 let parameter = parameters[i];
-                Row::new(&parameter.name).value(little_parameter_display(
-                    parameter,
-                    self.plugin_parameter_value(parameter),
-                    schema.display_decimals,
-                ))
+                let value = self.plugin_parameter_value(parameter);
+                let widget = parameter_widget(parameter, value);
+                let action = match widget {
+                    _ if parameter.flags.read_only => SoftKey::Unavailable,
+                    Widget::Trigger => SoftKey::Trigger,
+                    Widget::Meter { .. }
+                        if matches!(parameter.kind, ParameterKind::Meter { .. }) =>
+                    {
+                        SoftKey::Unavailable
+                    }
+                    _ => SoftKey::Edit,
+                };
+                Control {
+                    name: parameter.name.clone(),
+                    value: if widget == Widget::Trigger {
+                        "FIRE".to_owned()
+                    } else {
+                        little_parameter_display(parameter, value, schema.display_decimals)
+                    },
+                    widget,
+                    action,
+                }
             },
         )?;
-        screen.keys[0] =
-            if current.flags.read_only || matches!(current.kind, ParameterKind::Meter { .. }) {
-                super::SoftKey::Unavailable
-            } else if matches!(current.kind, ParameterKind::Trigger) {
-                super::SoftKey::Trigger
-            } else {
-                super::SoftKey::Edit
-            };
-        Some(screen)
+        let mut keys = SoftKey::BROWSE;
+        keys[0] = panel.focused().action;
+        Some(SmallScreen {
+            title: page.name.clone(),
+            viewport,
+            body: Body::Controls(panel),
+            keys: if editing { SoftKey::EDIT } else { keys },
+        })
     }
 }
 
-fn travel(kind: &ParameterKind, value: f64) -> u8 {
-    let fraction = match kind {
+fn parameter_widget(parameter: &ParameterDescriptor, value: f64) -> Widget {
+    let (min, max, logarithmic) = match &parameter.kind {
+        ParameterKind::Boolean { .. } => return Widget::Toggle { on: value >= 0.5 },
+        ParameterKind::Trigger => return Widget::Trigger,
+        ParameterKind::Enum { choices, .. } => {
+            return Widget::Selector {
+                selected: choices
+                    .iter()
+                    .position(|choice| f64::from(choice.value) == value)
+                    .unwrap_or(0),
+                count: choices.len(),
+            };
+        }
+        ParameterKind::Meter {
+            minimum, maximum, ..
+        } => {
+            return Widget::Meter {
+                level: Position::from_fraction((value - minimum) / (maximum - minimum)),
+            };
+        }
         ParameterKind::Float {
             minimum,
             maximum,
-            taper: ParameterTaper::Logarithmic,
+            taper,
             ..
-        } if *minimum > 0.0 => (value / minimum).ln() / (maximum / minimum).ln(),
-        ParameterKind::Float {
-            minimum, maximum, ..
-        }
-        | ParameterKind::Meter {
-            minimum, maximum, ..
-        } => (value - minimum) / (maximum - minimum),
+        } => (*minimum, *maximum, *taper == ParameterTaper::Logarithmic),
         ParameterKind::Integer {
             minimum, maximum, ..
-        } => (value - *minimum as f64) / (*maximum as f64 - *minimum as f64),
-        ParameterKind::Enum { choices, .. } => {
-            choices
-                .iter()
-                .position(|choice| f64::from(choice.value) == value)
-                .unwrap_or(0) as f64
-                / choices.len().saturating_sub(1).max(1) as f64
-        }
-        ParameterKind::Boolean { .. } => value,
-        ParameterKind::Trigger => 0.0,
+        } => (*minimum as f64, *maximum as f64, false),
     };
-    (fraction.clamp(0.0, 1.0) * 100.0).round() as u8
+    let position = Position::from_fraction(if logarithmic && min > 0.0 {
+        (value.clamp(min, max) / min).ln() / (max / min).ln()
+    } else {
+        (value - min) / (max - min)
+    });
+    let origin = Position::from_fraction(if min < 0.0 && max > 0.0 {
+        -min / (max - min)
+    } else {
+        0.0
+    });
+    match parameter.suggested_control {
+        SuggestedControl::Knob => Widget::Knob { position, origin },
+        SuggestedControl::Meter => Widget::Meter { level: position },
+        _ if parameter.flags.read_only => Widget::Meter { level: position },
+        _ if logarithmic => Widget::Knob { position, origin },
+        _ => Widget::Fader { position, origin },
+    }
 }

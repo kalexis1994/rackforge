@@ -10,7 +10,7 @@ use axum::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rackforge_surface_runtime::{
     Input,
-    small::{Change, PixelFormat, RetainedSurface, Viewport},
+    small::{Change, ComponentGallery, PixelFormat, RetainedSurface, Viewport, rackforge_color},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -18,7 +18,10 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::oneshot;
 
 #[derive(Clone, Default)]
-pub(super) struct Cache(Arc<Mutex<Option<RetainedSurface>>>);
+pub(super) struct Cache {
+    frame: Arc<Mutex<Option<RetainedSurface>>>,
+    gallery: Arc<Mutex<Option<ComponentGallery>>>,
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +83,8 @@ pub(super) struct Dimensions {
     width: usize,
     height: usize,
     known: Option<u64>,
+    #[serde(default)]
+    gallery: bool,
 }
 
 pub(super) async fn read(
@@ -111,6 +116,19 @@ async fn exchange(
     let Some(viewport) = Viewport::new(size.width, size.height) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    if size.gallery {
+        let screen = {
+            let Ok(mut slot) = cache.gallery.lock() else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            let gallery = slot.get_or_insert_with(ComponentGallery::default);
+            if let Some(input) = input {
+                gallery.apply_input(input);
+            }
+            gallery.screen(viewport)
+        };
+        return encode_frame(&cache, size, screen, input.is_none());
+    }
     let (response, reply) = oneshot::channel();
     if state
         .control
@@ -128,12 +146,21 @@ async fn exchange(
         Ok(Err(_)) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
         Err(_) => return StatusCode::GATEWAY_TIMEOUT.into_response(),
     };
-    let Ok(mut slot) = cache.0.lock() else {
+    encode_frame(&cache, size, screen, input.is_none())
+}
+
+fn encode_frame(
+    cache: &Cache,
+    size: Dimensions,
+    screen: rackforge_surface_runtime::small::SmallScreen,
+    read_only: bool,
+) -> Response {
+    let Ok(mut slot) = cache.frame.lock() else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let frame = if let Some(frame) = slot.as_mut() {
         let change = frame.update(screen, size.format.into());
-        if change == Change::Unchanged && input.is_none() && size.known == Some(frame.revision()) {
+        if change == Change::Unchanged && read_only && size.known == Some(frame.revision()) {
             return (
                 StatusCode::NO_CONTENT,
                 [(header::CACHE_CONTROL, "no-store")],
@@ -153,7 +180,8 @@ async fn exchange(
             "pixels":STANDARD.encode(frame.pixels()),
             "description":model.description(),
             "keys":model.keys.map(|key| key.label()),
-            "enabled":model.keys.map(|key| key.enabled())
+            "enabled":model.keys.map(|key| key.enabled()),
+            "lights":model.keys.map(|key| rackforge_color(key.accent()))
         })),
     )
         .into_response()

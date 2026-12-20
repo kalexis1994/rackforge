@@ -1,0 +1,36 @@
+{
+  "schema_version": 3,
+  "display_decimals": 1,
+  "pages": [{ "id": "studio", "name": "Studio" }],
+  "parameters": [
+    {
+      "index": 0, "id": "cutoff", "name": "Cutoff", "page": "studio", "order": 0,
+      "kind": { "type": "float", "minimum": 0.1, "maximum": 20, "default": 2.4, "step": 0.01, "unit": "kHz", "taper": "logarithmic" },
+      "suggested_control": "knob"
+    },
+    {
+      "index": 1, "id": "mix", "name": "Mix", "page": "studio", "order": 1,
+      "kind": { "type": "integer", "minimum": 0, "maximum": 100, "default": 65, "step": 1, "unit": "%" }
+    },
+    {
+      "index": 2, "id": "filter", "name": "Filter", "page": "studio", "order": 2,
+      "kind": { "type": "boolean", "default": true }
+    },
+    {
+      "index": 3, "id": "wave", "name": "Wave", "page": "studio", "order": 3,
+      "kind": { "type": "enum", "default": 20, "choices": [
+        { "value": 10, "name": "Sine" }, { "value": 20, "name": "Saw" },
+        { "value": 30, "name": "Square" }, { "value": 40, "name": "Triangle" }
+      ] }
+    },
+    {
+      "index": 4, "id": "pulse", "name": "Pulse", "page": "studio", "order": 4,
+      "kind": { "type": "trigger" }
+    },
+    {
+      "index": 5, "id": "output", "name": "Output", "page": "studio", "order": 5,
+      "kind": { "type": "meter", "minimum": -60, "maximum": 0, "unit": "dB" },
+      "flags": { "read_only": true }
+    }
+  ]
+}

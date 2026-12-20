@@ -12,6 +12,7 @@ pub struct ComponentGallery {
     browsing: bool,
     selected: usize,
     pickup: super::pickup_example::PickupExample,
+    mixer: super::Mixer,
 }
 
 #[derive(Clone, Copy)]
@@ -22,6 +23,7 @@ enum Example {
     Name,
     Password,
     Pickup,
+    Mixer,
     Status(StatusExample),
     Velocity,
     Split,
@@ -45,7 +47,7 @@ enum SlotField {
     Pan = 9,
 }
 
-const EXAMPLES: [(&str, Example); 16] = [
+const EXAMPLES: [(&str, Example); 17] = [
     ("Studio", Example::Studio),
     ("Velocity", Example::Velocity),
     ("Low key", Example::Slot(SlotField::LowKey)),
@@ -61,6 +63,7 @@ const EXAMPLES: [(&str, Example); 16] = [
     ("Unsaved", Example::Status(StatusExample::Unsaved)),
     ("Delete", Example::Status(StatusExample::Delete)),
     ("Error", Example::Status(StatusExample::Retry)),
+    ("Mixer", Example::Mixer),
     ("Spinner", Example::Status(StatusExample::Spinner)),
 ];
 
@@ -90,6 +93,7 @@ impl Default for ComponentGallery {
             browsing: false,
             selected: 0,
             pickup: Default::default(),
+            mixer: super::Mixer::demo(),
         }
     }
 }
@@ -102,6 +106,10 @@ impl ComponentGallery {
         }
         if !self.browsing {
             match EXAMPLES[self.selected].1 {
+                Example::Mixer => {
+                    self.browsing = self.mixer.apply_input(input);
+                    return;
+                }
                 Example::Status(_) => {
                     self.navigate_status(input);
                     return;
@@ -195,6 +203,7 @@ impl ComponentGallery {
             Example::Pickup => {
                 self.pickup = Default::default();
             }
+            Example::Mixer => {}
             Example::Status(status) => match status {
                 StatusExample::Unsaved => {
                     menu.performance_confirm = crate::performance_confirmation();
@@ -254,6 +263,9 @@ impl ComponentGallery {
 
     pub fn screen(&self, viewport: Viewport) -> SmallScreen {
         if !self.browsing {
+            if matches!(EXAMPLES[self.selected].1, Example::Mixer) {
+                return self.mixer.screen(viewport);
+            }
             if matches!(EXAMPLES[self.selected].1, Example::Pickup) {
                 return self.pickup.screen(viewport);
             }
@@ -263,6 +275,7 @@ impl ComponentGallery {
             .list("COMPONENTS", self.selected, EXAMPLES.len(), |i| {
                 let (name, example) = EXAMPLES[i];
                 let value = match example {
+                    Example::Mixer => "6 CH".into(),
                     Example::Studio => "6".into(),
                     Example::Envelope => "ADSR".into(),
                     Example::Waveform => "OSC".into(),

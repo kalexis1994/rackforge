@@ -164,6 +164,7 @@ struct UninstallPluginRequest {
 
 pub enum DesktopControlCall {
     SmallSurface {
+        mixer: bool,
         viewport: rackforge_surface_runtime::small::Viewport,
         input: Option<rackforge_surface_runtime::Input>,
         response: tokio::sync::oneshot::Sender<rackforge_surface_runtime::small::SmallScreen>,
@@ -2909,6 +2910,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn small_only_routes_live_mixer_separately_from_gallery() {
+        use axum::body::to_bytes;
+        use rackforge_surface_runtime::{Input, small::Mixer};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |gallery: bool| {
+            Query(
+                serde_json::from_value(json!({
+                    "width":128, "height":64, "format":"mono", "gallery":gallery, "mixer":true
+                }))
+                .unwrap(),
+            )
+        };
+        let invalid = small::read(State(local.clone()), cache.clone(), query(true)).await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert!(receiver.try_recv().is_err());
+
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                mixer: true,
+                viewport,
+                input: Some(Input::EncoderPress),
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected an encoder press for the live mixer")
+            };
+            response.send(Mixer::offline(viewport)).unwrap();
+        });
+        let frame = small::navigate(
+            State(local),
+            cache,
+            query(false),
+            Json(small::Gesture::Push),
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(frame.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["enabled"], json!([false, false, false, false]));
+        assert_eq!(body["animated"], false);
+    }
+
+    #[tokio::test]
     async fn small_only_queues_valid_local_inputs_and_returns_the_requested_geometry() {
         use axum::body::to_bytes;
         use rackforge_surface_runtime::{Input, Menu};
@@ -2961,6 +3008,7 @@ mod tests {
             let mut menu = Menu::default();
             for expected in [Some(Input::EncoderRight), None] {
                 let DesktopControlCall::SmallSurface {
+                    mixer: false,
                     viewport,
                     input,
                     response,

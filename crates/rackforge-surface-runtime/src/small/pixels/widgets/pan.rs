@@ -1,7 +1,7 @@
 use super::{Area, Canvas, Position, Role};
 
 impl Canvas {
-    pub(super) fn pan(&mut self, area: Area, position: Position) {
+    pub(in crate::small::pixels) fn pan(&mut self, area: Area, position: Position) {
         let mid = area.y + area.height / 2;
         let center = area.x + area.width / 2;
         let half = area.width / 2 - 11;

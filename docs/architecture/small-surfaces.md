@@ -18,7 +18,7 @@ KeyLab target size. Other presets include 96 × 32, 160 × 80, 240 × 128 and
 | Press the dial | Enter | Select or commit |
 | Press a soft key | 1–4 | Use the legend under the screen |
 | Hold a key for 650 ms | Shift + 1–4 | Send its long press |
-| Press the fourth key | Escape | Go back or undo an edit |
+| Press the fourth key | Escape | Go back, clear live peaks or undo an edit |
 | Hold the fourth key | Shift + Escape | Return to the active mode through the host |
 
 ## Components
@@ -31,6 +31,42 @@ levels. Press **Back** in Studio to open the example browser. Turn the encoder
 to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the
 gallery restores the examples. Choose **Session** to return to the live menu.
+
+### Mixer
+
+Choose **Components**, press **Back** in Studio and open **Mixer** to try six
+simulated channels without producing audio. The gallery derives its rhythmic
+levels from elapsed time so changing the display cannot restart the signals.
+
+Choose **Live mixer** to mix the current LIVE rack in Desktop. Each channel
+controls one stereo send to the main output. The meters read that send after
+level and pan, before the master. Changes affect audio immediately and remain
+in effect when leaving SMALL. Reloading the rack restores its saved settings.
+No edits are written to the rack or applied to inter-slot connections.
+
+| Gesture | Browse | Edit |
+| --- | --- | --- |
+| Turn the encoder | Select a channel across banks | Adjust by one percentage point |
+| Press the encoder | Edit the fader | Accept |
+| Key 1 | Toggle mute | Accept |
+| Key 2 | Toggle solo | Decrease |
+| Key 3 | Edit pan | Increase |
+| Key 4 | Clear held peaks in Live mixer or leave the gallery example | Restore the exact starting value |
+
+Multiple channels can be soloed together. Mute takes priority. A dash marks
+channels excluded by solo. At 128 × 64 the bank fits four strips and at
+240 × 128 it fits six. Short screens use one channel with horizontal meters.
+Editing expands the selected channel. Resizing preserves focus and edits.
+
+The live meters track stereo RMS with a 300 ms smoothing time. Independent
+sample peaks hold for 900 ms and then fall by 20 dB per second. The scale
+runs from -60 to 0 dBFS with extra space above -24 dBFS. A distinct cap marks
+samples at or above full scale even on one-bit displays.
+
+Desktop attaches the sends before staging the rack. Each send reads level
+and pan together once per audio block and ramps gain over 5 ms. The audio
+thread publishes levels through atomics without allocating or locking.
+Metering stops about 600 ms after polling stops. The mix remains active.
 
 ### Alerts and loading
 
@@ -50,10 +86,10 @@ during controller movement.
 
 The display samples `SmallScreen::set_animation_time` using elapsed monotonic
 time. A loading indicator cycles through twelve 80 ms steps. The length and
-weight of the moving spokes also convey rotation in monochrome. Only loading
-screens change with time. Sampling leaves menu state, commands and LITTLE
-animation untouched. The Desktop transport reports `animated` to let the
-preview poll faster during loading. The spinner is indeterminate. Back on
+weight of the moving spokes also convey rotation in monochrome. Sampling
+leaves menu state, commands and LITTLE animation untouched. The Desktop
+transport reports `animated` for loading screens and active mixers so the
+preview can poll faster. Only the gallery mixer synthesizes levels. The spinner is indeterminate. Back on
 the update screen leaves that page while the update continues.
 
 ### Text and password entry
@@ -163,7 +199,8 @@ key's RGB light independently of the LCD format.
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control panel, text field, modal, loader or message. The list stores the visible rows, absolute focus,
+   list, control panel, mixer bank, text field, modal, loader or message.
+   The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
 3. `Viewport` sets type scale, margins, visible rows and available columns.
@@ -209,7 +246,8 @@ The local Desktop router exposes `/api/v1/small` for this preview. GET takes
 `width`, `height`, `format` (rgb888, rgb565 or mono) and an optional `known`
 revision. An unchanged GET with the current revision returns HTTP 204.
 POST accepts one JSON gesture and returns a frame. The optional query
-flag `gallery=true` selects the isolated gallery for either method. The client serializes
+flags `gallery=true` and `mixer=true` select the isolated gallery and the
+live mixer respectively. They are mutually exclusive. The client serializes
 requests and drops queued gestures after a failed exchange to prevent replay.
 The router keeps one latest preview frame. Remote Web clients have no route.
 

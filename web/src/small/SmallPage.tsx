@@ -4,7 +4,7 @@ import { SmallDisplay } from "./SmallDisplay";
 import { SmallEncoder } from "./SmallEncoder";
 import { SmallKeys } from "./SmallKeys";
 import { displays, keyGesture, type PixelFormat, type Size } from "./surface";
-import { useSmallSurface } from "./useSmallSurface";
+import { useSmallSurface, type SmallSource } from "./useSmallSurface";
 import "./small.css";
 
 function DisplaySize({ size, onChange }: { size: Size; onChange: (size: Size) => void }) {
@@ -35,10 +35,12 @@ function DisplaySize({ size, onChange }: { size: Size; onChange: (size: Size) =>
 }
 
 export function SmallPage() {
-  const [gallery, setGallery] = useState(false);
+  const [source, setSource] = useState<SmallSource>("Session");
+  const gallery = source === "Components";
+  const mixer = source === "Live mixer";
   const [size, setSize] = useState(displays[1]);
   const [format, setFormat] = useState<PixelFormat>("rgb888");
-  const { frame, offline, send } = useSmallSurface({ ...size, format }, gallery);
+  const { frame, offline, send } = useSmallSurface({ ...size, format }, source);
 
 
   useEffect(() => {
@@ -62,10 +64,10 @@ export function SmallPage() {
         <div className="small-source">
           <h1><PanelTop aria-hidden /> SMALL</h1>
           <div role="group" aria-label="Control source">
-            {["Session", "Components"].map((label, index) =>
-              <button key={label} aria-pressed={gallery === (index === 1)}
+            {(["Session", "Components", "Live mixer"] as const).map(label =>
+              <button key={label} aria-pressed={source === label}
                 onClick={event => {
-                  setGallery(index === 1);
+                  setSource(label);
                   if (event.detail > 0) event.currentTarget.blur();
                 }}>{label}</button>)}
           </div>
@@ -94,10 +96,14 @@ export function SmallPage() {
         </div>
       </div>
       {gallery && <p className="small-guide">
-        Press Back in Studio for all examples. Turn to browse, press to edit. Hold the fourth key to reset.
+        Press Back in Studio for all examples. In Mixer, turn to select a channel and press to edit its level. Hold the fourth key to reset.
+      </p>}
+      {mixer && <p className="small-guide">
+        LIVE rack outputs only. Turn to select a channel, press for level or use Pan. Clear resets held peaks.
+        Changes affect the sound immediately and last until the rack reloads.
       </p>}
       <div className="small-foot">
-        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? (gallery ? "Gallery · Local values only" : "Host connected") : "Connecting…"}</span>
+        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? (gallery ? "Gallery · Local values only" : mixer ? "Live mixer · Temporary controls" : "Host connected") : "Connecting…"}</span>
         <span>← → Turn · Enter Select · Esc Back · 1–4 Keys · Shift Hold</span>
       </div>
     </div>

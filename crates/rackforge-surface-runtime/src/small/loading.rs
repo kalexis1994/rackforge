@@ -40,11 +40,14 @@ impl Loading {
 
 impl SmallScreen {
     pub fn set_animation_time(&mut self, elapsed: Duration) {
+        if let Body::Mixer(bank) = &mut self.body {
+            bank.sample_demo(elapsed);
+        }
         if let Body::Loading(loading) = &mut self.body {
             loading.phase = ((elapsed.as_millis() / 80) % Loading::STEPS as u128) as usize;
         }
     }
     pub fn is_animated(&self) -> bool {
-        matches!(self.body, Body::Loading(_))
+        matches!(self.body, Body::Loading(_) | Body::Mixer(_))
     }
 }

@@ -3,7 +3,12 @@ use super::{Area, Canvas, Position, Role};
 impl Canvas {
     /// Reference marks are symmetric around the track. The thumb's inset
     /// line denotes the precise position even at either end of the rail.
-    pub(super) fn fader(&mut self, area: Area, position: Position, origin: Position) {
+    pub(in crate::small::pixels) fn fader(
+        &mut self,
+        area: Area,
+        position: Position,
+        origin: Position,
+    ) {
         let center = area.x + area.width / 2;
         let half_height = (area.height / 14).clamp(2, 5);
         let half_width = (area.width / 5).clamp(5, 13);

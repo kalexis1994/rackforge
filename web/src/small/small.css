@@ -148,6 +148,7 @@
 .small-source {display:flex;align-items:center;gap:16px;flex-wrap:wrap;}
 .small-source [role=group] {
   display:flex;
+  flex-wrap:wrap;
   padding:3px;
   background:#0d141a;
   border:1px solid #37434c;

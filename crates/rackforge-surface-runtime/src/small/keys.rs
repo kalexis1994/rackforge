@@ -5,6 +5,10 @@ use super::Role;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SoftKey {
     Confirm,
+    Mute(bool),
+    Solo(bool),
+    Pan,
+    ClearPeaks,
     Save,
     Discard,
     Delete,
@@ -35,6 +39,12 @@ impl SoftKey {
     pub fn label(self) -> &'static str {
         match self {
             Self::Confirm => "OK",
+            Self::Mute(false) => "MUTE",
+            Self::Mute(true) => "UNMUTE",
+            Self::Solo(false) => "SOLO",
+            Self::Solo(true) => "UNSOLO",
+            Self::Pan => "PAN",
+            Self::ClearPeaks => "CLEAR",
             Self::Save => "SAVE",
             Self::Discard => "DISCARD",
             Self::Delete => "DELETE",
@@ -57,6 +67,11 @@ impl SoftKey {
 
     pub fn accent(self) -> Role {
         match self {
+            Self::Mute(true) => Role::Peak,
+            Self::Solo(true) => Role::Value,
+            Self::Mute(false) | Self::Solo(false) => Role::Secondary,
+            Self::Pan => Role::Edit,
+            Self::ClearPeaks => Role::Brand,
             Self::Confirm | Self::Done | Self::Save => Role::Active,
             Self::Delete | Self::Discard => Role::Peak,
             Self::Retry | Self::Install => Role::Value,
@@ -73,6 +88,10 @@ impl SoftKey {
     /// Seven columns per row, with the most significant used bit at the left.
     pub(super) fn icon(self) -> [u8; 7] {
         match self {
+            Self::Mute(_) => [0, 8, 26, 121, 26, 8, 0],
+            Self::Solo(_) => [28, 34, 65, 65, 99, 99, 34],
+            Self::Pan => [0, 8, 42, 127, 42, 8, 0],
+            Self::ClearPeaks => [28, 98, 65, 113, 1, 34, 28],
             Self::Done | Self::Confirm => [0, 1, 3, 70, 108, 56, 16],
             Self::Save => [126, 82, 82, 127, 65, 93, 127],
             Self::Delete => [28, 127, 34, 42, 42, 34, 62],

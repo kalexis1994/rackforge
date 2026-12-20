@@ -12,6 +12,9 @@
 //! hardware capture and telemetry between them. A host without that loop
 //! uses [`RackEngine`], which is the same pieces in the same order.
 
+mod main_send;
+pub use main_send::MainSendControl;
+
 use crate::capture_route::CaptureRoute;
 use crate::midi2::Midi2Event;
 use crate::parallel_render::{
@@ -902,6 +905,7 @@ fn sort_events_by_frame(events: &mut [Midi2Event]) {
 /// interleaved stereo buffer; everything between is the appliance's own
 /// Rack code, so a Rack sounds the same on every host that runs it.
 pub struct RackEngine<'plugin> {
+    main_sends: Vec<Option<main_send::MainSend>>,
     voices: Vec<RackSlotVoice<'plugin>>,
     channels: usize,
     max_frames: usize,
@@ -934,6 +938,7 @@ impl<'plugin> RackEngine<'plugin> {
         }
         let voices = create_rack_voices(plugins, specs, sample_rate_hz, max_frames, channels)?;
         Ok(Self {
+            main_sends: Vec::new(),
             voices,
             channels: channels as usize,
             max_frames: max_frames as usize,
@@ -1132,7 +1137,13 @@ impl<'plugin> RackEngine<'plugin> {
         output.fill(0.0);
         for (slot, voice) in self.voices.iter_mut().enumerate() {
             report_budget(&mut voice.budget, slot, telemetry);
-            if !voice.process_faulted && voice.sends_to_main {
+            if let Some(Some(send)) = self.main_sends.get_mut(slot) {
+                if voice.process_faulted {
+                    send.silence_meter();
+                } else {
+                    send.mix(output, &voice.output);
+                }
+            } else if !voice.process_faulted && voice.sends_to_main {
                 mix_rack_slot(output, &voice.output, self.channels, voice.level, voice.pan);
             }
             voice.events.clear();

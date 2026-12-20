@@ -4,6 +4,7 @@ mod editor;
 mod footer;
 mod header;
 mod loading;
+mod mixer;
 mod modal;
 mod panel;
 mod widgets;
@@ -90,6 +91,7 @@ impl SmallScreen {
                     lcd.fill(lcd.grid.width - 2, start, 2, length);
                 }
             }
+            Body::Mixer(bank) => lcd.mixer(bank),
             Body::Modal(modal) => lcd.modal(&self.title, modal),
             Body::Loading(loading) => lcd.loading(&self.title, loading, self.keys[3].enabled()),
             Body::Text(field) => lcd.text_field(&self.title, field),

@@ -5,6 +5,8 @@ mod desktop_audio;
 #[cfg(desktop_host)]
 mod desktop_webview;
 #[cfg(desktop_host)]
+mod live_mixer;
+#[cfg(desktop_host)]
 mod message_dialog;
 #[cfg(desktop_host)]
 #[rustfmt::skip]
@@ -539,6 +541,8 @@ struct DesktopApp {
     controller_header_restore_at: Option<Instant>,
     #[cfg(desktop_host)]
     small_feedback: Option<ControlFeedback>,
+    #[cfg(desktop_host)]
+    live_mixer: std::cell::RefCell<Option<live_mixer::LiveMixer>>,
     /// The last parameter touch the header showed.
     #[cfg(desktop_host)]
     parameter_touch_seen: u64,
@@ -1012,6 +1016,8 @@ impl DesktopApp {
             #[cfg(desktop_host)]
             small_feedback: None,
             #[cfg(desktop_host)]
+            live_mixer: Default::default(),
+            #[cfg(desktop_host)]
             parameter_touch_seen: rackforge_core::parameter_touch::PARAMETER_TOUCHES
                 .current_sequence(),
             #[cfg(desktop_host)]
@@ -1271,6 +1277,7 @@ impl DesktopApp {
     fn stop_audio_runtime(&mut self) {
         self.web_servers.set_injected_midi(None);
         self.audio = None;
+        self.live_mixer.take();
         self.audio_watchdog = None;
     }
 
@@ -2932,11 +2939,22 @@ impl DesktopApp {
         while let Ok(call) = self.web_control.try_recv() {
             match call {
                 web::DesktopControlCall::SmallSurface {
+                    mixer,
                     viewport,
                     input,
                     response,
                 } => {
                     if response.is_closed() {
+                        continue;
+                    }
+                    if mixer {
+                        #[cfg(desktop_host)]
+                        if let Some(mixer) = self.live_mixer.borrow_mut().as_mut() {
+                            let _ = response.send(mixer.screen(viewport, input));
+                            continue;
+                        }
+                        let offline = rackforge_surface_runtime::small::Mixer::offline(viewport);
+                        let _ = response.send(offline);
                         continue;
                     }
                     if let Some(input) = input {
@@ -6142,9 +6160,11 @@ impl DesktopApp {
             .map_err(|error| format!("{} cannot be built: {error:#}", rack.name))?;
             engine.set_parameter_links(self.rack_parameter_links(&engine));
             let slots = engine.slot_count();
+            let mixer = live_mixer::LiveMixer::attach(&mut engine, rack, audio.sample_rate());
             audio
                 .set_rack(Some(engine))
                 .map_err(|error| format!("{} cannot be put on stage: {error:#}", rack.name))?;
+            self.live_mixer.replace(mixer);
             println!("LIVE_RACK_ON_STAGE rack={} slots={slots}", rack.id);
         }
         #[cfg(not(desktop_host))]
@@ -6201,7 +6221,10 @@ impl DesktopApp {
             && let Err(error) = audio.set_rack(None)
         {
             eprintln!("LIVE_RACK_RELEASE_FAILED error={error:#}");
+            return;
         }
+        #[cfg(desktop_host)]
+        self.live_mixer.take();
     }
 
     /// The Rack LIVE names, built again: after its definition changed, or

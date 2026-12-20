@@ -15,6 +15,7 @@ mod interaction_tests;
 mod keys;
 mod live;
 mod loading;
+mod mixer;
 mod modal;
 mod output;
 mod pickup_example;
@@ -40,6 +41,7 @@ pub use gallery::ComponentGallery;
 pub use header::{ControlFeedback, Section};
 pub use keys::SoftKey;
 pub use loading::Loading;
+pub use mixer::{Mixer, MixerBank, MixerChannel};
 pub use modal::{Modal, Severity};
 pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
 pub use retained::{Change, RetainedSurface};
@@ -67,6 +69,7 @@ pub enum Body {
     },
     Controls(ControlPanel),
     Text(TextField),
+    Mixer(MixerBank),
     Modal(Modal),
     Loading(Loading),
     Message {
@@ -175,6 +178,7 @@ impl SmallScreen {
             }
             Body::Controls(panel) => panel.description(),
             Body::Text(field) => field.description(),
+            Body::Mixer(bank) => bank.description(),
             Body::Modal(modal) => modal.description(),
             Body::Loading(loading) => format!("{}  {}", loading.label, loading.detail),
             Body::Message { first, second } => format!("{first}  {second}"),

@@ -87,6 +87,8 @@ pub(super) struct Dimensions {
     known: Option<u64>,
     #[serde(default)]
     gallery: bool,
+    #[serde(default)]
+    mixer: bool,
 }
 
 pub(super) async fn read(
@@ -118,6 +120,9 @@ async fn exchange(
     let Some(viewport) = Viewport::new(size.width, size.height) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    if size.gallery && size.mixer {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
     if size.gallery {
         let screen = {
             let Ok(mut slot) = cache.gallery.lock() else {
@@ -135,6 +140,7 @@ async fn exchange(
     if state
         .control
         .send(DesktopControlCall::SmallSurface {
+            mixer: size.mixer,
             viewport,
             input,
             response,

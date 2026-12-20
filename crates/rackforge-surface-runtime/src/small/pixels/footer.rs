@@ -19,7 +19,11 @@ impl Canvas {
                 width: width - 2 * gutter,
                 height: height - top_gap,
             };
-            self.key_face(area, key, index == 0 && key.enabled());
+            let highlighted = match key {
+                SoftKey::Mute(active) | SoftKey::Solo(active) => active,
+                _ => index == 0 && key.enabled(),
+            };
+            self.key_face(area, key, highlighted);
         }
     }
 
@@ -46,6 +50,9 @@ impl Canvas {
         }
 
         let label = match key {
+            SoftKey::Mute(_) => "MUTE",
+            SoftKey::Solo(_) => "SOLO",
+            SoftKey::ClearPeaks if width < 32 => "CLR",
             SoftKey::Reset if width < 32 => "RST",
             _ => key.label(),
         };
@@ -54,7 +61,8 @@ impl Canvas {
             SoftKey::Decrease | SoftKey::Increase | SoftKey::Unavailable
         );
         let full_width = label.len() * 6 + 9;
-        let compact_width = label.len() * 4 + 8 + usize::from(label.contains('N'));
+        let compact_width =
+            label.len() * 4 + 8 + label.bytes().filter(|c| matches!(c, b'N' | b'M')).count();
         let text_width = compact_width - 9;
         let label_only = matches!(
             key,
@@ -93,7 +101,7 @@ impl Canvas {
         if compact {
             let mut pen = if label_only { left } else { left + 9 };
             for letter in label.bytes() {
-                let columns = if letter == b'N' { 4 } else { 3 };
+                let columns = if matches!(letter, b'N' | b'M') { 4 } else { 3 };
                 for (row, bits) in condensed(letter).iter().enumerate() {
                     for column in 0..columns {
                         if bits & (1 << (columns - column - 1)) != 0 {
@@ -120,6 +128,7 @@ fn condensed(letter: u8) -> [u8; 5] {
         b'F' => [7, 4, 6, 4, 4],
         b'I' => [7, 2, 2, 2, 7],
         b'K' => [5, 5, 6, 5, 5],
+        b'M' => [9, 15, 15, 9, 9],
         b'L' => [4, 4, 4, 4, 7],
         b'Y' => [5, 5, 2, 2, 2],
         b'N' => [9, 13, 11, 9, 9],

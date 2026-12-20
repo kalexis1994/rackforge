@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { decodeFrame, type DisplayFrame, type Gesture, type DisplayProfile } from "./surface";
 
+export type SmallSource = "Session" | "Components" | "Live mixer";
+
 // One exchange at a time. Never retry a write when the outcome is unknown.
-export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
-  const [frame, setFrame] = useState<(DisplayFrame & { gallery: boolean }) | null>(null);
+export function useSmallSurface(size: DisplayProfile, source: SmallSource) {
+  const [frame, setFrame] = useState<(DisplayFrame & { source: SmallSource }) | null>(null);
   const [offline, setOffline] = useState(false);
   const enqueue = useRef<(gesture: Gesture) => void>(() => {});
   const send = useCallback((gesture: Gesture) => enqueue.current(gesture), []);
   const { width, height, format } = size;
   useEffect(() => {
+    const gallery = source === "Components";
+    const mixer = source === "Live mixer";
     const controller = new AbortController();
     const queue: Gesture[] = [];
     let timer: number | undefined;
@@ -23,7 +27,7 @@ export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
       pending = true;
       const gesture = queue.shift();
       try {
-        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&gallery=${gallery}&known=${revision}`, {
+        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&gallery=${gallery}&mixer=${mixer}&known=${revision}`, {
           method: gesture ? "POST" : "GET",
           signal: controller.signal,
           cache: "no-store",
@@ -39,7 +43,7 @@ export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
         if (!gallery && revision && next.revision !== revision) followUntil = performance.now() + 500;
         animated = next.animated;
         revision = next.revision;
-        setFrame({ ...next, gallery });
+        setFrame({ ...next, source });
         setOffline(false);
         ready = true;
       } catch {
@@ -67,6 +71,6 @@ export function useSmallSurface(size: DisplayProfile, gallery: boolean) {
       window.clearTimeout(timer);
       enqueue.current = () => {};
     };
-  }, [width, height, format, gallery]);
-  return { frame: frame?.width === width && frame.height === height && frame.format === format && frame.gallery === gallery ? frame : null, offline, send };
+  }, [width, height, format, source]);
+  return { frame: frame?.width === width && frame.height === height && frame.format === format && frame.source === source ? frame : null, offline, send };
 }

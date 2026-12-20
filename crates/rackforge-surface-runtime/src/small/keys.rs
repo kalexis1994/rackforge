@@ -5,6 +5,7 @@ use super::{Boundary, Role};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SoftKey {
     Confirm,
+    Apply,
     AddNote,
     RemoveNote,
     Tools,
@@ -51,6 +52,7 @@ impl SoftKey {
     pub fn label(self) -> &'static str {
         match self {
             Self::Confirm => "OK",
+            Self::Apply => "APPLY",
             Self::AddNote => "ADD",
             Self::RemoveNote => "CUT",
             Self::Tools => "TOOLS",
@@ -107,7 +109,7 @@ impl SoftKey {
             Self::Mute(false) | Self::Solo(false) => Role::Secondary,
             Self::Pan => Role::Edit,
             Self::ClearPeaks => Role::Brand,
-            Self::Confirm | Self::Done | Self::Save => Role::Active,
+            Self::Apply | Self::Confirm | Self::Done | Self::Save => Role::Active,
             Self::Delete | Self::Discard => Role::Peak,
             Self::Retry | Self::Install => Role::Value,
             Self::Cancel => Role::Brand,
@@ -138,7 +140,7 @@ impl SoftKey {
             Self::Solo(_) => [28, 34, 65, 65, 99, 99, 34],
             Self::Pan => [0, 8, 42, 127, 42, 8, 0],
             Self::ClearPeaks => [28, 98, 65, 113, 1, 34, 28],
-            Self::Done | Self::Confirm => [0, 1, 3, 70, 108, 56, 16],
+            Self::Apply | Self::Done | Self::Confirm => [0, 1, 3, 70, 108, 56, 16],
             Self::Save => [126, 82, 82, 127, 65, 93, 127],
             Self::Delete => [28, 127, 34, 42, 42, 34, 62],
             Self::Discard | Self::Cancel => [65, 34, 20, 8, 20, 34, 65],

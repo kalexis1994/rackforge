@@ -1,5 +1,6 @@
 //! Four lenses over one editable performance-library pattern.
 mod automation;
+pub(crate) mod composer;
 mod example;
 mod frame;
 #[cfg(test)]
@@ -85,6 +86,7 @@ pub struct PatternEditor {
     lens: PatternLens,
     editing: Option<(Field, Draft)>,
     tools: Option<usize>,
+    composer: Option<composer::Composer>,
     picking: Option<usize>,
     targets: Vec<Target>,
     parameter: usize,
@@ -115,6 +117,7 @@ impl PatternEditor {
             lens: PatternLens::Steps,
             editing: None,
             tools: None,
+            composer: None,
             targets,
             picking: None,
             parameter,
@@ -145,6 +148,10 @@ impl PatternEditor {
     pub fn apply_input(&mut self, input: Input) -> bool {
         use Input::*;
         if self.notice.take().is_some() {
+            return false;
+        }
+        if self.composer.is_some() {
+            self.compose(input);
             return false;
         }
         if let Some(index) = &mut self.picking {

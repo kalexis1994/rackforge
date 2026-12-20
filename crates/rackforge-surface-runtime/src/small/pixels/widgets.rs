@@ -3,7 +3,7 @@ use crate::small::{Position, Widget};
 
 mod envelope;
 mod fader;
-mod keyboard;
+pub(super) mod keyboard;
 mod knob;
 mod pan;
 mod switches;

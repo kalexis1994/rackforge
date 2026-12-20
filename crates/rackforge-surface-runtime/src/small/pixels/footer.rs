@@ -50,6 +50,7 @@ impl Canvas {
         }
 
         let label = match key {
+            SoftKey::Apply if width < 36 => "USE",
             SoftKey::Tools if width < 36 => "OPT",
             SoftKey::Point if width < 36 => "SET",
             SoftKey::Tempo if width < 36 => "BPM",

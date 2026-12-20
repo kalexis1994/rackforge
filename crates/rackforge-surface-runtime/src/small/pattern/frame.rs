@@ -52,6 +52,9 @@ impl PatternEditor {
             return Modal::notice(Severity::Warning, message, "", SoftKey::Confirm)
                 .screen(viewport, "PATTERN");
         }
+        if let Some(composer) = &self.composer {
+            return composer.screen(self, viewport);
+        }
         if let Some(index) = self.picking {
             return viewport
                 .list("AUTOMATION", index, self.targets.len(), |i| {

@@ -704,7 +704,11 @@ fn pay_due_offs(
 /// Frame offset of an absolute beat inside the current block.
 fn frame_of(beat: f64, start_beat: f64, frames_per_beat: f64, frames: u32) -> u32 {
     let offset = (beat - start_beat).max(0.0) * frames_per_beat;
-    (offset as u32).min(frames - 1)
+    // Subtracting the block origin can place an exact grid onset a few
+    // floating-point units below its frame. Keep the containing frame for
+    // fractional onsets and cap the correction even on long timelines.
+    let error = (4.0 * f64::EPSILON * beat.abs().max(start_beat.abs()) * frames_per_beat).min(1e-6);
+    ((offset + error) as u32).min(frames - 1)
 }
 
 /// Emits the playing pattern note-ons inside `[block_start, until)`, looping
@@ -2047,6 +2051,17 @@ mod tests {
             Some(55)
         );
         assert_eq!(snap_to_scale(200, 53, SequencerScale::Major), None);
+    }
+
+    #[test]
+    fn block_origins_preserve_grid_frames_without_rounding_fractional_onsets() {
+        assert_eq!(frame_of(0.825, 0.5, 24_000.0, 12_000), 7_800);
+        assert_eq!(frame_of(0.325, 0.0, 24_000.0, 12_000), 7_800);
+        assert_eq!(
+            frame_of(0.5 + 7_799.99 / 24_000.0, 0.5, 24_000.0, 12_000),
+            7_799
+        );
+        assert_eq!(frame_of(1.0, 0.5, 24_000.0, 12_000), 11_999);
     }
 
     #[test]

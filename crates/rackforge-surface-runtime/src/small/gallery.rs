@@ -1,5 +1,6 @@
 //! A private menu exercises normal input and draft handling. Commands never
 //! leave this preview. Its example browser is navigable with the same encoder.
+use super::pattern::composer::Generator;
 use super::{Row, SmallScreen, SoftKey, Viewport};
 use crate::{
     Action, Input, Menu, MenuCommand, MidiOutputRoute, PERFORMANCE_SCHEMA_VERSION, Page,
@@ -13,6 +14,7 @@ pub struct ComponentGallery {
     selected: usize,
     pickup: super::pickup_example::PickupExample,
     pattern: super::PatternEditor,
+    composition: Option<super::PatternEditor>,
     clips: super::clips::ClipDemo,
     mixer: super::Mixer,
 }
@@ -26,6 +28,7 @@ enum Example {
     Password,
     Pickup,
     Pattern(super::PatternLens),
+    Composition(Generator),
     Clips,
     Mixer,
     Status(StatusExample),
@@ -51,7 +54,7 @@ enum SlotField {
     Pan = 9,
 }
 
-const EXAMPLES: [(&str, Example); 22] = [
+const EXAMPLES: [(&str, Example); 26] = [
     ("Studio", Example::Studio),
     ("Velocity", Example::Velocity),
     ("Low key", Example::Slot(SlotField::LowKey)),
@@ -77,6 +80,10 @@ const EXAMPLES: [(&str, Example); 22] = [
         "Automation",
         Example::Pattern(super::PatternLens::Automation),
     ),
+    ("Chord", Example::Composition(Generator::Chord)),
+    ("Arpeggio", Example::Composition(Generator::Arpeggio)),
+    ("Euclidean", Example::Composition(Generator::Euclidean)),
+    ("Swing", Example::Composition(Generator::Swing)),
     ("Clips", Example::Clips),
     ("Mixer", Example::Mixer),
     ("Spinner", Example::Status(StatusExample::Spinner)),
@@ -109,6 +116,7 @@ impl Default for ComponentGallery {
             selected: 0,
             pickup: Default::default(),
             pattern: super::PatternEditor::example(),
+            composition: None,
             clips: Default::default(),
             mixer: super::Mixer::demo(),
         }
@@ -128,6 +136,11 @@ impl ComponentGallery {
         }
         if !self.browsing {
             match EXAMPLES[self.selected].1 {
+                Example::Composition(_) => {
+                    let editor = self.composition.as_mut().expect("Open composition");
+                    self.browsing = editor.apply_input(input);
+                    return;
+                }
                 Example::Pattern(_) => {
                     self.browsing = self.pattern.apply_input(input);
                     return;
@@ -233,6 +246,9 @@ impl ComponentGallery {
             Example::Pickup => {
                 self.pickup = Default::default();
             }
+            Example::Composition(kind) => {
+                self.composition = Some(super::PatternEditor::composition_example(kind))
+            }
             Example::Pattern(lens) => self.pattern.select_view(lens),
             Example::Clips | Example::Mixer => {}
             Example::Status(status) => match status {
@@ -294,6 +310,13 @@ impl ComponentGallery {
 
     pub fn screen(&self, viewport: Viewport) -> SmallScreen {
         if !self.browsing {
+            if matches!(EXAMPLES[self.selected].1, Example::Composition(_)) {
+                return self
+                    .composition
+                    .as_ref()
+                    .expect("Open composition")
+                    .screen(viewport);
+            }
             if matches!(EXAMPLES[self.selected].1, Example::Pattern(_)) {
                 return self.pattern.screen(viewport);
             }
@@ -315,6 +338,7 @@ impl ComponentGallery {
             .list("COMPONENTS", self.selected, EXAMPLES.len(), |i| {
                 let (name, example) = EXAMPLES[i];
                 let value = match example {
+                    Example::Composition(_) => String::new(),
                     Example::Pattern(_) => "16".into(),
                     Example::Clips => "8X4".into(),
                     Example::Mixer => "6 CH".into(),

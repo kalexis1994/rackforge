@@ -76,6 +76,36 @@ performance edit. A conflict or failed save keeps the draft open. Reload
 the saved pattern into the session grid to play it. Editing and saving
 do not launch or replace a playing clip.
 
+### Composition tools
+
+From **Patterns**, open a pattern, select a step and press key 2 for Tools.
+The component browser also offers each tool in a separate, silent example.
+Turn the encoder to adjust the highlighted setting. Press it or use keys 2
+and 3 to cycle through settings. Key 1 applies the preview to the draft as
+a single undoable edit. Key 4 cancels. Use Back from the editor to save.
+
+| Tool | Preview and result |
+| --- | --- |
+| Chord | The keyboard marks the sounding pitches. Select the chord type, root, inversion, length in sixteenths and velocity. |
+| Arpeggio | The pitch contour and gate strip follow the selected order, rate and gate. Choose a root, chord type, one to three octaves, length and velocity. |
+| Euclidean | Distribute hits evenly across up to 32 sixteenths. Shift rotates the rhythm clockwise. The strip also shows the sequence when the wheel cannot fit. |
+| Swing | Compare straight and delayed positions. Turn the dial or use keys 2 and 3 to adjust the second sixteenth of each pair from 50 to 75 percent. |
+
+Chord and Arpeggio support major, minor, major seventh, minor seventh,
+dominant seventh, suspended second and fourth, diminished, augmented and
+added ninth chords. Arpeggio defaults to **Step** when the selected onset
+contains several different pitches on the same channel. It uses those
+intervals as a source. The up-down orders play each turning point once.
+Rates range from eighth notes to thirty-seconds and include triplets.
+
+Generators start on the selected note's original tick and channel or on
+the selected grid step on channel 1 when empty. Length is limited by the
+end of the pattern. Existing notes, including locks and timing, remain
+intact. New notes that would overlap a note of the same pitch and channel
+are skipped. If every note is occupied, pitches exceed the MIDI range or
+the pattern would exceed its note limit, Apply is disabled. Swing changes
+the pattern-wide setting. The sequencer applies it at playback.
+
 ### Clip launcher and transport
 
 Open **Components**, press **Back** in Studio and select **Clips** to rehearse

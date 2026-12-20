@@ -2,6 +2,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 enum Tool {
+    Generate(composer::Generator),
     NextVoice,
     Add,
     Duration,
@@ -53,6 +54,15 @@ impl PatternEditor {
                 format!("{}%", note.probability),
             ));
         }
+        use composer::Generator;
+        for (kind, label) in [
+            (Generator::Chord, "Chord"),
+            (Generator::Arpeggio, "Arpeggio"),
+            (Generator::Euclidean, "Euclidean"),
+            (Generator::Swing, "Swing"),
+        ] {
+            items.push((Tool::Generate(kind), label, String::new()));
+        }
         if !self.previous.is_empty() {
             items.push((Tool::Undo, "Undo", String::new()));
         }
@@ -90,6 +100,7 @@ impl PatternEditor {
             }
             Button4 => {}
             Button1 | EncoderPress => match items[index].0 {
+                Tool::Generate(kind) => self.open_composer(kind),
                 Tool::Undo => {
                     if let Some(before) = self.previous.pop() {
                         self.future.push(std::mem::replace(&mut self.draft, before));

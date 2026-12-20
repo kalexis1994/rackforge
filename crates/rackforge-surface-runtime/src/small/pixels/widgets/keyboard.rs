@@ -1,12 +1,12 @@
 use super::{Area, Canvas, Role};
 
 /// Index of the white key at or immediately below the given MIDI note.
-fn natural(note: u8) -> usize {
+pub(in crate::small::pixels) fn natural(note: u8) -> usize {
     let semitone = usize::from(note.min(127));
     semitone / 12 * 7 + [0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6][semitone % 12]
 }
 
-fn midi_note(index: usize) -> u8 {
+pub(in crate::small::pixels) fn midi_note(index: usize) -> u8 {
     (index / 7 * 12 + [0, 2, 4, 5, 7, 9, 11][index % 7]) as u8
 }
 

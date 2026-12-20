@@ -1,5 +1,8 @@
 //! Keep drafts outside the session menu. Saving uses the same revision check
 //! and library notifications as the Desktop performance editor.
+#[cfg(test)]
+mod tests;
+
 use super::{ControlRequest, ControlResponse, DesktopApp};
 use rackforge_performance_api::PerformanceEdit;
 use rackforge_surface_runtime::{

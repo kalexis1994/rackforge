@@ -13,7 +13,7 @@ impl Canvas {
     }
 
     /// Sample along the longer axis so vertical transitions remain connected.
-    pub(super) fn trace(
+    pub(in crate::small::pixels) fn trace(
         &mut self,
         from: (usize, usize),
         to: (usize, usize),

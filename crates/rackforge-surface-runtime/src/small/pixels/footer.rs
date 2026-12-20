@@ -50,6 +50,8 @@ impl Canvas {
         }
 
         let label = match key {
+            SoftKey::Tools if width < 36 => "OPT",
+            SoftKey::Point if width < 36 => "SET",
             SoftKey::Tempo if width < 36 => "BPM",
             SoftKey::Launch if width < 40 => "GO",
             SoftKey::Slots if width < 36 => "ABCD",
@@ -122,8 +124,20 @@ impl Canvas {
 }
 
 /// Five-pixel capitals for the short legends on 128-pixel controllers.
-fn condensed(letter: u8) -> [u8; 5] {
+pub(super) fn condensed(letter: u8) -> [u8; 5] {
     match letter {
+        b'0' => [7, 5, 5, 5, 7],
+        b'1' => [2, 6, 2, 2, 7],
+        b'2' => [7, 1, 7, 4, 7],
+        b'3' => [7, 1, 7, 1, 7],
+        b'4' => [5, 5, 7, 1, 1],
+        b'5' => [7, 4, 7, 1, 7],
+        b'6' => [7, 4, 7, 5, 7],
+        b'7' => [7, 1, 2, 2, 2],
+        b'8' => [7, 5, 7, 5, 7],
+        b'9' => [7, 5, 7, 1, 7],
+        b'-' => [0, 0, 7, 0, 0],
+        b'#' => [5, 7, 5, 7, 5],
         b'A' => [2, 5, 7, 5, 5],
         b'B' => [6, 5, 6, 5, 6],
         b'C' => [3, 4, 4, 4, 3],

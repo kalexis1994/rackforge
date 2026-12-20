@@ -7,6 +7,14 @@ import { displays, keyGesture, type PixelFormat, type Size } from "./surface";
 import { smallSources, useSmallSurface, type SmallSource } from "./useSmallSurface";
 import "./small.css";
 
+const sourceStatus: Record<SmallSource, string> = {
+  Session: "Host connected",
+  Components: "Gallery · Local values only",
+  "Live mixer": "Live mixer · Temporary controls",
+  "Live clips": "Live clips · Host sequencer",
+  Patterns: "Pattern library",
+};
+
 function DisplaySize({ size, onChange }: { size: Size; onChange: (size: Size) => void }) {
   const [custom, setCustom] = useState(false);
   return <div className="small-size">
@@ -39,6 +47,7 @@ export function SmallPage() {
   const gallery = source === "Components";
   const mixer = source === "Live mixer";
   const clips = source === "Live clips";
+  const patterns = source === "Patterns";
   const [size, setSize] = useState(displays[1]);
   const [format, setFormat] = useState<PixelFormat>("rgb888");
   const { frame, offline, send } = useSmallSurface({ ...size, format }, source);
@@ -99,6 +108,10 @@ export function SmallPage() {
       {gallery && <p className="small-guide">
         Press Back in Studio for all examples. Press the dial in Mixer for level or in Clips for variations. Hold the fourth key to reset.
       </p>}
+      {patterns && <p className="small-guide">
+        Open a library pattern or choose New Pattern. Turn to move, press to edit. Use Tools for chords, duration and Fill curve.
+        View cycles Steps, Piano, Velocity and Automation. Back offers Save or Discard. Reload saved patterns in the session grid to hear changes.
+      </p>}
       {clips && <p className="small-guide">
         Controls the host sequencer. Turn to select a lane. Press to browse A-D, then press again to launch.
         Key 3 cycles Bar, Beat and Now in the slot view. In Tempo, turn for whole BPM or use +/- for tenths.
@@ -108,7 +121,7 @@ export function SmallPage() {
         Changes affect the sound immediately and last until the rack reloads.
       </p>}
       <div className="small-foot">
-        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? (gallery ? "Gallery · Local values only" : clips ? "Live clips · Host sequencer" : mixer ? "Live mixer · Temporary controls" : "Host connected") : "Connecting…"}</span>
+        <span role="status" className={offline ? "is-offline" : ""}>{offline ? "Reconnecting…" : frame ? sourceStatus[source] : "Connecting…"}</span>
         <span>← → Turn · Enter Select · Esc Back · 1–4 Keys · Shift Hold</span>
       </div>
     </div>

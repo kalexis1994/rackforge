@@ -5,6 +5,11 @@ use super::{Boundary, Role};
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SoftKey {
     Confirm,
+    AddNote,
+    RemoveNote,
+    Tools,
+    View,
+    Point,
     Play,
     Pause,
     Launch,
@@ -46,6 +51,11 @@ impl SoftKey {
     pub fn label(self) -> &'static str {
         match self {
             Self::Confirm => "OK",
+            Self::AddNote => "ADD",
+            Self::RemoveNote => "CUT",
+            Self::Tools => "TOOLS",
+            Self::View => "VIEW",
+            Self::Point => "POINT",
             Self::Play => "PLAY",
             Self::Pause => "PAUSE",
             Self::Launch => "LAUNCH",
@@ -83,7 +93,11 @@ impl SoftKey {
 
     pub fn accent(self) -> Role {
         match self {
-            Self::Play | Self::Launch => Role::Active,
+            Self::AddNote | Self::Play | Self::Launch => Role::Active,
+            Self::RemoveNote => Role::Cancel,
+            Self::Tools => Role::Secondary,
+            Self::View => Role::Brand,
+            Self::Point => Role::Edit,
             Self::Pause | Self::Quantize(_) => Role::Value,
             Self::Stop => Role::Cancel,
             Self::Tempo => Role::Edit,
@@ -109,6 +123,11 @@ impl SoftKey {
     /// Seven columns per row, with the most significant used bit at the left.
     pub(super) fn icon(self) -> [u8; 7] {
         match self {
+            Self::Tools => [18, 127, 18, 0, 36, 127, 36],
+            Self::View => [0, 119, 85, 119, 85, 119, 0],
+            Self::Point => [0, 1, 2, 28, 28, 60, 64],
+            Self::AddNote => [12, 10, 8, 8, 56, 120, 48],
+            Self::RemoveNote => [34, 85, 34, 12, 18, 33, 0],
             Self::Play | Self::Launch => [32, 48, 60, 63, 60, 48, 32],
             Self::Pause => [0, 54, 54, 54, 54, 54, 0],
             Self::Stop => [0, 62, 62, 62, 62, 62, 0],

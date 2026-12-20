@@ -12,6 +12,7 @@ pub struct ComponentGallery {
     browsing: bool,
     selected: usize,
     pickup: super::pickup_example::PickupExample,
+    pattern: super::PatternEditor,
     clips: super::clips::ClipDemo,
     mixer: super::Mixer,
 }
@@ -24,6 +25,7 @@ enum Example {
     Name,
     Password,
     Pickup,
+    Pattern(super::PatternLens),
     Clips,
     Mixer,
     Status(StatusExample),
@@ -49,7 +51,7 @@ enum SlotField {
     Pan = 9,
 }
 
-const EXAMPLES: [(&str, Example); 18] = [
+const EXAMPLES: [(&str, Example); 22] = [
     ("Studio", Example::Studio),
     ("Velocity", Example::Velocity),
     ("Low key", Example::Slot(SlotField::LowKey)),
@@ -65,6 +67,16 @@ const EXAMPLES: [(&str, Example); 18] = [
     ("Unsaved", Example::Status(StatusExample::Unsaved)),
     ("Delete", Example::Status(StatusExample::Delete)),
     ("Error", Example::Status(StatusExample::Retry)),
+    ("Steps", Example::Pattern(super::PatternLens::Steps)),
+    ("Piano roll", Example::Pattern(super::PatternLens::Piano)),
+    (
+        "Note velocity",
+        Example::Pattern(super::PatternLens::Velocity),
+    ),
+    (
+        "Automation",
+        Example::Pattern(super::PatternLens::Automation),
+    ),
     ("Clips", Example::Clips),
     ("Mixer", Example::Mixer),
     ("Spinner", Example::Status(StatusExample::Spinner)),
@@ -96,6 +108,7 @@ impl Default for ComponentGallery {
             browsing: false,
             selected: 0,
             pickup: Default::default(),
+            pattern: super::PatternEditor::example(),
             clips: Default::default(),
             mixer: super::Mixer::demo(),
         }
@@ -115,6 +128,10 @@ impl ComponentGallery {
         }
         if !self.browsing {
             match EXAMPLES[self.selected].1 {
+                Example::Pattern(_) => {
+                    self.browsing = self.pattern.apply_input(input);
+                    return;
+                }
                 Example::Clips => {
                     self.browsing = self.clips.apply_input(input);
                     return;
@@ -216,6 +233,7 @@ impl ComponentGallery {
             Example::Pickup => {
                 self.pickup = Default::default();
             }
+            Example::Pattern(lens) => self.pattern.select_view(lens),
             Example::Clips | Example::Mixer => {}
             Example::Status(status) => match status {
                 StatusExample::Unsaved => {
@@ -276,6 +294,9 @@ impl ComponentGallery {
 
     pub fn screen(&self, viewport: Viewport) -> SmallScreen {
         if !self.browsing {
+            if matches!(EXAMPLES[self.selected].1, Example::Pattern(_)) {
+                return self.pattern.screen(viewport);
+            }
             if matches!(EXAMPLES[self.selected].1, Example::Clips) {
                 return self
                     .clips
@@ -294,6 +315,7 @@ impl ComponentGallery {
             .list("COMPONENTS", self.selected, EXAMPLES.len(), |i| {
                 let (name, example) = EXAMPLES[i];
                 let value = match example {
+                    Example::Pattern(_) => "16".into(),
                     Example::Clips => "8X4".into(),
                     Example::Mixer => "6 CH".into(),
                     Example::Studio => "6".into(),

@@ -8,6 +8,7 @@ mod loading;
 mod mixer;
 mod modal;
 mod panel;
+mod pattern;
 mod widgets;
 
 #[derive(Clone, Copy)]
@@ -93,6 +94,7 @@ impl SmallScreen {
                 }
             }
             Body::Clips(frame) => lcd.clips(frame),
+            Body::Pattern(frame) => lcd.pattern(frame),
             Body::Mixer(bank) => lcd.mixer(bank),
             Body::Modal(modal) => lcd.modal(&self.title, modal),
             Body::Loading(loading) => lcd.loading(&self.title, loading, self.keys[3].enabled()),

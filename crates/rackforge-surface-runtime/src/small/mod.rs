@@ -19,6 +19,7 @@ mod loading;
 mod mixer;
 mod modal;
 mod output;
+mod pattern;
 mod pickup_example;
 mod pixels;
 mod program;
@@ -48,6 +49,7 @@ pub use loading::Loading;
 pub use mixer::{Mixer, MixerBank, MixerChannel};
 pub use modal::{Modal, Severity};
 pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
+pub use pattern::{PatternEditor, PatternFrame, PatternLens, PatternWorkspace};
 pub use retained::{Change, RetainedSurface};
 pub use synthesis::{Envelope, Stage, Waveform};
 pub use velocity::VelocityHandle;
@@ -74,6 +76,7 @@ pub enum Body {
     Controls(ControlPanel),
     Text(TextField),
     Clips(Box<ClipFrame>),
+    Pattern(PatternFrame),
     Mixer(MixerBank),
     Modal(Modal),
     Loading(Loading),
@@ -184,6 +187,7 @@ impl SmallScreen {
             Body::Controls(panel) => panel.description(),
             Body::Text(field) => field.description(),
             Body::Clips(frame) => frame.description(),
+            Body::Pattern(frame) => frame.description(),
             Body::Mixer(bank) => bank.description(),
             Body::Modal(modal) => modal.description(),
             Body::Loading(loading) => format!("{}  {}", loading.label, loading.detail),

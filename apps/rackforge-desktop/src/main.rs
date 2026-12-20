@@ -17,6 +17,7 @@ mod setup;
 mod shutdown;
 #[cfg(desktop_host)]
 mod single_instance;
+mod small_patterns;
 mod startup;
 #[cfg(desktop_host)]
 use rackforge_ump as ump_input;
@@ -552,6 +553,7 @@ struct DesktopApp {
     parameter_touch_seen: u64,
     #[cfg(desktop_host)]
     controller_parameter_mapper: RackForgeParameterMapper,
+    small_patterns: rackforge_surface_runtime::small::PatternWorkspace,
     web_url: String,
     web_servers: web::DesktopWebServers,
     web_control: Receiver<web::DesktopControlCall>,
@@ -1021,6 +1023,7 @@ impl DesktopApp {
             small_feedback: None,
             #[cfg(desktop_host)]
             clip_launcher: Default::default(),
+            small_patterns: Default::default(),
             #[cfg(desktop_host)]
             live_mixer: Default::default(),
             #[cfg(desktop_host)]
@@ -2952,6 +2955,10 @@ impl DesktopApp {
                     response,
                 } => {
                     if response.is_closed() {
+                        continue;
+                    }
+                    if target == web::SmallTarget::Patterns {
+                        let _ = response.send(self.pattern_screen(viewport, input));
                         continue;
                     }
                     if target == web::SmallTarget::Clips {

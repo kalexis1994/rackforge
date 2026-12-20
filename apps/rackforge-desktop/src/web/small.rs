@@ -91,6 +91,8 @@ pub(super) struct Dimensions {
     mixer: bool,
     #[serde(default)]
     clips: bool,
+    #[serde(default)]
+    patterns: bool,
 }
 
 pub(super) async fn read(
@@ -122,7 +124,7 @@ async fn exchange(
     let Some(viewport) = Viewport::new(size.width, size.height) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if [size.gallery, size.mixer, size.clips]
+    if [size.gallery, size.mixer, size.clips, size.patterns]
         .into_iter()
         .filter(|on| *on)
         .count()
@@ -148,7 +150,9 @@ async fn exchange(
     if state
         .control
         .send(DesktopControlCall::SmallSurface {
-            target: if size.mixer {
+            target: if size.patterns {
+                SmallTarget::Patterns
+            } else if size.mixer {
                 SmallTarget::Mixer
             } else if size.clips {
                 SmallTarget::Clips

@@ -165,6 +165,7 @@ struct UninstallPluginRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SmallTarget {
     Session,
+    Patterns,
     Mixer,
     Clips,
 }
@@ -2914,6 +2915,55 @@ mod tests {
             ..WebServerPreferences::default()
         };
         assert!(preferences.validate().is_err());
+    }
+
+    #[tokio::test]
+    async fn small_patterns_are_isolated_from_gallery_and_playback() {
+        use rackforge_surface_runtime::{Input, small::PatternWorkspace};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |extra: &str| {
+            let mut size = json!({"width":128, "height":64, "patterns":true});
+            if !extra.is_empty() {
+                size[extra] = json!(true);
+            }
+            Query(serde_json::from_value(size).unwrap())
+        };
+        for other in ["gallery", "clips", "mixer"] {
+            let invalid = small::navigate(
+                State(local.clone()),
+                cache.clone(),
+                query(other),
+                Json(small::Gesture::Push),
+            )
+            .await;
+            assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                target: SmallTarget::Patterns,
+                viewport,
+                input: Some(Input::EncoderPress),
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected a pattern editor request")
+            };
+            let mut workspace = PatternWorkspace::default();
+            assert!(workspace.apply_input(Input::EncoderPress, &[], None).is_none());
+            response.send(workspace.screen(viewport, &[])).unwrap();
+        });
+        let frame = small::navigate(
+            State(local),
+            cache,
+            query(""),
+            Json(small::Gesture::Push),
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
     }
 
     #[tokio::test]

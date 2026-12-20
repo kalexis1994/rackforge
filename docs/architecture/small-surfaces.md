@@ -32,6 +32,50 @@ to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the
 gallery restores the examples. Choose **Session** to return to the live menu.
 
+### Pattern editors
+
+Choose **Components** and open **Steps**, **Piano roll**, **Note velocity**
+or **Automation**. All four examples share one private phrase. Hold the
+fourth key to restore it. Choose **Patterns** for the Desktop library. Open
+an existing pattern or select **New pattern** for a 16-step draft.
+
+Turn the encoder to move by sixteenths. The header shows the one-based step
+and the selected value. A narrow display shows eight steps, a 128 × 64
+display shows sixteen and wide displays can show thirty-two. The window
+follows the cursor. Each note keeps its original tick within that step.
+
+| View | Encoder press or key 1 |
+| --- | --- |
+| Steps | Add a note or cut the selected note |
+| Piano roll | Insert or transpose a note by semitones |
+| Velocity | Insert or adjust a note from 1 to 127 |
+| Automation | Set or adjust a parameter point on the selected note |
+
+Key 2 opens **Tools**. Add a note to build a chord and use **Next note** to
+cycle through the notes in one step. Duration changes in 60-tick increments
+at 960 ticks per beat. Chance controls the note probability. Undo and Redo
+cover up to sixteen completed edits. Key 3 changes the view without moving
+the cursor. While adjusting a value, turn or use keys 2 and 3, press to
+accept, or use key 4 to restore the exact previous note.
+
+Automation uses the active instrument's writable, automatable numeric
+parameters at the time the draft opens. Choose **Parameter** in Tools.
+The graph displays normalized control travel, including logarithmic tapers.
+Choose **Shape** to preview a hold, linear ramp or smooth transition.
+**Fill curve** writes the interpolated values to intervening note starts,
+once per onset, preserving existing points. The operation fails as a unit
+if a note would exceed the lock limit. The engine plays parameter locks
+on note-on events. Only the resulting values persist in a pattern.
+A rest produces no parameter change. Without a compatible instrument
+the editor leaves existing locks intact and disables point entry.
+
+In Patterns, press **Back** to leave. A changed draft offers Save and
+Discard. Back in that dialog resumes editing. Saving compares the original
+pattern with the current library entry, then uses the normal revision-checked
+performance edit. A conflict or failed save keeps the draft open. Reload
+the saved pattern into the session grid to play it. Editing and saving
+do not launch or replace a playing clip.
+
 ### Clip launcher and transport
 
 Open **Components**, press **Back** in Studio and select **Clips** to rehearse
@@ -230,7 +274,7 @@ key's RGB light independently of the LCD format.
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control panel, mixer bank, clip launcher, text field, modal, loader or message.
+   list, control panel, mixer bank, clip launcher, pattern, text field, modal, loader or message.
    The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
@@ -277,8 +321,8 @@ The local Desktop router exposes `/api/v1/small` for this preview. GET takes
 `width`, `height`, `format` (rgb888, rgb565 or mono) and an optional `known`
 revision. An unchanged GET with the current revision returns HTTP 204.
 POST accepts one JSON gesture and returns a frame. The optional query
-flags `gallery=true`, `mixer=true` and `clips=true` select the isolated
-gallery, live mixer or live clip launcher. They are mutually exclusive. The client serializes
+flags `gallery=true`, `mixer=true`, `clips=true` and `patterns=true` select the
+isolated gallery, live mixer, live clip launcher or pattern library. They are mutually exclusive. The client serializes
 requests and drops queued gestures after a failed exchange to prevent replay.
 The router keeps one latest preview frame. Remote Web clients have no route.
 

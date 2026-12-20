@@ -1,5 +1,6 @@
 //! The embedded desktop preview speaks the same inputs as a controller.
 //! Only the local router registers these endpoints.
+mod keylab;
 use super::{DesktopControlCall, SmallTarget, WebState};
 use axum::{
     Extension, Json,
@@ -8,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
+pub(super) use keylab::connect;
 use rackforge_surface_runtime::{
     Input,
     small::{Change, ComponentGallery, PixelFormat, RetainedSurface, Viewport, rackforge_color},
@@ -140,49 +142,80 @@ async fn exchange(
     {
         return StatusCode::BAD_REQUEST.into_response();
     }
-    if size.gallery {
-        let screen = {
-            let Ok(mut slot) = cache.gallery.lock() else {
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            };
+    let source = if size.gallery {
+        Source::Components
+    } else if size.effects {
+        Source::Effects
+    } else if size.patterns {
+        Source::Patterns
+    } else if size.mixer {
+        Source::Mixer
+    } else if size.clips {
+        Source::Clips
+    } else {
+        Source::Session
+    };
+    match resolve(&state, &cache, source, viewport, input).await {
+        Ok(screen) => encode_frame(&cache, size, screen, input.is_none()),
+        Err(status) => status.into_response(),
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+enum Source {
+    Session,
+    Components,
+    Patterns,
+    #[serde(rename = "Live mixer")]
+    Mixer,
+    #[serde(rename = "Live clips")]
+    Clips,
+    #[serde(rename = "Master FX")]
+    Effects,
+}
+
+/// The browser preview and virtual controller share navigation and gallery
+/// state but own independent frame caches, palettes and display sizes.
+async fn resolve(
+    state: &WebState,
+    cache: &Cache,
+    source: Source,
+    viewport: Viewport,
+    input: Option<Input>,
+) -> Result<rackforge_surface_runtime::small::SmallScreen, StatusCode> {
+    let target = match source {
+        Source::Components => {
+            let mut slot = cache
+                .gallery
+                .lock()
+                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             let gallery = slot.get_or_insert_with(ComponentGallery::default);
             gallery.advance_to(cache.animation_start.get_or_init(Instant::now).elapsed());
             if let Some(input) = input {
                 gallery.apply_input(input);
             }
-            gallery.screen(viewport)
-        };
-        return encode_frame(&cache, size, screen, input.is_none());
-    }
+            return Ok(gallery.screen(viewport));
+        }
+        Source::Session => SmallTarget::Session,
+        Source::Effects => SmallTarget::Effects,
+        Source::Patterns => SmallTarget::Patterns,
+        Source::Mixer => SmallTarget::Mixer,
+        Source::Clips => SmallTarget::Clips,
+    };
     let (response, reply) = oneshot::channel();
-    if state
+    state
         .control
         .send(DesktopControlCall::SmallSurface {
-            target: if size.effects {
-                SmallTarget::Effects
-            } else if size.patterns {
-                SmallTarget::Patterns
-            } else if size.mixer {
-                SmallTarget::Mixer
-            } else if size.clips {
-                SmallTarget::Clips
-            } else {
-                SmallTarget::Session
-            },
+            target,
             viewport,
             input,
             response,
         })
-        .is_err()
-    {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    }
-    let screen = match tokio::time::timeout(super::DESKTOP_CONTROL_TIMEOUT, reply).await {
-        Ok(Ok(screen)) => screen,
-        Ok(Err(_)) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
-        Err(_) => return StatusCode::GATEWAY_TIMEOUT.into_response(),
-    };
-    encode_frame(&cache, size, screen, input.is_none())
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    tokio::time::timeout(super::DESKTOP_CONTROL_TIMEOUT, reply)
+        .await
+        .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
 }
 
 fn encode_frame(

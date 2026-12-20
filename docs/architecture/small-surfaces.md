@@ -21,6 +21,23 @@ KeyLab target size. Other presets include 96 × 32, 160 × 80, 240 × 128 and
 | Press the fourth key | Escape | Go back, clear live peaks or undo an edit |
 | Hold the fourth key | Shift + Escape | Return to the active mode through the host |
 
+## KeyLab emulator
+
+In the independent KeyLab lab, select **Custom Rust**. In the local Desktop
+SMALL page, choose **Components** and **Link KeyLab**. Press the fourth key
+in Studio and use the virtual encoder and the four keys to browse the gallery.
+The current source is shared with the preview. Changing source reacquires the
+device. Session and live controls can change the running host. The link ends
+when the user unlinks or leaves SMALL. The lab returns to its native logo.
+
+The local-only `/api/v1/small/keylab` WebSocket owns the lifetime of the
+adapter and reports connection status. The Rust adapter handles the v1
+capability exchange, ordered gestures, RGB soft keys and dirty LCD pages
+on loopback port 47861. Use it only with a trusted local emulator. The
+128 x 64 mono output is independent of the preview size and palette. This
+transport does not modify the physical KeyLab driver or send USB messages.
+See the lab's `docs/small-link.md` for the wire format and cross-project test.
+
 ## Components
 
 Select **Components** in the preview to try a private instrument defined in

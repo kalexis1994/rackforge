@@ -172,3 +172,17 @@
   line-height:1.55;
   margin:0 0 16px;
 }
+
+.small-keylab, .small-keylab button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.small-keylab { flex-wrap: wrap; }
+.small-keylab button[aria-pressed=true] {
+  background: #203d41;
+  border-color: #42716e;
+}
+.small-keylab [data-connected=true], .small-keylab button[aria-pressed=true] {
+  color: var(--small-glow);
+}

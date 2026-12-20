@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { PanelTop } from "lucide-react";
+import { KeyLabLink } from "./KeyLabLink";
 import { SmallDisplay } from "./SmallDisplay";
 import { SmallEncoder } from "./SmallEncoder";
 import { SmallKeys } from "./SmallKeys";
@@ -84,6 +85,7 @@ export function SmallPage() {
           </div>
         </div>
         <div className="small-size">
+          <KeyLabLink source={source} />
           <DisplaySize size={size} onChange={setSize} />
           <label>Output
             <select value={format} onChange={event => setFormat(event.target.value as PixelFormat)}>

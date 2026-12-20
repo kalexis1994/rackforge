@@ -854,12 +854,17 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
             axum::routing::put(allow_controller_output),
         );
     let router = if allow_native_resources {
+        let small_cache = small::Cache::default();
         router
+            .route(
+                "/api/v1/small/keylab",
+                get(small::connect).layer(axum::Extension(small_cache.clone())),
+            )
             .route(
                 "/api/v1/small",
                 get(small::read)
                     .post(small::navigate)
-                    .layer(axum::Extension(small::Cache::default())),
+                    .layer(axum::Extension(small_cache)),
             )
             .route("/api/v1/config", get(local_config).put(apply_web_settings))
             .route("/api/v1/resources/mounts", get(resource_mounts))
@@ -3202,7 +3207,10 @@ mod tests {
         worker.join().unwrap();
     }
 
-    fn driver_panel_state(control: Sender<DesktopControlCall>, local_ui: bool) -> WebState {
+    pub(super) fn driver_panel_state(
+        control: Sender<DesktopControlCall>,
+        local_ui: bool,
+    ) -> WebState {
         WebState {
             forwarded_midi: Arc::default(),
             local_ui,

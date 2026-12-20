@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { decodeFrame, type DisplayFrame, type Gesture, type DisplayProfile } from "./surface";
 
-export const smallSources = ["Session", "Components", "Live mixer", "Live clips", "Patterns"] as const;
+export const smallSources = ["Session", "Components", "Live mixer", "Live clips", "Patterns", "Master FX"] as const;
 export type SmallSource = typeof smallSources[number];
 
 // One exchange at a time. Never retry a write when the outcome is unknown.
@@ -29,7 +29,7 @@ export function useSmallSurface(size: DisplayProfile, source: SmallSource) {
       pending = true;
       const gesture = queue.shift();
       try {
-        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&gallery=${gallery}&mixer=${mixer}&clips=${clips}&patterns=${source === "Patterns"}&known=${revision}`, {
+        const response = await fetch(`/api/v1/small?width=${width}&height=${height}&format=${format}&gallery=${gallery}&mixer=${mixer}&clips=${clips}&patterns=${source === "Patterns"}&effects=${source === "Master FX"}&known=${revision}`, {
           method: gesture ? "POST" : "GET",
           signal: controller.signal,
           cache: "no-store",

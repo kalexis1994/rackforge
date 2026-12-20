@@ -1,3 +1,5 @@
+mod master_effects;
+
 use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, Sample, SampleFormat, SizedSample, SupportedBufferSize};
@@ -1042,6 +1044,7 @@ pub struct DesktopAudio {
     errors: Arc<Mutex<Option<String>>>,
     telemetry: Arc<AudioTelemetry>,
     output_meter: Arc<OutputMeter>,
+    effects: master_effects::Monitor,
     /// The last seconds of output and the MIDI that played them.
     recorder: Arc<OutputRecorder>,
     capture_ring: Option<Arc<CaptureRing>>,
@@ -1154,6 +1157,7 @@ impl DesktopAudio {
         // Fifteen seconds at the stream's own rate, allocated here and never
         // in the callback.
         let recorder = Arc::new(OutputRecorder::new(config.sample_rate.0));
+        let (effects, master_effects) = master_effects::pair(config.sample_rate.0);
         let (midi_sender, midi_receiver) = mpsc::sync_channel(MIDI_QUEUE_CAPACITY);
         // Notes played on a surface deserve the same queue as notes played on
         // a keyboard: 4096 deep, and anything that does not fit in this block
@@ -1226,6 +1230,7 @@ impl DesktopAudio {
             device_channels,
             output_gain: db_to_amplitude(preferences.output_gain_db),
             output_meter: Arc::clone(&output_meter),
+            master_effects,
             master_gain: MasterGain::new(MasterLevel::UNITY),
             master_balance: MasterBalance::new(MasterPan::CENTER),
             stopped: false,
@@ -1366,6 +1371,7 @@ impl DesktopAudio {
             errors,
             telemetry,
             output_meter,
+            effects,
             recorder,
             capture_ring,
             sample_rate: config.sample_rate.0,
@@ -1958,6 +1964,7 @@ enum AudioCommand {
         lane: u8,
         reply: SyncSender<Vec<rackforge_control_api::CapturedNoteV1>>,
     },
+    SetMasterEffects(rackforge_dsp::effects::PreparedEffects),
     SetMasterLevel(MasterLevel),
     SetMasterPan(MasterPan),
     SetRunning(bool),
@@ -2378,6 +2385,7 @@ struct AudioProcessor {
     device_channels: usize,
     output_gain: f32,
     output_meter: Arc<OutputMeter>,
+    master_effects: master_effects::Insert,
     master_gain: MasterGain,
     master_balance: MasterBalance,
     stopped: bool,
@@ -2750,6 +2758,7 @@ impl AudioProcessor {
             };
         }
         voice.play_output_trim.apply(output);
+        self.master_effects.process(output);
         for frame in output.as_chunks_mut::<PLUGIN_OUTPUT_CHANNELS>().0 {
             let gain = self.master_gain.next();
             let (left, right) = self.master_balance.next();
@@ -2805,6 +2814,7 @@ impl AudioProcessor {
             output[..samples].fill(0.0);
             eprintln!("LIVE_RACK_RENDER_FAILED action=silence error={error:#}");
         }
+        self.master_effects.process(&mut self.output[..samples]);
         for frame in self.output[..samples]
             .as_chunks_mut::<PLUGIN_OUTPUT_CHANNELS>()
             .0
@@ -3192,9 +3202,15 @@ impl AudioProcessor {
                 AudioCommand::SequencerCaptureTake { lane, reply } => {
                     let _ = reply.try_send(self.sequencer.capture_take(lane));
                 }
+                AudioCommand::SetMasterEffects(target) => self.master_effects.set_target(target),
                 AudioCommand::SetMasterLevel(level) => self.master_gain.set_level(level),
                 AudioCommand::SetMasterPan(pan) => self.master_balance.set_pan(pan),
-                AudioCommand::SetRunning(running) => self.stopped = !running,
+                AudioCommand::SetRunning(running) => {
+                    self.stopped = !running;
+                    if !running {
+                        self.master_effects.reset();
+                    }
+                }
                 AudioCommand::SetConducting(conducting) => self.conducting = conducting,
                 AudioCommand::SetVelocityCurves {
                     default,
@@ -3204,6 +3220,7 @@ impl AudioProcessor {
                     self.velocity_curves = per_source;
                 }
                 AudioCommand::EmergencyStop => {
+                    self.master_effects.reset();
                     for voice in self.voices.iter_mut().chain(self.chain.iter_mut()) {
                         voice.mirror_control(|instance| instance.reset())?;
                         voice.process_faulted = false;

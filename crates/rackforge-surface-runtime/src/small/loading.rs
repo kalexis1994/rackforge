@@ -49,6 +49,7 @@ impl SmallScreen {
     }
     pub fn is_animated(&self) -> bool {
         matches!(self.body, Body::Loading(_) | Body::Mixer(_))
+            || matches!(&self.body, Body::Effects(frame) if frame.page == super::EffectPage::Compressor || (frame.page == super::EffectPage::Spectrum && !frame.spectrum.frozen))
             || matches!(&self.body, Body::Clips(frame) if frame.session.transport.running)
     }
 }

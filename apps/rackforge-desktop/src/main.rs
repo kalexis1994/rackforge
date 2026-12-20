@@ -2957,6 +2957,17 @@ impl DesktopApp {
                     if response.is_closed() {
                         continue;
                     }
+                    if target == web::SmallTarget::Effects {
+                        #[cfg(desktop_host)]
+                        if let Some(audio) = self.audio.as_mut() {
+                            let _ = response.send(audio.effects_screen(viewport, input));
+                            continue;
+                        }
+                        let offline =
+                            rackforge_surface_runtime::small::EffectsPanel::offline(viewport);
+                        let _ = response.send(offline);
+                        continue;
+                    }
                     if target == web::SmallTarget::Patterns {
                         let _ = response.send(self.pattern_screen(viewport, input));
                         continue;

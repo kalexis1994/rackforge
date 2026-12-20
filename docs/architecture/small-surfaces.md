@@ -32,6 +32,38 @@ to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the
 gallery restores the examples. Choose **Session** to return to the live menu.
 
+### Master FX
+
+Choose **Components** for an isolated demonstration with synthetic meters.
+Choose **Master FX** for the local Desktop stereo output. The insert follows
+the PLAY chain and trim or the LIVE rack mix, before master gain and balance.
+All three processors start bypassed. Settings stay active when switching
+views and reset when the audio stream restarts. They are temporary and
+independent of plugin presets and saved racks.
+
+Turn the dial to choose a parameter, press to edit, then turn for coarse
+steps or use **-** and **+** for fine adjustment. Press again to accept or
+use **Undo** to restore the starting value. Edits to enabled stages are
+audible immediately. The DSP crossfades changes over 10 ms.
+
+| View | Key 1 | Key 2 | Dial |
+| --- | --- | --- | --- |
+| Parametric EQ | Toggle EQ | Cycle four bell bands | Gain, center frequency, Q |
+| Resonant filter | Toggle filter | Low pass, high pass, band pass, notch | Cutoff, Q |
+| Compressor | Toggle stereo compression | Edit | Threshold, ratio, attack, release, knee, makeup |
+| Spectrum | Hold or resume | Clear held peaks | Move the frequency cursor, press to freeze |
+
+**View** advances to the next page. **Dry** bypasses all three processors
+and preserves the settings. In the gallery **Back** returns to the browser.
+The EQ and filter plots show each stage's configured response, including when
+bypassed. The compressor dot shows the input peak and current gain reduction.
+The spectrum samples the recorder after output gain and ceiling. A Hann window
+and a complex FFT yield the stronger stereo level in each of 64 logarithmic
+bands. The readout is a band center and a peak in dBFS. Narrow screens group
+adjacent bands while the highlighted bar shows the exact cursor band.
+Held peaks cover sampled windows and persist until cleared. The FFT runs
+only when the spectrum is visible and unfrozen, outside the audio callback.
+
 ### Pattern editors
 
 Choose **Components** and open **Steps**, **Piano roll**, **Note velocity**
@@ -304,7 +336,7 @@ key's RGB light independently of the LCD format.
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control panel, mixer bank, clip launcher, pattern, text field, modal, loader or message.
+   list, control panel, mixer bank, master effects, clip launcher, pattern, text field, modal, loader or message.
    The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
@@ -351,8 +383,9 @@ The local Desktop router exposes `/api/v1/small` for this preview. GET takes
 `width`, `height`, `format` (rgb888, rgb565 or mono) and an optional `known`
 revision. An unchanged GET with the current revision returns HTTP 204.
 POST accepts one JSON gesture and returns a frame. The optional query
-flags `gallery=true`, `mixer=true`, `clips=true` and `patterns=true` select the
-isolated gallery, live mixer, live clip launcher or pattern library. They are mutually exclusive. The client serializes
+flags `gallery=true`, `mixer=true`, `clips=true`, `patterns=true` and `effects=true`
+select the isolated gallery, live mixer, live clip launcher, pattern library
+or master effects. They are mutually exclusive. The client serializes
 requests and drops queued gestures after a failed exchange to prevent replay.
 The router keeps one latest preview frame. Remote Web clients have no route.
 
@@ -363,6 +396,7 @@ display geometry, pixel order, refresh limits and input events.
 ## Verification
 
 ```sh
+cargo test --locked -p rackforge-dsp
 cargo test --locked -p rackforge-surface-runtime
 cargo test --locked -p rackforge-desktop small_
 pnpm --dir web exec vitest run src/small

@@ -93,6 +93,8 @@ pub(super) struct Dimensions {
     clips: bool,
     #[serde(default)]
     patterns: bool,
+    #[serde(default)]
+    effects: bool,
 }
 
 pub(super) async fn read(
@@ -124,10 +126,16 @@ async fn exchange(
     let Some(viewport) = Viewport::new(size.width, size.height) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if [size.gallery, size.mixer, size.clips, size.patterns]
-        .into_iter()
-        .filter(|on| *on)
-        .count()
+    if [
+        size.gallery,
+        size.mixer,
+        size.clips,
+        size.patterns,
+        size.effects,
+    ]
+    .into_iter()
+    .filter(|on| *on)
+    .count()
         > 1
     {
         return StatusCode::BAD_REQUEST.into_response();
@@ -150,7 +158,9 @@ async fn exchange(
     if state
         .control
         .send(DesktopControlCall::SmallSurface {
-            target: if size.patterns {
+            target: if size.effects {
+                SmallTarget::Effects
+            } else if size.patterns {
                 SmallTarget::Patterns
             } else if size.mixer {
                 SmallTarget::Mixer

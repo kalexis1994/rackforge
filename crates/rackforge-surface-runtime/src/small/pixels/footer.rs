@@ -20,7 +20,7 @@ impl Canvas {
                 height: height - top_gap,
             };
             let highlighted = match key {
-                SoftKey::Mute(active) | SoftKey::Solo(active) => active,
+                SoftKey::Power(active) | SoftKey::Mute(active) | SoftKey::Solo(active) => active,
                 _ => index == 0 && key.enabled(),
             };
             self.key_face(area, key, highlighted);

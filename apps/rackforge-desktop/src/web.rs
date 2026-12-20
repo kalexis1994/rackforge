@@ -165,6 +165,7 @@ struct UninstallPluginRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SmallTarget {
     Session,
+    Effects,
     Patterns,
     Mixer,
     Clips,
@@ -2918,6 +2919,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn small_effects_reach_only_the_local_master_panel() {
+        use rackforge_surface_runtime::{Input, small::EffectsPanel};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |extra: &str| {
+            let mut size = json!({"width":128, "height":64, "effects":true});
+            if !extra.is_empty() {
+                size[extra] = json!(true);
+            }
+            Query(serde_json::from_value(size).unwrap())
+        };
+        for other in ["gallery", "clips", "mixer", "patterns"] {
+            let invalid = small::navigate(
+                State(local.clone()),
+                cache.clone(),
+                query(other),
+                Json(small::Gesture::Confirm),
+            )
+            .await;
+            assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                target: SmallTarget::Effects,
+                viewport,
+                input: Some(Input::Button1),
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected a master effects request")
+            };
+            let mut panel = EffectsPanel::new(48_000);
+            panel.apply_input(Input::Button1);
+            assert!(panel.settings().eq_enabled);
+            response.send(panel.screen(viewport)).unwrap();
+        });
+        let frame = small::navigate(
+            State(local),
+            cache,
+            query(""),
+            Json(small::Gesture::Confirm),
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn small_patterns_are_isolated_from_gallery_and_playback() {
         use rackforge_surface_runtime::{Input, small::PatternWorkspace};
         let (control, receiver) = control_channel();
@@ -2930,7 +2981,7 @@ mod tests {
             }
             Query(serde_json::from_value(size).unwrap())
         };
-        for other in ["gallery", "clips", "mixer"] {
+        for other in ["gallery", "clips", "mixer", "effects"] {
             let invalid = small::navigate(
                 State(local.clone()),
                 cache.clone(),

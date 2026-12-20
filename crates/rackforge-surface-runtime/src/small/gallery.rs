@@ -1,7 +1,7 @@
 //! A private menu exercises normal input and draft handling. Commands never
 //! leave this preview. Its example browser is navigable with the same encoder.
 use super::pattern::composer::Generator;
-use super::{Row, SmallScreen, SoftKey, Viewport};
+use super::{EffectPage, Row, SmallScreen, SoftKey, Viewport};
 use crate::{
     Action, Input, Menu, MenuCommand, MidiOutputRoute, PERFORMANCE_SCHEMA_VERSION, Page,
     PerformanceDraft, RackDefinition, RackId, RackSlot, RackSlotId, VelocityCurve, move_wrapped,
@@ -16,6 +16,7 @@ pub struct ComponentGallery {
     pattern: super::PatternEditor,
     composition: Option<super::PatternEditor>,
     clips: super::clips::ClipDemo,
+    effects: super::EffectsPanel,
     mixer: super::Mixer,
 }
 
@@ -29,6 +30,7 @@ enum Example {
     Pickup,
     Pattern(super::PatternLens),
     Composition(Generator),
+    Effects(EffectPage),
     Clips,
     Mixer,
     Status(StatusExample),
@@ -54,7 +56,7 @@ enum SlotField {
     Pan = 9,
 }
 
-const EXAMPLES: [(&str, Example); 26] = [
+const EXAMPLES: [(&str, Example); 30] = [
     ("Studio", Example::Studio),
     ("Velocity", Example::Velocity),
     ("Low key", Example::Slot(SlotField::LowKey)),
@@ -84,6 +86,10 @@ const EXAMPLES: [(&str, Example); 26] = [
     ("Arpeggio", Example::Composition(Generator::Arpeggio)),
     ("Euclidean", Example::Composition(Generator::Euclidean)),
     ("Swing", Example::Composition(Generator::Swing)),
+    ("Parametric EQ", Example::Effects(EffectPage::Equalizer)),
+    ("Filter", Example::Effects(EffectPage::Filter)),
+    ("Compressor", Example::Effects(EffectPage::Compressor)),
+    ("Spectrum", Example::Effects(EffectPage::Spectrum)),
     ("Clips", Example::Clips),
     ("Mixer", Example::Mixer),
     ("Spinner", Example::Status(StatusExample::Spinner)),
@@ -118,6 +124,7 @@ impl Default for ComponentGallery {
             pattern: super::PatternEditor::example(),
             composition: None,
             clips: Default::default(),
+            effects: super::EffectsPanel::demo(),
             mixer: super::Mixer::demo(),
         }
     }
@@ -127,6 +134,9 @@ impl ComponentGallery {
     /// Advance only the gallery clock, before dispatching a gesture or rendering.
     pub fn advance_to(&mut self, elapsed: std::time::Duration) {
         self.clips.advance(elapsed);
+        if !self.browsing && matches!(EXAMPLES[self.selected].1, Example::Effects(_)) {
+            self.effects.sample_demo(elapsed.as_secs_f32());
+        }
     }
 
     pub fn apply_input(&mut self, input: Input) {
@@ -136,6 +146,10 @@ impl ComponentGallery {
         }
         if !self.browsing {
             match EXAMPLES[self.selected].1 {
+                Example::Effects(_) => {
+                    self.browsing = self.effects.apply_input(input);
+                    return;
+                }
                 Example::Composition(_) => {
                     let editor = self.composition.as_mut().expect("Open composition");
                     self.browsing = editor.apply_input(input);
@@ -249,6 +263,7 @@ impl ComponentGallery {
             Example::Composition(kind) => {
                 self.composition = Some(super::PatternEditor::composition_example(kind))
             }
+            Example::Effects(page) => self.effects.open(page),
             Example::Pattern(lens) => self.pattern.select_view(lens),
             Example::Clips | Example::Mixer => {}
             Example::Status(status) => match status {
@@ -310,6 +325,9 @@ impl ComponentGallery {
 
     pub fn screen(&self, viewport: Viewport) -> SmallScreen {
         if !self.browsing {
+            if matches!(EXAMPLES[self.selected].1, Example::Effects(_)) {
+                return self.effects.screen(viewport);
+            }
             if matches!(EXAMPLES[self.selected].1, Example::Composition(_)) {
                 return self
                     .composition
@@ -338,7 +356,7 @@ impl ComponentGallery {
             .list("COMPONENTS", self.selected, EXAMPLES.len(), |i| {
                 let (name, example) = EXAMPLES[i];
                 let value = match example {
-                    Example::Composition(_) => String::new(),
+                    Example::Effects(_) | Example::Composition(_) => String::new(),
                     Example::Pattern(_) => "16".into(),
                     Example::Clips => "8X4".into(),
                     Example::Mixer => "6 CH".into(),

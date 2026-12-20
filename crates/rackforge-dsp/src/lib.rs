@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 mod chorus;
+pub mod effects;
 mod exciter;
 mod reverb;
 

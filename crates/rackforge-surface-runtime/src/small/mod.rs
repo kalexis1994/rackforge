@@ -6,6 +6,7 @@ mod component_tests;
 mod components;
 mod controls;
 mod editor;
+mod effects;
 mod font;
 mod gallery;
 mod header;
@@ -42,6 +43,7 @@ pub use clips::{
 };
 pub use components::{Control, ControlPanel, Position, Widget};
 pub use editor::TextField;
+pub use effects::{EffectPage, EffectsFrame, EffectsPanel};
 pub use gallery::ComponentGallery;
 pub use header::{ControlFeedback, Section};
 pub use keys::SoftKey;
@@ -79,6 +81,7 @@ pub enum Body {
     Clips(Box<ClipFrame>),
     Composition(CompositionFrame),
     Pattern(PatternFrame),
+    Effects(Box<EffectsFrame>),
     Mixer(MixerBank),
     Modal(Modal),
     Loading(Loading),
@@ -191,6 +194,7 @@ impl SmallScreen {
             Body::Clips(frame) => frame.description(),
             Body::Composition(frame) => frame.description(),
             Body::Pattern(frame) => frame.description(),
+            Body::Effects(frame) => frame.description(),
             Body::Mixer(bank) => bank.description(),
             Body::Modal(modal) => modal.description(),
             Body::Loading(loading) => format!("{}  {}", loading.label, loading.detail),

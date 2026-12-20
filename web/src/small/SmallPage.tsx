@@ -13,6 +13,7 @@ const sourceStatus: Record<SmallSource, string> = {
   "Live mixer": "Live mixer · Temporary controls",
   "Live clips": "Live clips · Host sequencer",
   Patterns: "Pattern library",
+  "Master FX": "Desktop output",
 };
 
 function DisplaySize({ size, onChange }: { size: Size; onChange: (size: Size) => void }) {
@@ -107,6 +108,10 @@ export function SmallPage() {
       </div>
       {gallery && <p className="small-guide">
         Press Back in Studio for all examples. Press the dial in Mixer for level or in Clips for variations. Hold the fourth key to reset.
+      </p>}
+      {source === "Master FX" && <p className="small-guide">
+        View cycles EQ, filter, compressor and spectrum. Turn to select, press to edit, use +/- for fine steps.
+        Key 1 toggles processing or freezes the spectrum. Dry bypasses all effects. Changes affect PLAY and LIVE until audio restarts.
       </p>}
       {patterns && <p className="small-guide">
         Open a library pattern or choose New Pattern. Turn to move, press to edit. Use Tools for chords, duration and Fill curve.

@@ -40,6 +40,8 @@ use tokio::io::AsyncWriteExt;
 
 use crate::Options;
 
+mod small;
+
 static WEB_ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../web/dist");
 const DESKTOP_CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
 const DESKTOP_SETTINGS_TIMEOUT: Duration = Duration::from_secs(20);
@@ -161,6 +163,11 @@ struct UninstallPluginRequest {
 }
 
 pub enum DesktopControlCall {
+    SmallSurface {
+        viewport: rackforge_surface_runtime::small::Viewport,
+        input: Option<rackforge_surface_runtime::Input>,
+        response: tokio::sync::oneshot::Sender<rackforge_surface_runtime::small::SmallScreen>,
+    },
     /// Hear a velocity reading without writing it down.
     AuditionVelocity {
         readings: Value,
@@ -838,6 +845,12 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
         );
     let router = if allow_native_resources {
         router
+            .route(
+                "/api/v1/small",
+                get(small::read)
+                    .post(small::navigate)
+                    .layer(axum::Extension(small::Cache::default())),
+            )
             .route("/api/v1/config", get(local_config).put(apply_web_settings))
             .route("/api/v1/resources/mounts", get(resource_mounts))
             .route(
@@ -2893,6 +2906,81 @@ mod tests {
             ..WebServerPreferences::default()
         };
         assert!(preferences.validate().is_err());
+    }
+
+    #[tokio::test]
+    async fn small_only_queues_valid_local_inputs_and_returns_the_requested_geometry() {
+        use axum::body::to_bytes;
+        use rackforge_surface_runtime::{Input, Menu};
+        let (control, receiver) = control_channel();
+        let cache = axum::Extension(small::Cache::default());
+        let query = |width, known: Option<u64>| {
+            Query(
+                serde_json::from_value(
+                    json!({"width":width,"height":41,"format":"mono","known":known}),
+                )
+                .unwrap(),
+            )
+        };
+        let local = driver_panel_state(control.clone(), true);
+        let remote = driver_panel_state(control, false);
+        assert_eq!(
+            small::read(State(remote), cache.clone(), query(128, None))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        let invalid = small::navigate(
+            State(local.clone()),
+            cache.clone(),
+            query(0, None),
+            Json(small::Gesture::Push),
+        )
+        .await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let mut menu = Menu::default();
+            for expected in [Some(Input::EncoderRight), None] {
+                let DesktopControlCall::SmallSurface {
+                    viewport,
+                    input,
+                    response,
+                } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+                else {
+                    panic!("Unexpected call")
+                };
+                assert_eq!(input, expected);
+                if let Some(input) = input {
+                    menu.apply_input(input);
+                }
+                response.send(menu.render_small_for(viewport)).unwrap();
+            }
+        });
+        let reply = small::navigate(
+            State(local.clone()),
+            cache.clone(),
+            query(99, None),
+            Json(small::Gesture::Right),
+        )
+        .await;
+        assert_eq!(reply.status(), StatusCode::OK);
+        let data: Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(data["width"], 99);
+        assert_eq!(data["height"], 41);
+        assert_eq!(
+            STANDARD
+                .decode(data["pixels"].as_str().unwrap())
+                .unwrap()
+                .len(),
+            99 * 6
+        );
+        assert!(data["description"].as_str().unwrap().contains("PLAY"));
+        assert_eq!(data["enabled"], json!([true, true, true, true]));
+        let same = small::read(State(local), cache, query(99, data["revision"].as_u64())).await;
+        assert_eq!(same.status(), StatusCode::NO_CONTENT);
+        worker.join().unwrap();
     }
 
     fn driver_panel_state(control: Sender<DesktopControlCall>, local_ui: bool) -> WebState {

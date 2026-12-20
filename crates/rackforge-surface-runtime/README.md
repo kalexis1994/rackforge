@@ -1,6 +1,6 @@
 # rackforge-surface-runtime
 
-Host-owned state, navigation, and composition for the `little@1` surface,
+Host-owned state, navigation, and composition for LITTLE and SMALL,
 without MIDI, USB, SysEx, or controller-model knowledge.
 
 The runtime receives `rackforge_ui::Input`, updates host/plugin view state,
@@ -14,6 +14,10 @@ remain host-owned.
 
 This separation lets a new `.rfcontroller` reuse the same menus without
 copying plugin-specific behavior.
+
+[SMALL](../../docs/architecture/small-surfaces.md) uses `Menu::render_small_for`
+to project the same state onto a pixel display. `small::RetainedSurface`
+retains the visible model, artwork and encoded bytes per output.
 
 ## Screen delivery
 

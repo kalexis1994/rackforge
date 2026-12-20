@@ -55,6 +55,7 @@ import {
   
   
   IS_BROWSER_HOST,
+  isDesktopHost,
   isRemoteWebClient,
   isVstHost,
   
@@ -89,6 +90,7 @@ import {
 import { FirstRunScreen } from "./FirstRunScreen";
 import { BootCurtain } from "./components/BootCurtain";
 import { LivePage, type PerformanceGraphWorkspace } from "./LivePage";
+import { SmallPage } from "./small/SmallPage";
 import { TouchControllerPage } from "./TouchControllerPage";
 import {
   controllerPresentationTransition,
@@ -605,7 +607,7 @@ function RackForgeApp() {
             where it really is a route. */}
         <NavigationLinks
           items={(vstHost ? vstNavItems : navItems).filter(
-            (item) => !(dockableController && item.path === "/controller"),
+            (item) => (item.path !== "/small" || isDesktopHost()) && !(dockableController && item.path === "/controller"),
           )}
           onPlayRequest={requestPlayNavigation}
           scrollCues
@@ -641,6 +643,7 @@ function RackForgeApp() {
           }`}
         >
           <Routes>
+            {isDesktopHost() && <Route path="/small" element={<SmallPage />} />}
             <Route path="/" element={<Navigate to="/play" replace />} />
             <Route
               path="/live"

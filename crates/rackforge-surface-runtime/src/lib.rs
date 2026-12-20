@@ -1,6 +1,8 @@
-//! RackForge-owned LITTLE surface state and plugin navigation.
+//! RackForge-owned LITTLE and SMALL surfaces share navigation and commands.
 //!
 //! This crate has no MIDI, SysEx, USB or controller-model knowledge.
+
+pub mod small;
 
 use rackforge_audio_api::{
     AudioDeviceDescriptor, AudioDeviceSelector, AudioFallbackPolicy, AudioOutputProfile,
@@ -5496,8 +5498,8 @@ impl Menu {
         )
     }
 
-    fn render_audio(&self) -> Screen {
-        let detail = match (&self.audio_state, self.audio_index) {
+    fn audio_setting_detail(&self, index: usize) -> String {
+        match (&self.audio_state, index) {
             (Some(state), 0) => match &state.active_device {
                 Some(device) => normalized_display_text(&device.name, "OUTPUT"),
                 None => "NO OUTPUT".to_owned(),
@@ -5509,7 +5511,11 @@ impl Menu {
                 state.active_profile.nominal_buffer_latency_ms(),
             ),
             (None, _) => "UNAVAILABLE".into(),
-        };
+        }
+    }
+
+    fn render_audio(&self) -> Screen {
+        let detail = self.audio_setting_detail(self.audio_index);
         Screen::with_header(
             indexed_title("AUDIO", self.audio_index, AUDIO_ITEMS.len()),
             AUDIO_ITEMS[self.audio_index],
@@ -7190,33 +7196,30 @@ impl Menu {
         )
     }
 
-    fn render_plugin_library(&self) -> Screen {
-        let (mut names, mut details): (Vec<&str>, Vec<String>) =
-            if self.plugin_play_context == PluginPlayContext::RackSlot {
-                (
-                    vec!["PROGRAMS"],
-                    vec![format!("{} AVAILABLE", self.plugin_sounds.len())],
-                )
-            } else {
-                (
-                    vec!["PRESETS", "PROGRAMS"],
-                    vec![
-                        format!("{} SAVED", self.plugin_presets.len()),
-                        format!("{} AVAILABLE", self.plugin_sounds.len()),
-                    ],
-                )
-            };
+    fn plugin_library_entries(&self) -> Vec<(&'static str, usize, &'static str)> {
+        let mut entries = Vec::with_capacity(3);
+        if self.plugin_play_context != PluginPlayContext::RackSlot {
+            entries.push(("PRESETS", self.plugin_presets.len(), "SAVED"));
+        }
+        entries.push(("PROGRAMS", self.plugin_sounds.len(), "AVAILABLE"));
         if self.plugin_play_context == PluginPlayContext::Standalone
             && !self.plugin_parameter_pages().is_empty()
         {
-            names.push("CONTROLS");
-            details.push(format!(
-                "{} PARAMETERS",
-                self.plugin_parameter_schema
-                    .as_ref()
-                    .map_or(0, |schema| schema.parameters.len())
-            ));
+            let count = self
+                .plugin_parameter_schema
+                .as_ref()
+                .map_or(0, |schema| schema.parameters.len());
+            entries.push(("CONTROLS", count, "PARAMETERS"));
         }
+        entries
+    }
+
+    fn render_plugin_library(&self) -> Screen {
+        let (names, details): (Vec<_>, Vec<_>) = self
+            .plugin_library_entries()
+            .into_iter()
+            .map(|(name, count, unit)| (name, format!("{count} {unit}")))
+            .unzip();
         let detail_refs = details.iter().map(String::as_str).collect::<Vec<_>>();
         self.plugin_simple_screen(
             compact_indexed_context("PLAY", self.plugin_library_index, names.len()),
@@ -9503,7 +9506,7 @@ mod tests {
         assert_eq!(menu.page, Page::PluginCustomPrograms);
     }
 
-    fn test_live_parameter_schema() -> ParameterSchema {
+    pub(super) fn test_live_parameter_schema() -> ParameterSchema {
         use rackforge_plugin_api::{
             EnumChoice, PARAMETER_SCHEMA_VERSION, PageDescriptor, ParameterFlags, SuggestedControl,
         };
@@ -9739,7 +9742,7 @@ mod tests {
         }
     }
 
-    fn test_performance_snapshot() -> PerformanceSnapshot {
+    pub(super) fn test_performance_snapshot() -> PerformanceSnapshot {
         let rack_id = RackId::new("rack.stage-piano").unwrap();
         let song_id = SongId::new("song.opener").unwrap();
         let part_id = SongPartId::new("part.intro").unwrap();

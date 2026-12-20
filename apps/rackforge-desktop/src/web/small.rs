@@ -1,0 +1,160 @@
+//! The embedded desktop preview speaks the same inputs as a controller.
+//! Only the local router registers these endpoints.
+use super::{DesktopControlCall, WebState};
+use axum::{
+    Extension, Json,
+    extract::{Query, State},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rackforge_surface_runtime::{
+    Input,
+    small::{Change, PixelFormat, RetainedSurface, Viewport},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+use tokio::sync::oneshot;
+
+#[derive(Clone, Default)]
+pub(super) struct Cache(Arc<Mutex<Option<RetainedSurface>>>);
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Gesture {
+    Confirm,
+    Previous,
+    Next,
+    Back,
+    Left,
+    Right,
+    Push,
+    HoldConfirm,
+    HoldPrevious,
+    HoldNext,
+    HoldBack,
+}
+
+impl From<Gesture> for Input {
+    fn from(action: Gesture) -> Self {
+        match action {
+            Gesture::Confirm => Self::Button1,
+            Gesture::Previous => Self::Button2,
+            Gesture::Next => Self::Button3,
+            Gesture::Back => Self::Button4,
+            Gesture::Left => Self::EncoderLeft,
+            Gesture::Right => Self::EncoderRight,
+            Gesture::Push => Self::EncoderPress,
+            Gesture::HoldConfirm => Self::Button1Long,
+            Gesture::HoldPrevious => Self::Button2Long,
+            Gesture::HoldNext => Self::Button3Long,
+            Gesture::HoldBack => Self::Button4Long,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Output {
+    #[default]
+    Rgb888,
+    Rgb565,
+    Mono,
+}
+
+impl From<Output> for PixelFormat {
+    fn from(output: Output) -> Self {
+        match output {
+            Output::Rgb888 => Self::Rgb888,
+            Output::Rgb565 => Self::Rgb565Be,
+            Output::Mono => Self::MonoPages,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Dimensions {
+    #[serde(default)]
+    format: Output,
+    width: usize,
+    height: usize,
+    known: Option<u64>,
+}
+
+pub(super) async fn read(
+    State(state): State<WebState>,
+    Extension(cache): Extension<Cache>,
+    Query(size): Query<Dimensions>,
+) -> Response {
+    exchange(state, cache, size, None).await
+}
+
+pub(super) async fn navigate(
+    State(state): State<WebState>,
+    Extension(cache): Extension<Cache>,
+    Query(size): Query<Dimensions>,
+    Json(action): Json<Gesture>,
+) -> Response {
+    exchange(state, cache, size, Some(action.into())).await
+}
+
+async fn exchange(
+    state: WebState,
+    cache: Cache,
+    size: Dimensions,
+    input: Option<Input>,
+) -> Response {
+    if !state.local_ui {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(viewport) = Viewport::new(size.width, size.height) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (response, reply) = oneshot::channel();
+    if state
+        .control
+        .send(DesktopControlCall::SmallSurface {
+            viewport,
+            input,
+            response,
+        })
+        .is_err()
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let screen = match tokio::time::timeout(super::DESKTOP_CONTROL_TIMEOUT, reply).await {
+        Ok(Ok(screen)) => screen,
+        Ok(Err(_)) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        Err(_) => return StatusCode::GATEWAY_TIMEOUT.into_response(),
+    };
+    let Ok(mut slot) = cache.0.lock() else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let frame = if let Some(frame) = slot.as_mut() {
+        let change = frame.update(screen, size.format.into());
+        if change == Change::Unchanged && input.is_none() && size.known == Some(frame.revision()) {
+            return (
+                StatusCode::NO_CONTENT,
+                [(header::CACHE_CONTROL, "no-store")],
+            )
+                .into_response();
+        }
+        frame
+    } else {
+        slot.insert(RetainedSurface::new(screen, size.format.into()))
+    };
+    let model = frame.screen();
+    (
+        [(header::CACHE_CONTROL, "no-store")],
+        Json(json!({
+            "width":size.width,"height":size.height,"format":size.format,
+            "revision":frame.revision(),
+            "pixels":STANDARD.encode(frame.pixels()),
+            "description":model.description(),
+            "keys":model.keys.map(|key| key.label()),
+            "enabled":model.keys.map(|key| key.enabled())
+        })),
+    )
+        .into_response()
+}

@@ -4,6 +4,9 @@ LITTLE is RackForge's compact, host-owned controller UI. It is an interaction
 contract, not an 18-character Arturia screen and not a plugin-provided Web
 view.
 
+[SMALL](small-surfaces.md) uses the same menu for graphical displays and
+adapts the layout to pixel geometry and the controller's output format.
+
 ## Ownership
 
 RackForge owns navigation, presets, program selection, loading states, errors,

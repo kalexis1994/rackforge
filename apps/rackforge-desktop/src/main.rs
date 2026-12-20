@@ -2909,6 +2909,19 @@ impl DesktopApp {
     fn poll_web_control(&mut self) {
         while let Ok(call) = self.web_control.try_recv() {
             match call {
+                web::DesktopControlCall::SmallSurface {
+                    viewport,
+                    input,
+                    response,
+                } => {
+                    if response.is_closed() {
+                        continue;
+                    }
+                    if let Some(input) = input {
+                        self.apply_input(input);
+                    }
+                    let _ = response.send(self.menu.render_small_for(viewport));
+                }
                 web::DesktopControlCall::Session { request, response } => {
                     let _ = response.send(self.handle_web_control(request));
                 }

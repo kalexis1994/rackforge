@@ -1,4 +1,4 @@
-import { Blocks, Info, Piano, Play, RadioTower, Settings2, SlidersVertical } from "lucide-react";
+import { Blocks, Info, PanelTop, Piano, Play, RadioTower, Settings2, SlidersVertical } from "lucide-react";
 
 export const liveNavItem = {
     path: "/live",
@@ -72,10 +72,20 @@ export const aboutItem = {
    `little@1` contract, where four soft keys genuinely need somewhere to start
    from, not here where the rail is always on screen. */
 
+export const smallNavItem = {
+  path: "/small",
+  label: "SMALL",
+  detail: "Compact LCD and encoder",
+  section: "workspace",
+  icon: PanelTop,
+  tint: "controller",
+} as const;
+
 export const workspaceNavItems = [
   liveNavItem,
   playNavItem,
   touchControllerNavItem,
+  smallNavItem,
 ];
 
 export const systemNavItems = [

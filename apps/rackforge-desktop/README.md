@@ -42,6 +42,11 @@ ASIO is shown as unavailable only when Windows has no usable ASIO driver.
 
 ## Controller surfaces
 
+Open **SMALL** in the local Desktop navigation to operate the shared controller
+menu using four soft keys and an encoder. This affects the active session.
+See [SMALL](../../docs/architecture/small-surfaces.md) for display profiles
+and keyboard shortcuts.
+
 LITTLE is a surface for external controllers. Its `egui` simulator remains
 available in the source as a development harness, but it is not the Desktop
 product UI.

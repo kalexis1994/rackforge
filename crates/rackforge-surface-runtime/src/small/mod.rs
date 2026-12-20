@@ -1,0 +1,148 @@
+//! SMALL is a graphical projection of the host's current menu. It never
+//! advances navigation, triggers commands or calls a plugin while painting.
+mod controls;
+mod font;
+mod keys;
+mod live;
+mod output;
+mod pixels;
+mod projection;
+mod retained;
+#[cfg(test)]
+mod tests;
+mod viewport;
+
+pub use keys::SoftKey;
+pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
+pub use retained::{Change, RetainedSurface};
+pub use viewport::Viewport;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SmallScreen {
+    pub viewport: Viewport,
+    pub title: String,
+    pub body: Body,
+    pub keys: [SoftKey; 4],
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Body {
+    List {
+        rows: Vec<Row>,
+        first: usize,
+        selected: usize,
+        total: usize,
+    },
+    Control {
+        name: String,
+        value: String,
+        percent: u8,
+    },
+    Message {
+        first: String,
+        second: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    pub label: String,
+    pub value: String,
+    pub active: bool,
+}
+
+impl Row {
+    fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: String::new(),
+            active: false,
+        }
+    }
+    fn value(mut self, value: impl Into<String>) -> Self {
+        self.value = value.into();
+        self
+    }
+    fn active(mut self, active: bool) -> Self {
+        self.active = active;
+        self
+    }
+}
+
+impl Viewport {
+    /// Only materialize rows in the scroll window, even for large program banks.
+    fn list(
+        self,
+        title: impl Into<String>,
+        selected: usize,
+        total: usize,
+        row: impl Fn(usize) -> Row,
+    ) -> Option<SmallScreen> {
+        if selected >= total {
+            return None;
+        }
+        let capacity = self.visible_rows();
+        let first = selected
+            .saturating_sub(capacity / 2)
+            .min(total.saturating_sub(capacity));
+        let rows = (first..total.min(first + capacity)).map(row).collect();
+        Some(SmallScreen {
+            viewport: self,
+            title: title.into(),
+            body: Body::List {
+                rows,
+                first,
+                selected,
+                total,
+            },
+            keys: SoftKey::BROWSE,
+        })
+    }
+
+    fn menu_with_details<const N: usize>(
+        self,
+        title: &str,
+        selected: usize,
+        labels: &[&str; N],
+        details: &[&str; N],
+    ) -> Option<SmallScreen> {
+        if self.layout().width < 192 {
+            return self.labels(title, selected, labels);
+        }
+        self.list(title, selected, N, |index| {
+            Row::new(labels[index]).value(details[index])
+        })
+    }
+
+    fn labels(self, title: &str, selected: usize, labels: &[&str]) -> Option<SmallScreen> {
+        self.list(title, selected, labels.len(), |index| {
+            Row::new(labels[index])
+        })
+    }
+}
+
+impl SmallScreen {
+    pub fn description(&self) -> String {
+        let body = match &self.body {
+            Body::List {
+                rows,
+                first,
+                selected,
+                total,
+            } => {
+                let row = &rows[selected - first];
+                format!(
+                    "{} of {}  {}  {} {}",
+                    selected + 1,
+                    total,
+                    row.label,
+                    row.value,
+                    if row.active { "active" } else { "" }
+                )
+            }
+            Body::Control { name, value, .. } => format!("{name}  {value}"),
+            Body::Message { first, second } => format!("{first}  {second}"),
+        };
+        format!("{}  {}", self.title, body.trim())
+    }
+}

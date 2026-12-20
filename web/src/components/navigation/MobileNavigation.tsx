@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isDesktopHost } from "../../host";
 import { ConnectionBadge } from "../../components/ConnectionBadge";
 import { ControllerDockToggle } from "../../components/ControllerDockToggle";
 import { LightingSwitch } from "../../components/LightingSwitch";
@@ -167,7 +168,7 @@ export function MobileNavigation({
               below. In landscape it really is a route, and it stays here. */}
           <NavigationLinks
             items={(vstHost ? vstWorkspaceNavItems : workspaceNavItems).filter(
-              (item) => !(dockableController && item.path === "/controller"),
+              (item) => (item.path !== "/small" || isDesktopHost()) && !(dockableController && item.path === "/controller"),
             )}
             detailed
             onNavigate={requestClose}

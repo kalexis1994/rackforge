@@ -144,7 +144,7 @@ impl Viewport {
                 selected,
                 total,
             },
-            keys: SoftKey::BROWSE,
+            keys: SoftKey::BROWSE_LIST,
         })
     }
 

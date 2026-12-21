@@ -35,6 +35,8 @@ pub enum SoftKey {
     Retry,
     Previous,
     Next,
+    Up,
+    Down,
     Back,
     Edit,
     Trigger,
@@ -48,6 +50,7 @@ pub enum SoftKey {
 
 impl SoftKey {
     pub const BROWSE: [Self; 4] = [Self::Confirm, Self::Previous, Self::Next, Self::Back];
+    pub const BROWSE_LIST: [Self; 4] = [Self::Confirm, Self::Up, Self::Down, Self::Back];
     pub const EDIT: [Self; 4] = [Self::Done, Self::Decrease, Self::Increase, Self::Undo];
 
     pub fn enabled(self) -> bool {
@@ -93,6 +96,8 @@ impl SoftKey {
             Self::Retry => "RETRY",
             Self::Previous => "PREV",
             Self::Next => "NEXT",
+            Self::Up => "UP",
+            Self::Down => "DOWN",
             Self::Back => "BACK",
             Self::Edit => "EDIT",
             Self::Trigger => "FIRE",
@@ -131,7 +136,7 @@ impl SoftKey {
             Self::Cancel => Role::Brand,
             Self::Edit => Role::Edit,
             Self::Trigger => Role::Peak,
-            Self::Previous | Self::Next => Role::Brand,
+            Self::Previous | Self::Next | Self::Up | Self::Down => Role::Brand,
             Self::Decrease | Self::Increase => Role::Value,
             Self::Back | Self::Undo | Self::Reset => Role::Cancel,
             Self::Unavailable => Role::Rule,
@@ -169,6 +174,8 @@ impl SoftKey {
             Self::Install => [8, 8, 42, 28, 8, 65, 127],
             Self::Previous => [4, 12, 24, 48, 24, 12, 4],
             Self::Next => [16, 24, 12, 6, 12, 24, 16],
+            Self::Up => [0, 8, 28, 54, 99, 65, 0],
+            Self::Down => [0, 65, 99, 54, 28, 8, 0],
             Self::Back => [0, 16, 49, 127, 48, 16, 0],
             Self::Edit => [3, 7, 14, 28, 56, 112, 96],
             Self::Trigger => [12, 24, 48, 126, 12, 24, 48],

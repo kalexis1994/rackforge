@@ -12,6 +12,35 @@ fn panel(screen: &SmallScreen) -> &ControlPanel {
 }
 
 #[test]
+fn list_navigation_uses_vertical_legends_without_changing_button_actions() {
+    let mut gallery = ComponentGallery::default();
+    let studio = gallery.screen(Viewport::KEYLAB);
+    assert_eq!(
+        studio.keys.map(SoftKey::label),
+        ["EDIT", "PREV", "NEXT", "BACK"]
+    );
+    gallery.apply_input(Input::Button4);
+    let mut down = SoftKey::Up.icon();
+    down.reverse();
+    assert_eq!(SoftKey::Down.icon(), down);
+    for (width, height) in [(64, 32), (128, 64), (240, 128), (320, 240)] {
+        let list = gallery.screen(Viewport::new(width, height).unwrap());
+        assert_eq!(list.keys.map(SoftKey::label), ["OK", "UP", "DOWN", "RESET"]);
+        for index in [1, 2] {
+            assert_eq!(list.keys[index].accent(), studio.keys[index].accent());
+        }
+    }
+    gallery.apply_input(Input::Button3);
+    assert!(matches!(
+        gallery.screen(Viewport::KEYLAB).body,
+        Body::List { selected: 1, .. }
+    ));
+    gallery.apply_input(Input::Button2);
+    gallery.apply_input(Input::EncoderPress);
+    assert_eq!(gallery.screen(Viewport::KEYLAB).keys, studio.keys);
+}
+
+#[test]
 fn studio_bank_preserves_widget_identity_and_focus_when_reflowing() {
     let wide = Viewport::new(240, 128).unwrap();
     let mut gallery = ComponentGallery::default();
@@ -175,6 +204,7 @@ fn soft_keys_are_open_tabs_with_rounded_tops_and_straight_sides() {
         };
         for keys in [
             SoftKey::BROWSE,
+            SoftKey::BROWSE_LIST,
             SoftKey::EDIT,
             [
                 SoftKey::Unavailable,

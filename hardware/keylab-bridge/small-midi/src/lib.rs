@@ -125,6 +125,7 @@ impl Device {
                 refresh_protocol::CAPABILITIES,
                 refresh_protocol::STREAM_CAPABILITIES,
                 refresh_protocol::DMA_CAPABILITIES,
+                refresh_protocol::TUNING_CAPABILITIES,
             ]
             .contains(&reply.as_slice());
             ensure!(

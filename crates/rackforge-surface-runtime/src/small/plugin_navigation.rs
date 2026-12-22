@@ -24,6 +24,22 @@ enum Destination {
 }
 
 impl Menu {
+    fn matches_choice(&self, condition: &super::plugin_interface::ChoiceCondition) -> Option<bool> {
+        let parameter = self
+            .plugin_parameter_schema
+            .as_ref()?
+            .parameters
+            .iter()
+            .find(|p| p.id == condition.parameter)?;
+        let crate::ParameterKind::Enum { choices, .. } = &parameter.kind else {
+            return None;
+        };
+        choices
+            .iter()
+            .any(|choice| choice.value == condition.value)
+            .then(|| self.plugin_parameter_value(parameter) == f64::from(condition.value))
+    }
+
     /// Accept values from mapped controls and other views only for the displayed instance.
     pub fn sync_instance_parameter(&mut self, instance: &str, index: u32, value: f64) {
         let target = self
@@ -97,7 +113,10 @@ impl Menu {
                 Input::Button1 => self.small_plugin.menu_open = true,
                 Input::EncoderPress => self.open_destination(home.destination(), ui),
                 Input::Button4 => self.apply_input(input),
-                _ => self.small_plugin.home_index = turn(action, home.selected, home.len()),
+                _ => {
+                    self.small_plugin.home_index =
+                        home.tiles[turn(action, home.selected, home.len())].slot
+                }
             }
             return;
         }
@@ -105,13 +124,13 @@ impl Menu {
         match action {
             Action::Previous | Action::Next => {
                 let next = turn(action, selected, items.len());
-                self.small_plugin.menu_index = Some(next);
+                self.small_plugin.menu_index = Some(items[next].slot);
                 if let Destination::Library(index) = items[next].destination {
                     self.plugin_library_index = index;
                 }
             }
             Action::Select => {
-                self.small_plugin.menu_index = Some(selected);
+                self.small_plugin.menu_index = Some(items[selected].slot);
                 self.open_destination(items[selected].destination, ui);
             }
             Action::Back if home.is_some() => self.small_plugin.menu_open = false,

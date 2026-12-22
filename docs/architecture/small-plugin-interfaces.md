@@ -114,6 +114,18 @@ This layout reserves the lower row for dials. It cannot mix knobs with
 indicators, switch banks, drawbars or live program illustrations.
 Incompatible parameters fall back to the standard plugin menu.
 
+An optional `"when": {"parameter":"preamp","value":1}` condition on a
+knob or a page shortcut compares the live enum value to its numeric ID.
+Unconditional knobs remain available across panels. All conditional knobs
+use the same selector, with at most three knobs visible at once. The
+carousel keeps its current shortcut when other entries appear or disappear.
+If the focused item disappears, focus returns to the first visible item.
+Conditions affect presentation only. The full Controls list stays available.
+
+Use `"format":"gain_db"` to display a nonnegative linear amplitude
+parameter with unit `x` in decibels. Zero displays as Muted. Editing and
+automation continue to use the original amplitude value.
+
 ## Program portraits
 
 Use a program as the first dashboard component to show the current sound

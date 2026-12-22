@@ -16,6 +16,31 @@ fn parse(text: &str) -> Result<PluginInterface, String> {
 }
 
 #[test]
+fn amplitude_gain_uses_db_without_changing_the_parameter() {
+    let layout = parse(&SPEC.replace("percent", "gain_db")).unwrap();
+    let mut schema = test_live_parameter_schema();
+    let gain = &mut schema.parameters[0];
+    if let ParameterKind::Float { unit, .. } = &mut gain.kind {
+        *unit = Some("x".into());
+    }
+    for (input, expected) in [(0.0, "Muted"), (0.25, "-12.0 dB"), (1.0, "0.0 dB")] {
+        let mut display = String::new();
+        layout
+            .page("level")
+            .unwrap()
+            .format_value(gain, input, &mut display);
+        assert_eq!(display, expected);
+    }
+    let mut db = "0.25".to_owned();
+    layout.page("level").unwrap().format_value(
+        &test_live_parameter_schema().parameters[0],
+        0.25,
+        &mut db,
+    );
+    assert_eq!(db, "0.25");
+}
+
+#[test]
 fn shared_symbols_choose_their_drawing_in_physical_pixels() {
     use rackforge_ui::symbols::OpticalSize::{Large, Medium, Small};
     let svg = |side| format!("<svg viewBox='0 0 10 10'><path d='M0 0H{side}V10H0Z'/></svg>");

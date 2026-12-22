@@ -9,7 +9,7 @@ mod illustrations;
 mod navigation;
 mod programs;
 pub(super) use drawbars::{Cap, DrawbarDirection, Drawbars};
-pub(super) use navigation::{Component, IllustrationRow, MenuItem};
+pub(super) use navigation::{ChoiceCondition, Component, IllustrationRow, MenuItem};
 pub(super) use programs::{BankMarker, ProgramAddress};
 
 #[cfg(test)]
@@ -125,6 +125,7 @@ enum Style {
 #[serde(rename_all = "snake_case")]
 enum Format {
     Percent,
+    GainDb,
 }
 
 #[derive(Debug)]
@@ -272,17 +273,30 @@ impl PluginPage {
         if let Some(precision) = hint.decimals {
             *text = crate::little_parameter_display(parameter, value, Some(precision));
         }
-        if let (
-            Some(Format::Percent),
-            ParameterKind::Float {
-                minimum: 0.0,
-                maximum: 1.0,
-                unit: None,
-                ..
-            },
-        ) = (&hint.format, &parameter.kind)
+        if let ParameterKind::Float {
+            minimum,
+            maximum,
+            unit,
+            ..
+        } = &parameter.kind
         {
-            *text = format!("{:.0}%", value * 100.0);
+            match hint.format {
+                Some(Format::Percent)
+                    if *minimum == 0.
+                        && *maximum == 1.
+                        && unit.as_deref().unwrap_or("").is_empty() =>
+                {
+                    *text = format!("{:.0}%", value * 100.0);
+                }
+                Some(Format::GainDb) if *minimum >= 0. && unit.as_deref() == Some("x") => {
+                    *text = if value > 0. {
+                        format!("{:.1} dB", 20. * value.log10())
+                    } else {
+                        "Muted".into()
+                    };
+                }
+                _ => {}
+            }
         }
         *text = text
             .replace('\u{b0}', "deg")

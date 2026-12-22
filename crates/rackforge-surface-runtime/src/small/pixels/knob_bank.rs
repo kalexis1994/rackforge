@@ -61,11 +61,20 @@ impl Canvas {
             if selected || spacious {
                 self.symbol_tile(area, if selected { Role::Focus } else { Role::Strip });
             }
-            let value = tile.value.replace(" %", "%");
+            let mut value = tile.value.replace(" %", "%");
             if spacious {
                 let pad = (span / 15).clamp(2, 8);
                 let available = span - 2 * pad;
-                let number = (available * 2 / 5).max(13);
+                // Fit the value with its unit, including a possible negative sign.
+                let scale = self.grid.scale;
+                let min_size = (8 * scale).max(10);
+                let measure = |text: &str| Face::Label.width(text, min_size).div_ceil(scale);
+                if measure(&value) + measure(&tile.label) + 2 > available {
+                    value = value.replace(".0 dB", "dB").replace(" dB", "dB");
+                }
+                let number = (available * 2 / 5)
+                    .max(measure(&value))
+                    .min(available * 3 / 5);
                 let line = Area {
                     x: x + pad,
                     y: area.y + 1,

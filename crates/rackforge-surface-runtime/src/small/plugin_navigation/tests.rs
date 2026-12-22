@@ -84,6 +84,58 @@ fn program_knobs_follow_the_live_instance_and_preserve_the_edit_target() {
 }
 
 #[test]
+fn live_panel_choices_filter_knobs_and_keep_shortcuts_on_the_same_target() {
+    let source = r#"{
+      "schema_version":2, "plugin_id":"test",
+      "home":{"layout":"dashboard","components":[
+        {"type":"program"},
+        {"type":"knob","label":"Level","parameter":"gain","when":{"parameter":"shape","value":10}}
+      ]},
+      "menu":{"layout":"carousel","items":[
+        {"target":"programs"},
+        {"target":"page:level","parameter":"gain","label":"Level","when":{"parameter":"shape","value":10}},
+        {"target":"page:mode","parameter":"shape","label":"Panel"}
+      ]}
+    }"#;
+    let ui = parse(source).unwrap();
+    let mut menu = instrument();
+    assert_eq!(
+        enter(&mut menu, &ui, &[EncoderPress, Button3]).title,
+        "Level"
+    );
+    menu.sync_instance_parameter("one", 2, 20.);
+    let single = enter(&mut menu, &ui, &[]);
+    assert_eq!(single.title, "Program");
+    assert!(!single.keys[1].enabled());
+    assert!(!single.description().contains("Level"));
+    menu.sync_instance_parameter("one", 2, 10.);
+    assert_eq!(enter(&mut menu, &ui, &[]).title, "Level");
+    let panel = enter(&mut menu, &ui, &[Button1, Button3, Button3]);
+    assert!(matches!(panel.body,Body::Play(c) if c.label=="Panel" && c.selected==2 && c.total==5));
+    menu.sync_instance_parameter("one", 2, 20.);
+    let compact = enter(&mut menu, &ui, &[]);
+    assert!(
+        matches!(compact.body,Body::Play(c) if c.label=="Panel" && c.selected==1 && c.total==4)
+    );
+    assert!(
+        enter(&mut menu, &ui, &[EncoderPress])
+            .description()
+            .contains("Shape")
+    );
+    assert!(
+        parse(&source.replace(
+            r#""target":"programs""#,
+            r#""target":"programs","when":{"parameter":"shape","value":10}"#
+        ))
+        .is_err()
+    );
+    let incompatible = parse(&source.replace(r#""value":10"#, r#""value":1"#)).unwrap();
+    assert!(
+        matches!(enter(&mut instrument(),&incompatible,&[EncoderPress]).body,Body::Play(c) if c.total==4)
+    );
+}
+
+#[test]
 fn knob_banks_require_a_plain_program_and_up_to_three_distinct_knobs() {
     let spec = |count: usize| {
         let mut components = vec![serde_json::json!({"type":"program"})];

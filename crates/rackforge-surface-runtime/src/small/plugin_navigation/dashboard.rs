@@ -31,6 +31,7 @@ impl DashboardKnob {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Tile {
+    pub(super) slot: usize,
     pub label: String,
     pub value: String,
     pub drawbars: Option<Drawbars>,
@@ -65,7 +66,7 @@ impl PluginHome {
 }
 
 impl Menu {
-    fn switch_bank_tile(&self, page: &str, label: &str) -> Option<Tile> {
+    fn switch_bank_tile(&self, slot: usize, page: &str, label: &str) -> Option<Tile> {
         let controls = self.parameters_on_page(page);
         if !(2..=8).contains(&controls.len())
             || controls
@@ -90,6 +91,7 @@ impl Menu {
             })
             .collect();
         Some(Tile {
+            slot,
             label: label.into(),
             value,
             switches: Some(switches),
@@ -137,7 +139,15 @@ impl Menu {
         let mut knobs = Vec::new();
         let mut memory = None;
         let mut tiles = Vec::with_capacity(ui.home.len());
-        for component in &ui.home {
+        for (slot, component) in ui.home.iter().enumerate() {
+            if let Component::Knob {
+                when: Some(condition),
+                ..
+            } = component
+                && !self.matches_choice(condition)?
+            {
+                continue;
+            }
             let tile = match component {
                 Component::Program {
                     illustration_parameter,
@@ -174,6 +184,7 @@ impl Menu {
                         .or_else(|| current.map(|s| s.display_name.clone()))
                         .unwrap_or_else(|| "Programs".into());
                     Tile {
+                        slot,
                         label: "Program".into(),
                         value,
                         switches: None,
@@ -198,6 +209,7 @@ impl Menu {
                         .map(|(level, _)| char::from(b'0' + *level))
                         .collect();
                     Tile {
+                        slot,
                         label: bank.clone(),
                         value,
                         drawbars: Some(drawbars),
@@ -205,9 +217,13 @@ impl Menu {
                         destination,
                     }
                 }
-                Component::SwitchBank { page, label } => self.switch_bank_tile(page, label)?,
+                Component::SwitchBank { page, label } => {
+                    self.switch_bank_tile(slot, page, label)?
+                }
                 Component::Indicator { parameter, label }
-                | Component::Knob { parameter, label } => {
+                | Component::Knob {
+                    parameter, label, ..
+                } => {
                     let schema = self.plugin_parameter_schema.as_ref()?;
                     let descriptor = schema.parameters.iter().find(|p| p.id == *parameter)?;
                     let destination =
@@ -230,6 +246,7 @@ impl Menu {
                         page.format_value(descriptor, current, &mut value);
                     }
                     Tile {
+                        slot,
                         label: label.clone(),
                         value,
                         switches: None,
@@ -247,7 +264,10 @@ impl Menu {
             knobs,
             illustration_rows: rows,
             memory,
-            selected: self.small_plugin.home_index.min(tiles.len() - 1),
+            selected: tiles
+                .iter()
+                .position(|tile| tile.slot == self.small_plugin.home_index)
+                .unwrap_or(0),
             symbol,
             tiles,
         })

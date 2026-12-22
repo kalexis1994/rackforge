@@ -144,7 +144,7 @@ impl Viewport {
                 selected,
                 total,
             },
-            keys: SoftKey::BROWSE_LIST,
+            keys: SoftKey::list(keys::ListNavigation::Circular.neighbors(selected, total)),
         })
     }
 

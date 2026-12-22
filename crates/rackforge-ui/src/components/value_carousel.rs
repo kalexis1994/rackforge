@@ -237,6 +237,19 @@ impl EditableValue {
         }
     }
 
+    /// Preview one detent without sending a change or modifying the edit draft.
+    pub fn adjustment_availability(&self) -> (bool, bool) {
+        match self {
+            // Avoid copying an entire program list or its labels for each redraw.
+            Self::Choice { selected, choices } => {
+                (*selected > 0, *selected < choices.len().saturating_sub(1))
+            }
+            Self::Toggle { value, .. } => (*value, !*value),
+            // Reuse the exact rounding, log taper and optional-value behavior.
+            _ => (self.clone().adjust(-1), self.clone().adjust(1)),
+        }
+    }
+
     fn adjust(&mut self, delta: isize) -> bool {
         if delta == 0 {
             return false;

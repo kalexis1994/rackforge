@@ -35,7 +35,13 @@ impl Menu {
                 let editor = self.editor_field.as_ref()?;
                 let mut field = self.active_editor_field()?.clone();
                 field.value = editor_value_from_item(&field, editor.selected_item())?;
-                self.program_control(viewport, &field, editor.is_editing())
+                let mut screen = self.program_control(viewport, &field, editor.is_editing())?;
+                if editor.is_editing() {
+                    let (decrease, increase) =
+                        editor.selected_item().value().adjustment_availability();
+                    screen.keys = SoftKey::edit_limits(decrease, increase);
+                }
+                Some(screen)
             }
             Page::ProgramEditorSound => {
                 let choices = self.editor_sound_choices();

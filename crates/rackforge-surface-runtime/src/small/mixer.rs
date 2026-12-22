@@ -225,8 +225,8 @@ impl Mixer {
         if self.demo {
             bank.sample_demo(Duration::ZERO);
         }
-        let keys = if self.focus == Focus::Channel {
-            [
+        let keys = match self.focus {
+            Focus::Channel => [
                 SoftKey::Mute(selected.muted),
                 SoftKey::Solo(selected.solo),
                 SoftKey::Pan,
@@ -235,9 +235,9 @@ impl Mixer {
                 } else {
                     SoftKey::ClearPeaks
                 },
-            ]
-        } else {
-            SoftKey::EDIT
+            ],
+            Focus::Level => SoftKey::edit_limits(selected.level > 0, selected.level < 1000),
+            Focus::Pan => SoftKey::edit_limits(selected.pan > -1000, selected.pan < 1000),
         };
         SmallScreen {
             viewport,

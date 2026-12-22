@@ -2,7 +2,7 @@
 use anyhow::{Result, bail, ensure};
 use rackforge_surface_runtime::{
     Input,
-    small::{PixelFormat, RetainedSurface, SmallScreen, Viewport, rackforge_color},
+    small::{PixelFormat, RetainedSurface, SmallScreen, Viewport},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -62,13 +62,9 @@ impl Terminal {
     /// delta base. Reconnection always starts with all eight pages.
     pub(super) async fn sync(&mut self, screen: SmallScreen) -> Result<Vec<Input>> {
         ensure!(screen.viewport == self.viewport, "Incorrect LCD geometry");
-        let lights = screen.keys.map(|key| {
-            if key.enabled() {
-                rackforge_color(key.accent()).map(|channel| channel >> 2)
-            } else {
-                [0; 3]
-            }
-        });
+        let lights = screen
+            .keys
+            .map(|key| key.light().map(|channel| channel >> 2));
         let lights: [u8; 12] = lights.as_flattened().try_into()?;
         let mut old = [0; 1024];
         let first = self.previous.is_none();

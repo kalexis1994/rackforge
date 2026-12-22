@@ -70,7 +70,7 @@ impl Menu {
         } else {
             self.focused_rack_slot()?.name.as_str()
         };
-        Some(viewport.spotlight(
+        let mut screen = viewport.spotlight(
             title,
             Control {
                 name: name.into(),
@@ -81,7 +81,17 @@ impl Menu {
             0,
             1,
             true,
-        ))
+        );
+        let (minimum, maximum) = match self.page {
+            Page::ConfigRackSlotLevel => (0, 100),
+            Page::ConfigRackSlotPan => (0, 200),
+            Page::ConfigRackSlotLowKey if self.keyboard_parts_editing => (1, 127),
+            Page::ConfigRackSlotLowKey => (0, self.focused_rack_slot()?.midi_note_high as usize),
+            Page::ConfigRackSlotHighKey => (self.focused_rack_slot()?.midi_note_low as usize, 127),
+            _ => return None,
+        };
+        screen.keys = SoftKey::edit_limits(index > minimum, index < maximum);
+        Some(screen)
     }
 
     fn small_slot_settings(&self, viewport: Viewport) -> Option<SmallScreen> {

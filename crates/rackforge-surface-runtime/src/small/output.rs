@@ -38,6 +38,7 @@ pub enum Role {
     Track,
     Face,
     Peak,
+    Disabled,
 }
 
 pub type Rgb = [u8; 3];
@@ -61,6 +62,7 @@ pub fn rackforge_color(role: Role) -> Rgb {
         Role::Track => [45, 64, 87],
         Role::Face => [26, 43, 64],
         Role::Peak => [255, 97, 118],
+        Role::Disabled => [128, 134, 140],
     }
 }
 

@@ -4,7 +4,7 @@ use super::pattern::composer::Generator;
 use super::{EffectPage, Row, SmallScreen, SoftKey, Viewport};
 use crate::{
     Action, Input, Menu, MenuCommand, MidiOutputRoute, PERFORMANCE_SCHEMA_VERSION, Page,
-    PerformanceDraft, RackDefinition, RackId, RackSlot, RackSlotId, VelocityCurve, move_wrapped,
+    PerformanceDraft, RackDefinition, RackId, RackSlot, RackSlotId, VelocityCurve,
 };
 
 pub struct ComponentGallery {
@@ -131,6 +131,10 @@ impl Default for ComponentGallery {
 }
 
 impl ComponentGallery {
+    fn neighbors(&self) -> [Option<usize>; 2] {
+        super::keys::ListNavigation::Bounded.neighbors(self.selected, EXAMPLES.len())
+    }
+
     /// Advance only the gallery clock, before dispatching a gesture or rendering.
     pub fn advance_to(&mut self, elapsed: std::time::Duration) {
         self.clips.advance(elapsed);
@@ -199,9 +203,10 @@ impl ComponentGallery {
             return;
         };
         if self.browsing {
+            let [previous, next] = self.neighbors();
             match action {
-                Action::Previous => move_wrapped(&mut self.selected, EXAMPLES.len(), -1),
-                Action::Next => move_wrapped(&mut self.selected, EXAMPLES.len(), 1),
+                Action::Previous => self.selected = previous.unwrap_or(self.selected),
+                Action::Next => self.selected = next.unwrap_or(self.selected),
                 Action::Select => self.open_example(),
                 Action::Back => *self = Self::default(),
             }
@@ -379,6 +384,7 @@ impl ComponentGallery {
             })
             .expect("Gallery selection is always in range");
         screen.section = super::Section::Gallery;
+        screen.keys = SoftKey::list(self.neighbors());
         screen.keys[3] = SoftKey::Reset;
         screen
     }

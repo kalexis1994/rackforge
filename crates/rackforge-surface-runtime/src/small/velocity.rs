@@ -88,20 +88,23 @@ impl Menu {
                 velocity_hundredths(velocity_point(current, point)),
             )
         };
-        Some(
-            viewport.spotlight(
-                self.velocity_target()
-                    .map_or("VELOCITY", |device| device.name.as_str()),
-                Control {
-                    name: VELOCITY_POINT_ITEMS[point].into(),
-                    value,
-                    widget: Widget::Velocity { curve, handle },
-                    action: SoftKey::Edit,
-                },
-                index,
-                entries.len(),
-                editing,
-            ),
-        )
+        let mut screen = viewport.spotlight(
+            self.velocity_target()
+                .map_or("VELOCITY", |device| device.name.as_str()),
+            Control {
+                name: VELOCITY_POINT_ITEMS[point].into(),
+                value,
+                widget: Widget::Velocity { curve, handle },
+                action: SoftKey::Edit,
+            },
+            index,
+            entries.len(),
+            editing,
+        );
+        if editing {
+            screen.keys =
+                SoftKey::edit_limits(self.midi_velocity_value > 0, self.midi_velocity_value < 100);
+        }
+        Some(screen)
     }
 }

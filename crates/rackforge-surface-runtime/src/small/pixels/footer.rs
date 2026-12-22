@@ -8,7 +8,7 @@ impl Canvas {
         let top_gap = usize::from(height > 9);
         let gutter = if self.grid.width >= 192 { 2 } else { 1 };
         for (index, key) in keys.into_iter().enumerate() {
-            if hide_inactive && !key.enabled() {
+            if hide_inactive && key == SoftKey::Unavailable {
                 continue;
             }
             let left = index * self.grid.width / 4;
@@ -36,12 +36,36 @@ impl Canvas {
         } = area;
         let radius: usize = if height >= 10 { 2 } else { 1 };
         let accent = key.accent();
-        let edge = if primary { accent } else { Role::Rule };
-        let face = if primary { accent } else { Role::Face };
+        let disabled = accent == Role::Disabled;
+        let edge = if disabled {
+            Role::Disabled
+        } else if primary {
+            accent
+        } else {
+            Role::Rule
+        };
+        let face = if disabled {
+            Role::Background
+        } else if primary {
+            accent
+        } else {
+            Role::Face
+        };
         for row in 0..height {
             let inset = radius.saturating_sub(row);
             self.ink = edge;
             self.fill(x + inset, y + row, width - inset * 2, 1);
+            // Break the outline on a one-bit panel without eroding tiny glyphs.
+            if disabled {
+                self.ink = Role::Background;
+                if row == 0 {
+                    for column in (inset + 1..width - inset).step_by(2) {
+                        self.fill(x + column, y, 1, 1);
+                    }
+                } else if row % 2 == 1 {
+                    self.fill(x + inset, y + row, width - 2 * inset, 1);
+                }
+            }
             // Open the lower edge where the tab meets the display bezel.
             if row > 0 {
                 self.ink = face;
@@ -64,7 +88,11 @@ impl Canvas {
         };
         let icon_only = matches!(
             key,
-            SoftKey::Decrease | SoftKey::Increase | SoftKey::Unavailable
+            SoftKey::Decrease
+                | SoftKey::Increase
+                | SoftKey::DisabledDecrease
+                | SoftKey::DisabledIncrease
+                | SoftKey::Unavailable
         );
         let full_width = label.len() * 6 + 9;
         let compact_width =
@@ -104,7 +132,13 @@ impl Canvas {
         if used == 7 {
             return;
         }
-        self.ink = if primary { Role::OnFocus } else { Role::Label };
+        self.ink = if disabled {
+            Role::Disabled
+        } else if primary {
+            Role::OnFocus
+        } else {
+            Role::Label
+        };
         if compact {
             let mut pen = if label_only { left } else { left + 9 };
             for letter in label.bytes() {

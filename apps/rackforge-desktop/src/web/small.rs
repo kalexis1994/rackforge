@@ -12,7 +12,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 pub(super) use keylab::connect;
 use rackforge_surface_runtime::{
     Input,
-    small::{Change, ComponentGallery, PixelFormat, RetainedSurface, Viewport, rackforge_color},
+    small::{Change, ComponentGallery, PixelFormat, RetainedSurface, SoftKey, Viewport},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -275,7 +275,7 @@ fn encode_frame(
             "description":model.description(),
             "keys":model.keys.map(|key| key.label()),
             "enabled":model.keys.map(|key| key.enabled()),
-            "lights":model.keys.map(|key| rackforge_color(key.accent()))
+            "lights":model.keys.map(SoftKey::light)
         })),
     )
         .into_response()

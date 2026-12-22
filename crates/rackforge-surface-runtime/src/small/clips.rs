@@ -217,7 +217,7 @@ impl ClipLauncher {
                 Quantize(self.boundary),
                 Back,
             ],
-            Page::Tempo { .. } => SoftKey::EDIT,
+            Page::Tempo { tenths, .. } => SoftKey::edit_limits(tenths > 200, tenths < 4000),
         };
         SmallScreen {
             viewport,

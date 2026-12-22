@@ -27,9 +27,17 @@ impl Menu {
         let parameters = self.current_plugin_parameters();
 
         let editing = self.page == Page::PluginParameterValue;
-        if editing {
-            self.plugin_parameter_editor.as_ref()?;
-        }
+        let mut keys = if editing {
+            let value = self
+                .plugin_parameter_editor
+                .as_ref()?
+                .selected_item()
+                .value();
+            let (decrease, increase) = value.adjustment_availability();
+            SoftKey::edit_limits(decrease, increase)
+        } else {
+            SoftKey::browse(parameters.len())
+        };
         let index = self.plugin_parameter_index;
         let selected = *parameters.get(index)?;
         let control = |i: usize| {
@@ -76,18 +84,24 @@ impl Menu {
                 widget: Widget::Envelope(envelope),
                 ..control(index)
             };
-            return Some(viewport.spotlight(&page.name, focused, index, parameters.len(), editing));
+            let mut screen =
+                viewport.spotlight(&page.name, focused, index, parameters.len(), editing);
+            if editing {
+                screen.keys = keys;
+            }
+            return Some(screen);
         }
         let panel = ControlPanel::new(viewport, parameters.len(), index, editing, control)?;
-        let mut keys = SoftKey::BROWSE;
-        keys[0] = panel.focused().action;
+        if !editing {
+            keys[0] = panel.focused().action;
+        }
         Some(SmallScreen {
             section: Default::default(),
             feedback: None,
             title: page.name.clone(),
             viewport,
             body: Body::Controls(panel),
-            keys: if editing { SoftKey::EDIT } else { keys },
+            keys,
         })
     }
 }

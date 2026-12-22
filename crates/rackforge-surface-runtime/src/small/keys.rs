@@ -1,4 +1,33 @@
-use super::{Boundary, Role};
+use super::{Boundary, Rgb, Role, rackforge_color};
+
+#[derive(Clone, Copy)]
+pub(super) enum ListNavigation {
+    Circular,
+    Bounded,
+}
+
+impl ListNavigation {
+    /// The same neighbors drive the button legends and cursor movement.
+    pub(super) fn neighbors(self, selected: usize, total: usize) -> [Option<usize>; 2] {
+        if total < 2 || selected >= total {
+            return [None, None];
+        }
+        match self {
+            Self::Circular => [
+                Some(if selected == 0 {
+                    total - 1
+                } else {
+                    selected - 1
+                }),
+                Some((selected + 1) % total),
+            ],
+            Self::Bounded => [
+                selected.checked_sub(1),
+                (selected + 1 < total).then_some(selected + 1),
+            ],
+        }
+    }
+}
 
 /// Intent and availability survive projection to a shorter legend or another palette.
 /// Physical input still goes through the host's normal Menu::apply_input path.
@@ -45,6 +74,12 @@ pub enum SoftKey {
     Increase,
     Undo,
     Reset,
+    DisabledUp,
+    DisabledDown,
+    DisabledPrevious,
+    DisabledNext,
+    DisabledDecrease,
+    DisabledIncrease,
     Unavailable,
 }
 
@@ -53,8 +88,60 @@ impl SoftKey {
     pub const BROWSE_LIST: [Self; 4] = [Self::Confirm, Self::Up, Self::Down, Self::Back];
     pub const EDIT: [Self; 4] = [Self::Done, Self::Decrease, Self::Increase, Self::Undo];
 
+    pub fn light(self) -> Rgb {
+        if self.enabled() {
+            rackforge_color(self.accent())
+        } else {
+            [0; 3]
+        }
+    }
+
     pub fn enabled(self) -> bool {
-        self != Self::Unavailable
+        !matches!(
+            self,
+            Self::Unavailable
+                | Self::DisabledUp
+                | Self::DisabledDown
+                | Self::DisabledPrevious
+                | Self::DisabledNext
+                | Self::DisabledDecrease
+                | Self::DisabledIncrease
+        )
+    }
+
+    /// Apply the same bounds as the editor, keeping its original legends.
+    pub(super) fn edit_limits(decrease: bool, increase: bool) -> [Self; 4] {
+        let mut keys = Self::EDIT;
+        if !decrease {
+            keys[1] = Self::DisabledDecrease;
+        }
+        if !increase {
+            keys[2] = Self::DisabledIncrease;
+        }
+        keys
+    }
+
+    pub(super) fn browse(total: usize) -> [Self; 4] {
+        if total > 1 {
+            return Self::BROWSE;
+        }
+        [
+            Self::Confirm,
+            Self::DisabledPrevious,
+            Self::DisabledNext,
+            Self::Back,
+        ]
+    }
+
+    pub(super) fn list([previous, next]: [Option<usize>; 2]) -> [Self; 4] {
+        let mut keys = Self::BROWSE_LIST;
+        if previous.is_none() {
+            keys[1] = Self::DisabledUp;
+        }
+        if next.is_none() {
+            keys[2] = Self::DisabledDown;
+        }
+        keys
     }
 
     pub fn label(self) -> &'static str {
@@ -94,16 +181,16 @@ impl SoftKey {
             Self::Cancel => "CANCEL",
             Self::Install => "INSTALL",
             Self::Retry => "RETRY",
-            Self::Previous => "PREV",
-            Self::Next => "NEXT",
-            Self::Up => "UP",
-            Self::Down => "DOWN",
+            Self::Previous | Self::DisabledPrevious => "PREV",
+            Self::Next | Self::DisabledNext => "NEXT",
+            Self::Up | Self::DisabledUp => "UP",
+            Self::Down | Self::DisabledDown => "DOWN",
             Self::Back => "BACK",
             Self::Edit => "EDIT",
             Self::Trigger => "FIRE",
             Self::Done => "DONE",
-            Self::Decrease => "-",
-            Self::Increase => "+",
+            Self::Decrease | Self::DisabledDecrease => "-",
+            Self::Increase | Self::DisabledIncrease => "+",
             Self::Reset => "RESET",
             Self::Undo => "UNDO",
             Self::Unavailable => "--",
@@ -140,6 +227,12 @@ impl SoftKey {
             Self::Decrease | Self::Increase => Role::Value,
             Self::Back | Self::Undo | Self::Reset => Role::Cancel,
             Self::Unavailable => Role::Rule,
+            Self::DisabledUp
+            | Self::DisabledDown
+            | Self::DisabledPrevious
+            | Self::DisabledNext
+            | Self::DisabledDecrease
+            | Self::DisabledIncrease => Role::Disabled,
         }
     }
 
@@ -172,15 +265,15 @@ impl SoftKey {
             Self::Delete => [28, 127, 34, 42, 42, 34, 62],
             Self::Discard | Self::Cancel => [65, 34, 20, 8, 20, 34, 65],
             Self::Install => [8, 8, 42, 28, 8, 65, 127],
-            Self::Previous => [4, 12, 24, 48, 24, 12, 4],
-            Self::Next => [16, 24, 12, 6, 12, 24, 16],
-            Self::Up => [0, 8, 28, 54, 99, 65, 0],
-            Self::Down => [0, 65, 99, 54, 28, 8, 0],
+            Self::Previous | Self::DisabledPrevious => [4, 12, 24, 48, 24, 12, 4],
+            Self::Next | Self::DisabledNext => [16, 24, 12, 6, 12, 24, 16],
+            Self::Up | Self::DisabledUp => [0, 8, 28, 54, 99, 65, 0],
+            Self::Down | Self::DisabledDown => [0, 65, 99, 54, 28, 8, 0],
             Self::Back => [0, 16, 49, 127, 48, 16, 0],
             Self::Edit => [3, 7, 14, 28, 56, 112, 96],
             Self::Trigger => [12, 24, 48, 126, 12, 24, 48],
-            Self::Decrease => [0, 0, 0, 127, 0, 0, 0],
-            Self::Increase => [8, 8, 8, 127, 8, 8, 8],
+            Self::Decrease | Self::DisabledDecrease => [0, 0, 0, 127, 0, 0, 0],
+            Self::Increase | Self::DisabledIncrease => [8, 8, 8, 127, 8, 8, 8],
             Self::Undo => [16, 48, 126, 49, 17, 1, 30],
             Self::Reset | Self::Retry => [28, 98, 65, 113, 1, 34, 28],
             Self::Unavailable => [28, 34, 34, 127, 119, 119, 127],

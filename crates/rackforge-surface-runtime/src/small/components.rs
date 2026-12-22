@@ -88,7 +88,7 @@ impl Viewport {
         let mut keys = if editing {
             SoftKey::EDIT
         } else {
-            SoftKey::BROWSE
+            SoftKey::browse(total)
         };
         if !editing {
             keys[0] = control.action;

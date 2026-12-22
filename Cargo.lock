@@ -3842,15 +3842,17 @@ dependencies = [
 
 [[package]]
 name = "rackforge-controller-arturia-keylab-essential-mk3"
-version = "0.2.23"
+version = "0.3.0"
 dependencies = [
  "midir",
  "rackforge-control-api",
  "rackforge-control-profile",
  "rackforge-controller-api",
  "rackforge-controller-package",
+ "rackforge-midi-api",
  "rackforge-platform-api",
  "rackforge-session-api",
+ "rackforge-small-midi",
  "rackforge-surface-runtime",
  "rackforge-ui",
  "serde_json",
@@ -4154,6 +4156,16 @@ dependencies = [
  "rackforge-program-api",
  "rackforge-surface-api",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rackforge-small-midi"
+version = "0.3.0"
+dependencies = [
+ "anyhow",
+ "midir",
+ "rackforge-controller-api",
  "serde_json",
 ]
 

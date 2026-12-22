@@ -7,77 +7,14 @@ mod tests;
 
 use super::{DesktopApp, desktop_audio};
 use rackforge_midi_api::{
-    MidiSourceDescriptor, MidiSourceId, ParameterLink, ParameterLinkMessage, RelativeEncoding,
+    MidiSourceDescriptor, MidiSourceId, ParameterLinkMessage, RelativeEncoding,
 };
 use std::time::Instant;
 
-const SOURCE_ID: &str = "rackforge.small.keylab";
-// The package's program assigns consecutive CCs on channel one.
-const FIRST_FADER: u8 = 105;
-const FIRST_KNOB: u8 = 96;
-const OLD_FADERS: [u8; 9] = [73, 75, 79, 72, 80, 81, 82, 83, 85];
-const OLD_KNOBS: [u8; 9] = [74, 71, 76, 77, 93, 18, 19, 16, 17];
-
-/// Validate the complete reply before MIDI Learn or audio sees any changes.
-/// A bridge cannot forward arbitrary MIDI, channel modes or SysEx here.
-pub(crate) fn decode_changes(bytes: &[u8]) -> anyhow::Result<Vec<[u8; 3]>> {
-    use anyhow::ensure;
-    let (records, remainder) = bytes.as_chunks::<3>();
-    ensure!(
-        remainder.is_empty() && records.len() <= 21,
-        "Invalid control batch"
-    );
-    let mut seen = 0u32;
-    let mut messages = Vec::with_capacity(records.len());
-    for &[index, low, high] in records {
-        ensure!(
-            index < 21 && seen & (1 << index) == 0,
-            "Invalid or repeated control"
-        );
-        seen |= 1 << index;
-        let value = u16::from_le_bytes([low, high]);
-        ensure!(
-            value <= if index == 9 { 16383 } else { 127 },
-            "Invalid control value"
-        );
-        messages.push(match index {
-            0..=8 => [0xb0, FIRST_FADER + index, low],
-            9 => [0xe0, low & 127, (value >> 7) as u8],
-            10 => [0xb0, 1, low],
-            11 => [0xb0, 64, low],
-            _ => {
-                ensure!(low != 0 && low != 64, "Invalid relative turn");
-                [0xb0, FIRST_KNOB + (index - 12), low]
-            }
-        });
-    }
-    Ok(messages)
-}
-
-pub(super) fn source() -> MidiSourceDescriptor {
-    MidiSourceDescriptor {
-        id: MidiSourceId::new(SOURCE_ID.to_owned()).expect("valid SMALL source"),
-        name: "KeyLab SMALL".into(),
-        primary: false,
-    }
-}
-
-/// Translate links learned with the first SMALL preview in memory only.
-pub(super) fn configure_link(mut link: ParameterLink) -> ParameterLink {
-    if link.source.source_id.as_str() == SOURCE_ID
-        && let ParameterLinkMessage::ControlChange { controller } = &mut link.message
-    {
-        if let Some(index) = OLD_FADERS.iter().position(|cc| cc == controller) {
-            *controller = FIRST_FADER + index as u8;
-        } else if let Some(index) = OLD_KNOBS.iter().position(|cc| cc == controller) {
-            *controller = FIRST_KNOB + index as u8;
-        }
-        if (FIRST_KNOB..FIRST_FADER).contains(controller) {
-            link.transform.relative = Some(RelativeEncoding::TwosComplement);
-        }
-    }
-    link
-}
+use keylab_essential_mk3::small_bindings::SOURCE_ID;
+#[cfg(test)]
+use keylab_essential_mk3::small_bindings::{FIRST_FADER, FIRST_KNOB};
+pub(super) use keylab_essential_mk3::small_bindings::{configure_link, source};
 
 impl DesktopApp {
     pub(super) fn with_small_controller(
@@ -100,7 +37,41 @@ impl DesktopApp {
         controllers
     }
 
-    pub(super) fn accept_small_controls(&mut self, messages: Vec<[u8; 3]>) {
+    pub(super) fn accept_small_controls(&mut self, controller_id: &str, messages: Vec<[u8; 3]>) {
+        if controller_id != keylab_essential_mk3::controller::package_profile().driver_id {
+            // Forward only to this driver's registered, approved runtime source.
+            if messages.is_empty() {
+                return;
+            }
+            let Some(registration) = self.controller_semantic_profiles.get(controller_id) else {
+                return;
+            };
+            let Some(id) = registration
+                .runtime_source_id
+                .clone()
+                .and_then(|id| MidiSourceId::new(id).ok())
+            else {
+                return;
+            };
+            let key = desktop_audio::stable_midi_source_key_from_id(&id);
+            let descriptor = MidiSourceDescriptor {
+                id,
+                name: registration
+                    .runtime_source_name
+                    .clone()
+                    .unwrap_or_else(|| controller_id.to_owned()),
+                primary: false,
+            };
+            for &message in &messages {
+                self.observe_midi_learn_from_source(descriptor.clone(), 3, message, Instant::now());
+            }
+            if let Some(audio) = &self.audio
+                && let Err(error) = audio.inject_midi_messages_from(key, messages)
+            {
+                self.status = error.to_string();
+            }
+            return;
+        }
         let now = Instant::now();
         self.small_controls_seen = Some(now);
         if messages.is_empty() {

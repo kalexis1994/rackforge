@@ -1,6 +1,6 @@
 //! Desktop chooses a fresh loopback port at startup, so preferences belong to
 //! the host's data directory and cannot depend on a WebView origin.
-use super::{Source, WebState, keylab};
+use super::{Source, Transport, WebState, controller};
 use axum::{
     Json,
     extract::State,
@@ -19,6 +19,10 @@ use std::{
 pub(in crate::web) struct Preferences {
     enabled: bool,
     source: Source,
+    #[serde(default)]
+    transport: Transport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    controller: Option<String>,
 }
 
 const FILE: &str = "small-output.json";
@@ -65,7 +69,7 @@ pub(in crate::web) async fn save(
     headers: HeaderMap,
     Json(settings): Json<Preferences>,
 ) -> Result<Json<Preferences>, StatusCode> {
-    if !state.local_ui || !keylab::same_origin(&headers) {
+    if !state.local_ui || !controller::same_origin(&headers) {
         return Err(StatusCode::FORBIDDEN);
     }
     let directory = state.data_root.join("settings");
@@ -80,6 +84,13 @@ fn small_output_persists_sources_and_rejects_unknown_values() -> io::Result<()> 
     let root = std::env::temp_dir().join(format!("rackforge-small-output-{}", std::process::id()));
     fs::create_dir(&root)?;
     assert_eq!(load(&root)?, Preferences::default());
+    fs::write(root.join(FILE), br#"{"enabled":true,"source":"Session"}"#)?;
+    assert_eq!(load(&root)?.transport, Transport::Usb);
+    fs::write(
+        root.join(FILE),
+        br#"{"enabled":true,"source":"Session","transport":"other"}"#,
+    )?;
+    assert!(load(&root).is_err());
     for source in [
         Source::Session,
         Source::Mixer,
@@ -91,6 +102,8 @@ fn small_output_persists_sources_and_rejects_unknown_values() -> io::Result<()> 
         let settings = Preferences {
             enabled: true,
             source,
+            transport: Transport::Usb,
+            controller: Some("test.color".to_owned()),
         };
         store(&root, &settings)?;
         assert_eq!(load(&root)?, settings);

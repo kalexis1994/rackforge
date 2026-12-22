@@ -1,7 +1,4 @@
-use rackforge_controller_api::{
-    ControllerDriver, ControllerProfile, GestureCapabilities, LITTLE_V1, SurfaceImplementation,
-    SurfaceQuality, SurfaceViewport, negotiate_surface,
-};
+use rackforge_controller_api::{ControllerDriver, ControllerProfile, LITTLE_V1, negotiate_surface};
 use rackforge_controller_package::{ControllerPackageManifest, DeviceMatcher};
 use std::sync::OnceLock;
 
@@ -23,16 +20,7 @@ impl ControllerDriver for KeyLabEssentialMk3 {
                 id: "arturia.keylab-essential-mk3".into(),
                 name: "Arturia KeyLab Essential mk3".into(),
                 driver_id: "org.rackforge.arturia-keylab-essential-mk3".into(),
-                surfaces: vec![SurfaceImplementation {
-                    layout_id: LITTLE_V1.into(),
-                    quality: SurfaceQuality::Native,
-                    priority: 0,
-                    viewport: SurfaceViewport::little_reference(),
-                    gestures: GestureCapabilities {
-                        soft_key_long_press: true,
-                        emergency_home_chord: true,
-                    },
-                }],
+                surfaces: package.surfaces,
                 host_controls: package.host_controls,
                 host_actions: package.host_actions,
                 semantic_profile: package.semantic_profile,
@@ -51,6 +39,14 @@ impl ControllerDriver for KeyLabEssentialMk3 {
 
 static KEYLAB_ESSENTIAL_MK3: KeyLabEssentialMk3 = KeyLabEssentialMk3;
 static DRIVERS: [&'static dyn ControllerDriver; 1] = [&KEYLAB_ESSENTIAL_MK3];
+
+pub fn reserves_midi_port(name: &str) -> bool {
+    package_profile()
+        .surfaces
+        .iter()
+        .filter_map(|s| s.display.as_ref())
+        .any(|display| display.dedicated_midi_port.as_deref() == Some(name))
+}
 
 pub fn package_profile() -> &'static ControllerProfile {
     KEYLAB_ESSENTIAL_MK3.profile()
@@ -244,6 +240,7 @@ fn is_alsa_address(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rackforge_controller_api::SurfaceQuality;
 
     #[test]
     fn a_pad_is_a_control_and_a_key_is_not() {

@@ -8,6 +8,8 @@ function renderOutput(overrides: Partial<SmallOutput>) {
     busy: false,
     enabled: false,
     source: "Session",
+    transport: "usb",
+    destinations: [],
     status: "waiting",
     change: vi.fn(),
     ...overrides,
@@ -24,10 +26,25 @@ describe("SMALL controller settings", () => {
     expect(html).not.toContain("<canvas");
   });
 
+  it("uses the installed driver for color resolution and refresh capability", () => {
+    const html = renderOutput({
+      controller: "test.color",
+      destinations: [{ id: "test.color", name: "Studio", display: { width: 320, height: 180, format: "rgb565_be", max_fps: 60 } }],
+    });
+    expect(html).toContain('value="package:test.color" selected=""');
+    expect(html).toContain("320 × 180 · Color · Up to 60 FPS");
+    expect(html).not.toContain("KeyLab");
+  });
+
   it("shows connection state separately from the switch", () => {
     const waiting = renderOutput({ enabled: true });
     expect(waiting).toContain('aria-checked="true"');
     expect(waiting).toContain("Waiting for controller");
+    expect(waiting).toContain('value="usb" selected=""');
+    expect(waiting).not.toContain("bridge");
+    const emulator = renderOutput({ enabled: true, transport: "emulator" });
+    expect(emulator).toContain('value="emulator" selected=""');
+    expect(emulator).toContain("Start the local SMALL emulator");
     const connected = renderOutput({ enabled: true, source: "Components", status: "linked" });
     expect(connected).toContain("Connected");
     expect(connected).toContain("Demo controls only");

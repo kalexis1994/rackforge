@@ -1,7 +1,7 @@
 //! Bind the KeyLab's logical controls to the SMALL transport without
 //! changing saved ports, controller maps or the stock driver's bindings.
 use super::{SOURCE_ID, configure_link, desktop_audio, source};
-use keylab_essential_mk3::controller::{is_main_midi_endpoint, package_profile};
+use keylab_essential_mk3::{controller::package_profile, small_bindings::matches_stock_keyboard};
 use rackforge_core::{
     CompiledParameterLink, ControllerMapLinkContext, SemanticParameterLinkContext,
     compile_controller_map_links, compile_semantic_parameter_links,
@@ -20,8 +20,7 @@ pub(in crate::small_controls) fn is_original_port(link: &ParameterLink) -> bool 
         .semantic_profile
         .as_ref()
         .is_some_and(|p| p.source_id == id.as_str())
-        || (is_main_midi_endpoint(name)
-            && name.split_whitespace().any(|part| part == "61")
+        || (matches_stock_keyboard(name)
             && desktop_audio::stable_midi_source_id(name).is_ok_and(|port| port == *id))
 }
 

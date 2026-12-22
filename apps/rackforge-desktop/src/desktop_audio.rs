@@ -3479,6 +3479,10 @@ fn open_clock_outputs() -> Vec<midir::MidiOutputConnection> {
         let Some(port) = ports.get(index) else {
             continue;
         };
+        // The SMALL pair carries request/reply traffic exclusively.
+        if output.port_name(port).is_ok_and(|name| keylab_controller::reserves_midi_port(&name)) {
+            continue;
+        }
         if let Ok(connection) = output.connect(port, "rackforge clock") {
             connections.push(connection);
         }
@@ -3844,6 +3848,7 @@ fn discover_midi_inputs() -> Result<Vec<String>> {
         .ports()
         .iter()
         .filter_map(|port| discovery.port_name(port).ok())
+        .filter(|name| !keylab_controller::reserves_midi_port(name))
         .collect::<Vec<_>>();
     names.sort();
     names.dedup();
@@ -5011,6 +5016,7 @@ fn discover_midi_outputs() -> Result<Vec<String>> {
         .ports()
         .iter()
         .filter_map(|port| discovery.port_name(port).ok())
+        .filter(|name| !keylab_controller::reserves_midi_port(name))
         .collect::<Vec<_>>();
     names.sort();
     names.dedup();

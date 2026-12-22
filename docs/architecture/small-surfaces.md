@@ -14,12 +14,22 @@ through the local-only `/api/v1/small/output` endpoint. Navigating to PLAY, MIDI
 keeps the link open. Changing the source acquires a new session. Switching
 off or closing Desktop ends the connection.
 
-For a physical KeyLab running RackForge firmware, use **Start SMALL.cmd**
-from the matching bundle and keep the bridge console open. For emulation,
-run the lab in **Custom Rust** link mode instead. Only one listener can
-use port 47861. **Waiting for controller** means the settings are active
-and the adapter has not completed the link. **Connected** confirms the
-controller handshake. The display and controls are on the device.
+For a physical display open **rackforge.exe** and leave **Destination**
+on **Automatic (controller)**. The host selects a single eligible package.
+If several are installed, choose one by name. An explicit selection stays
+bound to its package ID even while that package is unavailable. Settings
+from before API 1.2 default to automatic selection. **Waiting for controller**
+means the handshake is pending. **Connected** confirms the link.
+
+The Arturia package supports SMALL over the dedicated RackForge SMALL
+MIDI pair with firmware 0.0.14 through 0.0.17. The stock profile keeps
+LITTLE on its original ports. Switch SMALL off before using standalone
+MIDI diagnostics. Optional panel.txt, surface.txt and pedal.txt overrides
+can be placed beside the Desktop executable.
+
+For emulation, select **Local emulator** and run the lab in **Custom Rust**
+link mode. Only this option uses TCP on loopback port 47861. Switching
+destinations closes the previous session and starts a full redraw.
 
 | Controller gesture | Function |
 | --- | --- |
@@ -30,31 +40,66 @@ controller handshake. The display and controls are on the device.
 | Press the fourth key | Go back, clear live peaks or undo an edit |
 | Hold the fourth key | Return to the active mode through the host |
 
-The local-only `/api/v1/small/keylab` WebSocket owns the lifetime of the
-adapter and reports connection status. The Rust adapter handles the v1
-capability exchange, ordered gestures, RGB soft keys and dirty LCD pages
-on loopback port 47861. Use only a trusted local emulator or the lab's
-SMALL MIDI bridge. The KeyLab uses 128 × 64 monochrome output. Only the bridge opens the physical MIDI ports.
-See the lab's `docs/small-link.md` for the wire format and cross-project test.
+## Controller API 1.2
+
+The local UI discovers enabled, executable drivers from
+/api/v1/small/destinations. The same-origin WebSocket /api/v1/small/controller
+owns the display session and only reports connection status. The web client
+chooses a package ID. The host resolves the executable from the installed
+package store, reusing the controller supervisor's trust and platform checks.
+Community drivers remain disabled under the default Desktop policy.
+
+A process-v1 package can declare a small@1 entry alongside little@1. Its
+surfaces.display table gives the width, height, format, maximum frame rate,
+four logical soft keys, encoder support, partial updates, RGB lamp count,
+parameter polling and an optional dedicated port. The controller adapts
+physical gestures and lights. RackForge renders at the negotiated size.
+The existing text viewport belongs to LITTLE. See the [Rust contract](../../crates/rackforge-controller-api/src/small.rs).
+
+### Private pipe protocol
+
+1. Desktop launches the package with the single argument small-stdio,
+   without opening a console. Each direction uses a dedicated pipe.
+   The driver's first stdout line is a JSON DisplayReady. The host checks
+   the ID, layout, dimensions and format against the manifest. The refresh
+   rate may be lower than the manifest limit.
+2. Each request starts with a little-endian u32 sequence beginning at 1,
+   a one-byte control poll flag, and four RGB888 key colors. Exactly one
+   full framebuffer follows in mono_pages, rgb565_be or rgb888. The driver
+   owns the physical delta base, compression and LCD transfer.
+3. One newline-terminated JSON FrameReply confirms the sequence and returns
+   up to 32 gestures and 64 unique parameter changes. The host checks the
+   entire batch before dispatch. Only CC 0–119 and pitch bend are accepted.
+   Components always disables auxiliary controls. Each reply including
+   its delimiter is bounded to 4096 bytes. Log output belongs on stderr.
+4. EOF releases the display. Cancelling the WebSocket closes the pipe.
+   A stalled driver is reaped. A new session starts with sequence 1 and a
+   fresh frame. The first handshake has five seconds and a frame has one.
+
+The Arturia implementation lives in the sibling rfcontroller-arturia-keylab-essential-mk3
+repository. The bundled [driver snapshot](../../hardware/keylab-bridge) and
+[package manifest](../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml)
+let RackForge build without that checkout. Run python snapshot.py in the
+driver repository to verify the snapshot before updating it.
 
 ### Connecting plugin parameters
 
-Choose **Session** and enable **SMALL output**. The bridge automatically uses
+Choose **Session** and enable **SMALL output**. Desktop automatically uses
 the installed `org.rackforge.arturia-keylab-essential-mk3` controller map
 for each instrument or Rack slot. The first eight knob and fader positions
 use CC 96–103 and 105–112. The package reserves the ninth pair for master
 pan and level unless reassigned. The controller gallery stays isolated.
 
-The stable bridge source `rackforge.small.keylab` is separate from the
+The stable controller source `rackforge.small.keylab` is separate from the
 physical MIDI port. Desktop projects the 61's existing main-port session
 links onto that source in memory, then fills remaining assignments from
 the controller map and finally the package's semantic roles. Turns use
-two's complement only on the bridge. This leaves the official program's
+two's complement only on the SMALL link. This leaves the official program's
 absolute readings and the stored map intact. MIDI Learn is optional for
 new assignments. A navigation burst reaches Desktop in one call and only
 the final screen is sent back to the panel.
 
-The Rust adapter polls a negotiated bridge extension after each successful
+The Rust adapter polls a negotiated control extension after each successful
 display exchange. One batch holds up to 21 unique controls. Only their
 validated addresses and values feed MIDI Learn and the parameter links.
 The dedicated source is excluded from raw recording and instrument MIDI.

@@ -1,4 +1,4 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(desktop_host)]
 mod desktop_audio;
@@ -2996,8 +2996,8 @@ impl DesktopApp {
                     let _ = response.send(self.small_live_screen(target, viewport, input));
                 }
                 #[cfg(desktop_host)]
-                web::DesktopControlCall::SmallControls(messages) => {
-                    self.accept_small_controls(messages);
+                web::DesktopControlCall::SmallControls(controller_id, messages) => {
+                    self.accept_small_controls(&controller_id,messages);
                 }
                 web::DesktopControlCall::Session { request, response } => {
                     let _ = response.send(self.handle_web_control(request));

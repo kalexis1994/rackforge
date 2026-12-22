@@ -39,7 +39,8 @@ async fn small_arm_roundtrip() -> Result<()> {
     let (control, receiver) = crate::web::control_channel();
     let state = crate::web::tests::driver_panel_state(control, true);
     let cache = Cache::default();
-    let mut terminal = Terminal::acquire(TcpStream::connect(endpoint).await?).await?;
+    let terminal = Terminal::acquire(TcpStream::connect(endpoint).await?).await?;
+    let mut terminal = Connection::Emulator(terminal);
     let result = timeout(
         Duration::from_millis(2200),
         drive(&mut terminal, &state, &cache, Source::Components),
@@ -230,7 +231,8 @@ async fn small_session_uses_only_dirty_pages_and_stops_on_stale_ack() -> Result<
             response.send(menu.render_small_for(viewport)).unwrap();
         }
     });
-    let mut terminal = Terminal::acquire(TcpStream::connect(address).await?).await?;
+    let terminal = Terminal::acquire(TcpStream::connect(address).await?).await?;
+    let mut terminal = Connection::Emulator(terminal);
     let error = timeout(
         Duration::from_secs(4),
         drive(&mut terminal, &state, &Cache::default(), Source::Session),
@@ -240,5 +242,81 @@ async fn small_session_uses_only_dirty_pages_and_stops_on_stale_ack() -> Result<
     device.await?;
     host.join().unwrap();
     assert!(error.to_string().contains("acknowledgement"));
+    Ok(())
+}
+
+#[test]
+fn small_defaults_to_usb_and_requires_an_explicit_emulator() {
+    let request =
+        |query: &str| Query::<LinkRequest>::try_from_uri(&format!("/?{query}").parse().unwrap());
+    assert_eq!(request("source=Session").unwrap().transport, Transport::Usb);
+    assert_eq!(
+        request("source=Session&transport=emulator")
+            .unwrap()
+            .transport,
+        Transport::Emulator
+    );
+    assert!(request("source=Session&transport=unknown").is_err());
+}
+
+/// Exercise the real installed process-v1 driver without changing the user store.
+#[cfg(desktop_host)]
+#[tokio::test]
+#[ignore = "requires an idle RackForge SMALL MIDI controller"]
+async fn small_usb_package_roundtrip() -> Result<()> {
+    use rackforge_surface_runtime::small::{ComponentGallery, Viewport};
+    let mut gallery = ComponentGallery::default();
+    let root = std::env::temp_dir().join(format!(
+        "rf-small-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root)?;
+    if let Some(package) = std::env::var_os("RACKFORGE_TEST_SMALL_PACKAGE") {
+        use rackforge_controller_package::{PackageStore, PackageTrust};
+        PackageStore::new(root.join("controllers"))
+            .install_directory(std::path::Path::new(&package), PackageTrust::Local)?;
+    } else {
+        crate::ensure_bundled_controller(&root);
+    }
+    let candidates = package::available(root.join("controllers")).await?;
+    assert_eq!(candidates.len(), 1);
+    println!(
+        "Testing {} {}",
+        candidates[0].record.id, candidates[0].record.version
+    );
+    for pass in 1..=2 {
+        let mut terminal = timeout(
+            Duration::from_secs(5),
+            package::Driver::open(root.join("controllers"), None),
+        )
+        .await??;
+        assert!(terminal.controls);
+        let mut interval = time::interval(Duration::from_secs_f64(1.0 / f64::from(terminal.fps)));
+        let mut gestures = 0;
+        let mut changes = 0;
+        for _ in 0..terminal.fps * 4 {
+            interval.tick().await;
+            let (events, controls) = timeout(
+                DEADLINE,
+                terminal.sync(gallery.screen(Viewport::KEYLAB), true),
+            )
+            .await??;
+            gestures += events.len();
+            for event in events {
+                gallery.apply_input(event);
+            }
+            changes += controls.len();
+        }
+        println!(
+            "USB pass {pass}: {} acknowledgements, {gestures} gestures, {changes} control changes",
+            terminal.fps * 4
+        );
+        drop(terminal);
+        time::sleep(Duration::from_millis(700)).await;
+    }
+    std::fs::remove_dir_all(root)?;
     Ok(())
 }

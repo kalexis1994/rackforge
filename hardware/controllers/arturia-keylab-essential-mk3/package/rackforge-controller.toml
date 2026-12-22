@@ -3,8 +3,8 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.6.0"
-controller_api = "^1.0"
+version = "0.7.0"
+controller_api = "^1.2"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
 source_id = "controller.arturia.keylab-essential-mk3.midi"
@@ -542,6 +542,28 @@ soft_keys = 4
 [surfaces.gestures]
 soft_key_long_press = true
 emergency_home_chord = true
+
+# Dedicated RackForge firmware. The stock endpoints above still use LITTLE.
+[[surfaces]]
+layout_id = "small@1"
+quality = "native"
+priority = 1
+
+[surfaces.display]
+width = 128
+height = 64
+format = "mono_pages"
+max_fps = 30
+soft_keys = 4
+encoder = true
+partial_updates = true
+rgb_lights = 36
+parameter_controls = true
+dedicated_midi_port = "RackForge SMALL MIDI"
+
+[surfaces.gestures]
+soft_key_long_press = true
+emergency_home_chord = false
 
 [[settings]]
 id = "key-light-color"

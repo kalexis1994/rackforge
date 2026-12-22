@@ -1,6 +1,6 @@
 //! Controller display output and offline frame diagnostics.
 //! Only the local router registers these endpoints.
-mod keylab;
+mod controller;
 pub(super) mod output;
 use super::{DesktopControlCall, SmallTarget, WebState};
 use axum::{
@@ -10,7 +10,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub(super) use keylab::connect;
+pub(super) use controller::{connect, destinations};
 use rackforge_surface_runtime::{
     Input,
     small::{Change, ComponentGallery, PixelFormat, RetainedSurface, SoftKey, Viewport},
@@ -160,6 +160,14 @@ async fn exchange(
         Ok(screen) => encode_frame(&cache, size, screen, input.is_none()),
         Err(status) => status.into_response(),
     }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+enum Transport {
+    #[default]
+    Usb,
+    Emulator,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, Debug, PartialEq, Eq, Default)]

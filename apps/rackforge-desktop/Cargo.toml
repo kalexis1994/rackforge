@@ -36,7 +36,7 @@ serde.workspace = true
 semver.workspace = true
 hound.workspace = true
 sha2.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["process"] }
 toml.workspace = true
 webbrowser = "1.0"
 

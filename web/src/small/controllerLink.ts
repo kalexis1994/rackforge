@@ -1,12 +1,14 @@
-import type { SmallSource } from "./outputPreferences";
+import type { SmallSource, SmallTransport } from "./outputPreferences";
 
 export type LinkStatus = "waiting" | "linked";
 
 // The desktop adapter negotiates the controller and owns all frame and input traffic.
-export function connectController(source: SmallSource, report: (status: LinkStatus) => void) {
-  const url = new URL("/api/v1/small/keylab", window.location.href);
+export function connectController(source: SmallSource, transport: SmallTransport, report: (status: LinkStatus) => void, controller?: string) {
+  const url = new URL("/api/v1/small/controller", window.location.href);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   url.searchParams.set("source", source);
+  url.searchParams.set("transport", transport);
+  if (transport === "usb" && controller) url.searchParams.set("controller", controller);
   let socket: WebSocket | undefined;
   let retry: number | undefined;
   let closed = false;

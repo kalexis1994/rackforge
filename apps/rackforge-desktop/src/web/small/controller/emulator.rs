@@ -55,7 +55,7 @@ impl Terminal {
     pub(super) async fn read_controls(&mut self) -> Result<Vec<[u8; 3]>> {
         ensure!(self.controls, "Bridge does not support auxiliary controls");
         let changes = request(&mut self.stream, READ_CONTROLS, &[], CONTROL_CHANGES).await?;
-        crate::small_controls::decode_changes(&changes)
+        keylab_essential_mk3::decode_changes(&changes)
     }
 
     /// Only one outstanding frame. Any failure drops this session and its

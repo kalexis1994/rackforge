@@ -2,6 +2,8 @@ use rackforge_control_profile::{CONTROL_PROFILE_SCHEMA_VERSION, SemanticControlI
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+pub mod small;
+
 pub const LITTLE_V1: &str = "little@1";
 pub const LITTLE_TEXT_COLUMNS: usize = 18;
 pub const LITTLE_BODY_ROWS: usize = 2;
@@ -646,6 +648,13 @@ pub struct SurfaceContract {
 }
 
 impl SurfaceContract {
+    pub fn small_v1() -> Self {
+        Self {
+            id: small::SMALL_V1.into(),
+            ..Self::little_v1()
+        }
+    }
+
     pub fn little_v1() -> Self {
         Self {
             id: LITTLE_V1.into(),
@@ -751,6 +760,8 @@ pub struct SurfaceImplementation {
     pub priority: u16,
     #[serde(default)]
     pub viewport: SurfaceViewport,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<small::SmallDisplay>,
     #[serde(default)]
     pub gestures: GestureCapabilities,
 }
@@ -800,7 +811,14 @@ impl ControllerProfile {
         let mut priorities = BTreeSet::new();
         for surface in &self.surfaces {
             validate_versioned_id(&surface.layout_id)?;
-            surface.viewport.validate()?;
+            match (&surface.display, surface.layout_id.as_str()) {
+                (Some(display), small::SMALL_V1) => display.validate()?,
+                (None, small::SMALL_V1) => {
+                    return Err("small@1 requires a graphical display".into());
+                }
+                (Some(_), _) => return Err("Only small@1 declares a graphical display".into()),
+                (None, _) => surface.viewport.validate()?,
+            }
             surface.gestures.validate()?;
             if !ids.insert(surface.layout_id.as_str()) {
                 return Err(format!("duplicate surface {:?}", surface.layout_id));
@@ -946,6 +964,7 @@ mod tests {
             layout_id: "medium@1".into(),
             quality: SurfaceQuality::Native,
             priority: 0,
+            display: None,
             viewport: SurfaceViewport::default(),
             gestures: GestureCapabilities::default(),
         }];
@@ -954,6 +973,7 @@ mod tests {
                 layout_id: LITTLE_V1.into(),
                 quality: SurfaceQuality::CertifiedCompatibility,
                 priority: 1,
+                display: None,
                 viewport: SurfaceViewport::default(),
                 gestures: GestureCapabilities::default(),
             });

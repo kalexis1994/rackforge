@@ -30,7 +30,7 @@ describe("external SMALL display", () => {
   it("reads and writes each source through the local Desktop settings endpoint", async () => {
     const { signal } = new AbortController();
     for (const source of smallSources) {
-      const settings = { enabled: true, source };
+      const settings = { enabled: true, source, transport: "usb" as const };
       vi.mocked(hostJson).mockResolvedValue(settings);
       await saveOutput(settings);
       expect(hostJson).toHaveBeenLastCalledWith("/api/v1/small/output", {
@@ -49,9 +49,9 @@ describe("external SMALL display", () => {
     vi.stubGlobal("window", { location: { href: "http://127.0.0.1:3000/settings" }, setTimeout, clearTimeout });
     vi.stubGlobal("WebSocket", FakeSocket);
     const report = vi.fn();
-    const stop = connectController("Live mixer", report);
+    const stop = connectController("Live mixer", "usb", report, "test.color");
     const first = FakeSocket.instances[0];
-    expect(first.url.href).toBe("ws://127.0.0.1:3000/api/v1/small/keylab?source=Live+mixer");
+    expect(first.url.href).toBe("ws://127.0.0.1:3000/api/v1/small/controller?source=Live+mixer&transport=usb&controller=test.color");
     first.onmessage?.({ data: "linked" });
     first.onclose?.();
     first.onmessage?.({ data: "linked" });
@@ -60,7 +60,8 @@ describe("external SMALL display", () => {
     expect(FakeSocket.instances).toHaveLength(2);
     stop();
     expect(FakeSocket.instances[1].close).toHaveBeenCalledOnce();
-    const cancel = connectController("Patterns", report);
+    const cancel = connectController("Patterns", "emulator", report);
+    expect(FakeSocket.instances[2].url.searchParams.get("transport")).toBe("emulator");
     FakeSocket.instances[2].onclose?.();
     cancel();
     vi.advanceTimersByTime(3000);

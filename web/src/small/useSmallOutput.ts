@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { connectController, type LinkStatus } from "./controllerLink";
-import { defaultOutput, readOutput, saveOutput, type OutputPreferences } from "./outputPreferences";
+import { defaultOutput, readDestinations, readOutput, saveOutput, type OutputPreferences, type SmallDestination } from "./outputPreferences";
 
 export interface SmallOutput extends OutputPreferences {
   status: LinkStatus;
+  destinations: SmallDestination[];
   busy: boolean;
   warning?: string;
   change: (preferences: OutputPreferences) => void;
@@ -15,12 +16,20 @@ export function useSmallOutput(available: boolean): SmallOutput | null {
   const [busy, setBusy] = useState(available);
   const [warning, setWarning] = useState<string>();
   const [status, setStatus] = useState<LinkStatus>("waiting");
-  const { enabled, source } = preferences;
+  const [destinations, setDestinations] = useState<SmallDestination[]>([]);
+  const { enabled, source, transport, controller } = preferences;
 
   useEffect(() => {
     if (!available) return;
     const controller = new AbortController();
     const { signal } = controller;
+    readDestinations(signal)
+      .then(items => {
+        if (!signal.aborted) setDestinations(items);
+      })
+      .catch(() => {
+        if (!signal.aborted) setWarning("Could not list compatible controllers.");
+      });
     readOutput(signal)
       .then(saved => {
         if (!signal.aborted) setPreferences(saved);
@@ -35,14 +44,14 @@ export function useSmallOutput(available: boolean): SmallOutput | null {
   }, [available]);
 
   useEffect(() => {
-    if (available && enabled) return connectController(source, setStatus);
-  }, [available, enabled, source]);
+    if (available && enabled) return connectController(source, transport, setStatus, controller);
+  }, [available, enabled, source, transport, controller]);
 
   if (!available) return null;
   return {
-    enabled, source, status, busy, warning,
+    enabled, source, transport, controller, destinations, status, busy, warning,
     change(next) {
-      if (busy || (next.enabled === enabled && next.source === source)) return;
+      if (busy || (next.enabled === enabled && next.source === source && next.transport === transport && next.controller === controller)) return;
       setStatus("waiting");
       setPreferences(next);
       setBusy(true);

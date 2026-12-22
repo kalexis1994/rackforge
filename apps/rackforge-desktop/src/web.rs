@@ -173,7 +173,7 @@ pub enum SmallTarget {
 
 pub enum DesktopControlCall {
     #[cfg(desktop_host)]
-    SmallControls(Vec<[u8; 3]>),
+    SmallControls(String, Vec<[u8; 3]>),
     SmallGestures {
         target: SmallTarget,
         viewport: rackforge_surface_runtime::small::Viewport,
@@ -869,7 +869,11 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
                 get(small::output::read).put(small::output::save),
             )
             .route(
-                "/api/v1/small/keylab",
+                "/api/v1/small/destinations",
+                get(small::destinations),
+            )
+            .route(
+                "/api/v1/small/controller",
                 get(small::connect).layer(axum::Extension(small_cache.clone())),
             )
             .route(

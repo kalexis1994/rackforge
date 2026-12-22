@@ -326,6 +326,7 @@ pub struct PlayChainEffectItem {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlayPlugin {
+    pub symbol: small::PlaySymbol,
     pub instance_id: String,
     pub plugin_id: String,
     pub full_name: String,
@@ -345,6 +346,7 @@ impl PlayPlugin {
         let full_name = clean_surface_text(&name.into(), "PLUGIN");
         let name = normalized_display_text(&full_name, "PLUGIN");
         Self {
+            symbol: small::PlaySymbol::default(),
             instance_id: instance_id.into(),
             plugin_id: plugin_id.into(),
             short_name: compact_plugin_name(&name),
@@ -359,6 +361,11 @@ impl PlayPlugin {
 
     pub fn config_available(mut self, available: bool) -> Self {
         self.config_available = available;
+        self
+    }
+
+    pub fn with_symbol(mut self, symbol: small::PlaySymbol) -> Self {
+        self.symbol = symbol;
         self
     }
 

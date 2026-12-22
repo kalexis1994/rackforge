@@ -60,7 +60,7 @@ impl Canvas {
         }
     }
 
-    fn home_tile(&mut self, tile: Area, item: HomeItem, focused: bool, captions: bool) {
+    pub(super) fn symbol_tile(&mut self, tile: Area, background: Role) {
         let Area {
             x,
             y,
@@ -68,14 +68,23 @@ impl Canvas {
             height,
         } = tile;
         let radius = (width.min(height) / 7).clamp(2, 9);
-        self.ink = if focused { item.accent() } else { Role::Strip };
+        self.ink = background;
         for row in 0..height {
             let depth = row.min(height - 1 - row);
             let rise = radius.saturating_sub(depth);
             let inset = radius - (radius * radius - rise * rise).isqrt();
             self.fill(x + inset, y + row, width - inset * 2, 1);
         }
+    }
 
+    fn home_tile(&mut self, tile: Area, item: HomeItem, focused: bool, captions: bool) {
+        self.symbol_tile(tile, if focused { item.accent() } else { Role::Strip });
+        let Area {
+            x,
+            y,
+            width,
+            height,
+        } = tile;
         let scale = (width / 50).min(height / 42).clamp(1, 3);
         let condensed = width < 54;
         let label_height = if !captions {

@@ -45,6 +45,7 @@ toml.workspace = true
 webbrowser = "1.0"
 
 [build-dependencies]
+toml.workspace = true
 winresource = { version = "0.1.31", default-features = false }
 
 [target.'cfg(windows)'.dependencies]

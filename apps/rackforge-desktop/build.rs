@@ -1,7 +1,11 @@
+#[path = "build/plugin_symbols.rs"]
+mod plugin_symbols;
+
 fn main() {
     println!("cargo:rerun-if-changed=../../assets/brand/rackforge.ico");
     stamp_revision();
     generate_bundled_plugin_module();
+    plugin_symbols::generate();
 
     // The platforms the desktop host runs on. What the host does everywhere
     // it runs -- audio, the webview, MIDI and controllers, dialogs -- is

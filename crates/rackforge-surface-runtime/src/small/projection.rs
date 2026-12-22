@@ -79,19 +79,7 @@ impl Menu {
             | Page::LiveSongParts
             | Page::LiveSetlists
             | Page::LiveSetlistEntries => self.small_live(viewport),
-            Page::Play => {
-                viewport.list("PLAY", self.play_index, self.play_plugins.len() + 1, |i| {
-                    self.play_plugins.get(i).map_or_else(
-                        || Row::new("EFFECTS").value(self.play_chain.len().to_string()),
-                        |plugin| {
-                            Row::new(&plugin.full_name).active(
-                                self.active_plugin_instance_id.as_ref()
-                                    == Some(&plugin.instance_id),
-                            )
-                        },
-                    )
-                })
-            }
+            Page::Play => Some(self.small_play(viewport)),
             Page::PlayEffects => viewport.list(
                 "EFFECTS",
                 self.play_effects_index,

@@ -24,6 +24,7 @@ mod output;
 mod pattern;
 mod pickup_example;
 mod pixels;
+mod play;
 mod program;
 mod projection;
 mod rack;
@@ -56,6 +57,7 @@ pub use modal::{Modal, Severity};
 pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
 pub use pattern::composer::CompositionFrame;
 pub use pattern::{PatternEditor, PatternFrame, PatternLens, PatternWorkspace};
+pub use play::{PlayCarousel, PlaySymbol};
 pub use retained::{Change, RetainedSurface};
 pub use synthesis::{Envelope, Stage, Waveform};
 pub use velocity::VelocityHandle;
@@ -74,6 +76,7 @@ pub struct SmallScreen {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
     Home(HomeItem),
+    Play(Box<PlayCarousel>),
     List {
         rows: Vec<Row>,
         first: usize,
@@ -177,6 +180,7 @@ impl Viewport {
 impl SmallScreen {
     pub fn description(&self) -> String {
         let body = match &self.body {
+            Body::Play(carousel) => carousel.description(),
             Body::Home(item) => format!(
                 "{} of {}  {}",
                 *item as usize + 1,

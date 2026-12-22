@@ -559,7 +559,7 @@ direct path children with d and optional fill-rule (nonzero or evenodd).
 Outline strokes before export. No text, embedded images or external resources
 are needed. Each file has a 64 KiB limit and a budget of 2048 simplified path
 commands. A malformed supplied file returns an error. An empty set uses the
-generic plug. This is an internal drawing API. Plugin manifests are unchanged.
+generic plug. Plugin manifests are unchanged.
 
 `rasterize_in` measures the longest fitted side in physical pixels after
 layout scaling. Small covers up to 23 px, Medium covers 24–47 px and Large
@@ -569,6 +569,36 @@ requests 23 × 10. Each symbol retains four recent masks across palette and
 focus changes. Color outputs blend contour coverage with the caller's
 palette. Mono uses an independent threshold of 128. Below 16 pixels on the
 shorter side, hard sampling keeps neighboring strokes distinct.
+
+### Play carousel
+
+The hardware Play page uses the same cursor, wrap behavior and confirmation
+commands as LITTLE. The highlighted tile is the selection. A triangle beside
+the caption identifies the instrument on stage. Effects occupies the last
+slot even with no instruments installed. In that case both arrows are dark.
+Short screens put the caption beside the drawing. Wider layouts preview
+the previous and next drawings when they fit and lead to different entries.
+
+Plugins may include any combination of the following files in the archive.
+
+```text
+branding/symbol-small.svg
+branding/symbol-medium.svg
+branding/symbol-large.svg
+```
+
+The SVG profile and optical thresholds above apply. The existing PNG assets
+retain their original roles. Desktop reads the fixed paths inside the package
+at catalog load. The menu shares compiled symbols and their cached masks.
+Rendering never opens files or calls a plugin. Absent or unusable artwork
+falls back to the generic plug without preventing the plugin from loading.
+
+To supply art for previously installed releases, a Desktop build can set
+`RACKFORGE_BUNDLED_PLUGIN_SYMBOLS` to a platform path list of package roots
+containing `rackforge-plugin.toml` and `branding/`. The build embeds just the
+drawings keyed by exact manifest ID. A usable symbol from the installed
+package always takes precedence. Without this optional list no external
+plugin repositories are required.
 
 ## Scope and extension points
 

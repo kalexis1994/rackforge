@@ -21,6 +21,7 @@ mod single_instance;
 mod small_controls;
 mod small_live;
 mod small_patterns;
+mod small_symbols;
 mod startup;
 #[cfg(desktop_host)]
 use rackforge_ump as ump_input;
@@ -153,6 +154,7 @@ struct RackForgeApp {
 }
 
 struct DesktopPlugin {
+    play_symbol: rackforge_surface_runtime::small::PlaySymbol,
     instance_id: String,
     plugin_id: String,
     name: String,
@@ -8555,6 +8557,7 @@ fn little_play_plugins(plugins: &[DesktopPlugin], effects: bool) -> Vec<PlayPlug
         })
         .map(|plugin| {
             PlayPlugin::new(&plugin.instance_id, &plugin.plugin_id, &plugin.name)
+                .with_symbol(plugin.play_symbol.clone())
                 .short_name(plugin.runtime.manifest().little_short_name())
                 .config_available(plugin.config_available)
         })
@@ -8832,6 +8835,7 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
     }
 
     Ok(DesktopPlugin {
+        play_symbol: small_symbols::load(package.root(), &package.manifest().id),
         package_root: package.root().to_path_buf(),
         instance_id,
         plugin_id: package.manifest().id.clone(),

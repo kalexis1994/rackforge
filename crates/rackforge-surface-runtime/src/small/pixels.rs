@@ -12,6 +12,7 @@ mod mixer;
 mod modal;
 mod panel;
 mod pattern;
+mod play;
 mod symbol;
 mod widgets;
 
@@ -44,6 +45,7 @@ impl SmallScreen {
         };
         match &self.body {
             Body::Home(item) => lcd.home(&self.title, *item),
+            Body::Play(carousel) => lcd.play_carousel(&self.title, carousel),
             Body::List {
                 rows,
                 first,

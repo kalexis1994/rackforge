@@ -1,6 +1,7 @@
 //! Compact five-column glyphs, least significant bit at the top.
 pub fn columns(glyph: u8) -> [u8; 5] {
     match glyph {
+        0xb0 => [0, 2, 5, 2, 0], // degree sign
         b'A' => [126, 9, 9, 9, 126],
         b'B' => [127, 73, 73, 73, 54],
         b'C' => [62, 65, 65, 65, 34],

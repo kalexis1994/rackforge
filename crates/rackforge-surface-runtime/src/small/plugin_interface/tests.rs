@@ -92,6 +92,28 @@ fn stop_manual() -> Menu {
 }
 
 #[test]
+fn drawbar_direction_changes_the_drawing_without_reversing_the_registration() {
+    let menu = stop_manual();
+    let render = |direction: &str| {
+        let spec = STOPS.replace(
+            r#""layout":"portrait""#,
+            &format!(r#""layout":"portrait","drawbar_direction":"{direction}""#),
+        );
+        let ui = parse(&spec).unwrap();
+        let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
+        let Body::Controls(panel) = &screen.body else {
+            panic!()
+        };
+        assert_eq!(
+            panel.drawbars.as_ref().unwrap().stops,
+            [(8, Cap::Brown), (3, Cap::White)]
+        );
+        screen.artwork().encode(PixelFormat::MonoPages)
+    };
+    assert_ne!(render("up"), render("down"));
+}
+
+#[test]
 fn drawbar_bank_shows_siblings_and_edits_only_the_focused_stop() {
     let ui = parse(STOPS).unwrap();
     let mut menu = stop_manual();

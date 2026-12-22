@@ -18,6 +18,10 @@ pub(crate) struct Tile {
 }
 
 impl PluginHome {
+    pub(crate) fn shows_program(&self) -> bool {
+        matches!(self.tiles[0].destination, Destination::Library(_))
+    }
+
     pub(super) fn len(&self) -> usize {
         self.tiles.len()
     }
@@ -41,10 +45,36 @@ impl PluginHome {
 
 impl Menu {
     pub(super) fn plugin_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
-        let schema = self.plugin_parameter_schema.as_ref()?;
+        let mut symbol = ui.symbol.clone();
         let mut tiles = Vec::with_capacity(ui.home.len());
         for component in &ui.home {
             let tile = match component {
+                Component::Program => {
+                    let programs = self
+                        .plugin_library_entries()
+                        .iter()
+                        .position(|(name, _, _)| *name == "PROGRAMS")?;
+                    let current = self.plugin_sounds.iter().find(|sound| {
+                        Some(sound.id.as_str()) == self.plugin_play_selected_sound_id()
+                    });
+                    if let Some(sound) = current {
+                        symbol = ui.program_symbol(&sound.id);
+                    }
+                    let preset = self
+                        .plugin_presets
+                        .iter()
+                        .find(|preset| Some(&preset.id) == self.plugin_active_preset_id.as_ref());
+                    let value = preset
+                        .map(|p| p.name.clone())
+                        .or_else(|| current.map(|s| s.display_name.clone()))
+                        .unwrap_or_else(|| "Programs".into());
+                    Tile {
+                        label: "Program".into(),
+                        value,
+                        drawbars: None,
+                        destination: Destination::Library(programs),
+                    }
+                }
                 Component::Drawbars { page, bank } => {
                     let design = ui.page(page)?;
                     let stop = design.first_stop(bank)?;
@@ -69,14 +99,22 @@ impl Menu {
                     }
                 }
                 Component::Indicator { parameter, label } => {
+                    let schema = self.plugin_parameter_schema.as_ref()?;
                     let descriptor = schema.parameters.iter().find(|p| p.id == *parameter)?;
                     let destination =
                         self.parameter_destination(&descriptor.page, Some(parameter))?;
-                    let value = crate::little_parameter_display(
+                    let mut value = crate::little_parameter_display(
                         descriptor,
                         self.plugin_parameter_value(descriptor),
                         schema.display_decimals,
                     );
+                    if let Some(page) = ui.page(&descriptor.page) {
+                        page.format_value(
+                            descriptor,
+                            self.plugin_parameter_value(descriptor),
+                            &mut value,
+                        );
+                    }
                     Tile {
                         label: label.clone(),
                         value,
@@ -92,7 +130,7 @@ impl Menu {
         }
         Some(PluginHome {
             selected: self.small_plugin.home_index.min(tiles.len() - 1),
-            symbol: ui.symbol.clone(),
+            symbol,
             tiles,
         })
     }

@@ -39,7 +39,7 @@ without a SMALL file. The host supplies Presets, Programs and, when the
 instrument has editable pages, Controls. Presets includes Save Current even
 before the first preset exists. Rack slots and effects retain their own menus.
 
-Version 2 adds optional `home` and `menu` declarations. The following example
+Version 2 adds optional `home`, `menu` and `programs` declarations. The following example
 assumes the instrument has a `rotary` parameter page with `speed` and `mix`.
 
 ```json
@@ -83,6 +83,37 @@ assumes the instrument has a `rotary` parameter page with `speed` and `mix`.
 * Controller integrations use `Menu::apply_small_input` for every gesture,
   including batches, and `render_small_with_interface` with the same lookup.
   Native LITTLE input continues to use `apply_input`.
+
+## Program portraits
+
+Use a program as the first dashboard component to show the current sound
+and open Programs with an encoder press. It replaces the optional drawbar
+bank and can precede up to two indicators. Button 1 still opens the menu.
+The program browser works independently of the dashboard.
+
+```json
+{
+  "schema_version": 2,
+  "plugin_id": "org.example.instrument",
+  "home": { "layout": "dashboard", "components": [{ "type": "program" }] },
+  "programs": {
+    "layout": "vertical",
+    "items": [
+      { "program": "concert", "illustration": "@grand" }
+    ]
+  },
+  "symbols": [
+    { "id": "grand", "small": "<svg viewBox='0 0 16 16'><path d='M1 8L14 1V3L5 8H15V11H1Z M2 11H4V15H2Z M12 11H14V15H12Z'/></svg>" }
+  ]
+}
+```
+
+Each card pairs the catalog name on the left with a drawing on the right.
+Items match native program IDs within the host's banks. IDs must be unique.
+Extra IDs are harmless and missing drawings fall back to the instrument
+symbol. The host supplies names, order, selection and confirmation. Up,
+Down and the encoder browse without loading. Confirm loads the selected
+program. Omit `programs` for the standard list. Presets remain separate.
 
 ## Rendering
 
@@ -132,6 +163,11 @@ one at a tie. Each supplied SVG counts once toward the 48-drawing limit.
 References are local to this document.
 
 ## Drawbar banks
+
+A page can set `"drawbar_direction": "up"` to place 8 at the top and
+0 at the bottom in both the editor and the dashboard. The default is
+`"down"`. This changes only the drawing. MIDI mapping, pickup, stop
+values and encoder direction remain under host control.
 
 RF-Organ uses four manual banks and a two-stop pedal bank. A page can mix
 drawbars with ordinary controls. Each bank needs two to nine entries in

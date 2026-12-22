@@ -68,7 +68,7 @@ impl Menu {
         {
             match input {
                 Input::Button1 => self.small_plugin.menu_open = true,
-                Input::EncoderPress => self.open_destination(home.destination()),
+                Input::EncoderPress => self.open_destination(home.destination(), ui),
                 Input::Button4 => self.apply_input(input),
                 _ => self.small_plugin.home_index = turn(action, home.selected, home.len()),
             }
@@ -85,19 +85,26 @@ impl Menu {
             }
             Action::Select => {
                 self.small_plugin.menu_index = Some(selected);
-                self.open_destination(items[selected].destination);
+                self.open_destination(items[selected].destination, ui);
             }
             Action::Back if home.is_some() => self.small_plugin.menu_open = false,
             Action::Back => self.apply_input(input),
         }
     }
 
-    fn open_destination(&mut self, destination: Destination) {
+    fn open_destination(&mut self, destination: Destination, ui: Option<&PluginInterface>) {
         match destination {
             Destination::Library(index) => {
                 self.small_plugin.direct_page = false;
                 self.plugin_library_index = index;
                 self.apply_input(Input::Button1);
+                if matches!(self.page, Page::PluginPrograms | Page::PluginPlay)
+                    && ui.is_some_and(PluginInterface::has_program_cards)
+                    && self.plugin_active_preset_id.is_none()
+                {
+                    let active = self.plugin_active_sound_id.clone();
+                    self.focus_plugin_play_sound(active.as_deref());
+                }
             }
             Destination::Parameter { page, index } => {
                 self.small_plugin.direct_page = true;

@@ -7,7 +7,8 @@ use std::collections::BTreeMap;
 mod drawbars;
 mod illustrations;
 mod navigation;
-pub(super) use drawbars::{Cap, Drawbars};
+mod programs;
+pub(super) use drawbars::{Cap, DrawbarDirection, Drawbars};
 pub(super) use navigation::{Component, MenuItem};
 
 #[cfg(test)]
@@ -21,6 +22,7 @@ pub struct PluginInterface {
     pub(super) symbol: PlaySymbol,
     pub(super) home: Vec<Component>,
     pub(super) menu: Vec<MenuItem>,
+    programs: Option<programs::ProgramBrowser>,
 }
 
 #[derive(Debug)]
@@ -31,6 +33,7 @@ pub(super) struct PluginPage {
     illustration: PlaySymbol,
     controls: BTreeMap<String, Presentation>,
     drawbar_banks: Vec<drawbars::Bank>,
+    drawbar_direction: DrawbarDirection,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +51,7 @@ struct Document {
     symbols: Vec<illustrations::SymbolSpec>,
     home: Option<navigation::HomeSpec>,
     menu: Option<navigation::MenuSpec>,
+    programs: Option<programs::ProgramSpec>,
     #[serde(default)]
     pages: Vec<PageSpec>,
 }
@@ -56,6 +60,8 @@ struct Document {
 #[serde(deny_unknown_fields)]
 struct PageSpec {
     page: String,
+    #[serde(default)]
+    drawbar_direction: DrawbarDirection,
     title: String,
     layout: Layout,
     #[serde(default)]
@@ -137,11 +143,12 @@ impl PluginInterface {
             return Err("SMALL interface exceeds 64 KiB".into());
         }
         let doc: Document = serde_json::from_str(source).map_err(|e| e.to_string())?;
+        let custom_browser = doc.home.is_some() || doc.menu.is_some() || doc.programs.is_some();
         if !matches!(doc.schema_version, 1 | 2)
             || doc.plugin_id != plugin_id
             || doc.pages.len() > 32
-            || (doc.schema_version == 1 && (doc.home.is_some() || doc.menu.is_some()))
-            || (doc.pages.is_empty() && doc.home.is_none() && doc.menu.is_none())
+            || (doc.schema_version == 1 && custom_browser)
+            || (doc.pages.is_empty() && !custom_browser)
         {
             return Err("Unsupported SMALL version, plugin ID or page count".into());
         }
@@ -149,6 +156,10 @@ impl PluginInterface {
         let mut artwork = illustrations::Catalog::compile(doc.symbols)?;
         let home = navigation::components(doc.home)?;
         let menu = navigation::items(doc.menu, &mut artwork)?;
+        let programs = doc
+            .programs
+            .map(|spec| spec.compile(&mut artwork))
+            .transpose()?;
         for spec in doc.pages {
             if !valid(&spec.page)
                 || !valid(&spec.title)
@@ -200,6 +211,7 @@ impl PluginInterface {
                     illustration,
                     controls,
                     drawbar_banks,
+                    drawbar_direction: spec.drawbar_direction,
                 },
             );
         }
@@ -207,6 +219,7 @@ impl PluginInterface {
             pages,
             home,
             menu,
+            programs,
             symbol: symbol.clone(),
         })
     }
@@ -232,8 +245,29 @@ impl PluginPage {
         if let Some(name) = &hint.label {
             control.name.clone_from(name);
         }
+        self.format_value(parameter, value, &mut control.value);
+        if let Widget::Knob { position, origin } | Widget::Fader { position, origin } =
+            control.widget
+        {
+            control.widget = match hint.widget {
+                Some(Style::Knob) => Widget::Knob { position, origin },
+                Some(Style::Fader) => Widget::Fader { position, origin },
+                None => control.widget,
+            }
+        }
+    }
+
+    pub(super) fn format_value(
+        &self,
+        parameter: &ParameterDescriptor,
+        value: f64,
+        text: &mut String,
+    ) {
+        let Some(hint) = self.controls.get(&parameter.id) else {
+            return;
+        };
         if let Some(precision) = hint.decimals {
-            control.value = crate::little_parameter_display(parameter, value, Some(precision));
+            *text = crate::little_parameter_display(parameter, value, Some(precision));
         }
         if let (
             Some(Format::Percent),
@@ -245,22 +279,12 @@ impl PluginPage {
             },
         ) = (&hint.format, &parameter.kind)
         {
-            control.value = format!("{:.0}%", value * 100.0);
+            *text = format!("{:.0}%", value * 100.0);
         }
-        control.value = control
-            .value
+        *text = text
             .replace('\u{b0}', "deg")
             .replace('\u{b3}', "3")
             .replace('\u{d7}', "x");
-        if let Widget::Knob { position, origin } | Widget::Fader { position, origin } =
-            control.widget
-        {
-            control.widget = match hint.widget {
-                Some(Style::Knob) => Widget::Knob { position, origin },
-                Some(Style::Fader) => Widget::Fader { position, origin },
-                None => control.widget,
-            }
-        }
     }
 
     pub fn portrait(&self, id: &str, widget: Widget) -> Option<Portrait> {

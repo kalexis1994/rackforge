@@ -143,11 +143,80 @@ fn loading_and_invalid_declarations_cannot_dispatch_shortcuts() {
     assert_eq!(menu.take_command(), None);
 }
 
+const PROGRAMS: &str = r#"{
+ "schema_version":2,"plugin_id":"test",
+ "home":{"layout":"dashboard","components":[
+    {"type":"program"}, {"type":"indicator","label":"Power","parameter":"enabled"}
+ ]},
+ "programs":{"layout":"vertical","items":[
+    {"program":"init","illustration":"<svg viewBox='0 0 16 16'><path d='M2 2H14V14H2Z'/></svg>"}
+ ]}
+}"#;
+
+#[test]
+fn program_browser_keeps_the_active_sound_until_confirmation() {
+    let ui = parse(PROGRAMS).unwrap();
+    let mut menu = instrument();
+    menu.plugin_sounds
+        .insert(0, PlaySound::new("baby", "Baby Grand 150", "Factory", ""));
+    let home = enter(&mut menu, &ui, &[EncoderPress]);
+    assert!(home.description().contains("Program Init"));
+    let active = enter(&mut menu, &ui, &[EncoderPress]);
+    assert!(
+        matches!(&active.body,Body::Program(c) if c.selected == 1 && c.active && c.symbol != PlaySymbol::default())
+    );
+    assert_eq!(active.keys, SoftKey::BROWSE_LIST);
+    let preview = enter(&mut menu, &ui, &[Button3]);
+    assert!(
+        matches!(&preview.body,Body::Program(c) if c.selected == 0 && !c.active && c.name == "Baby Grand 150" && c.symbol == PlaySymbol::default())
+    );
+    assert_eq!(menu.take_command(), None);
+    assert_eq!(active, enter(&mut menu, &ui, &[EncoderLeft]));
+    assert_eq!(home, enter(&mut menu, &ui, &[Button4]));
+    enter(&mut menu, &ui, &[EncoderPress, Button2, EncoderPress]);
+    assert_eq!(
+        menu.take_command(),
+        Some(crate::MenuCommand::SelectSound { id: "baby".into() })
+    );
+}
+
+#[test]
+fn program_art_is_optional_and_cannot_replace_the_catalog() {
+    let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
+    let item = spec["programs"]["items"][0].clone();
+    spec["programs"]["items"] = serde_json::json!([item, item]);
+    assert!(parse(&spec.to_string()).is_err());
+    spec["programs"]["items"] = serde_json::json!([{"program":"init","illustration":"@missing"}]);
+    assert!(parse(&spec.to_string()).is_err());
+    for invalid in [
+        PROGRAMS.replace("vertical", "script"),
+        PROGRAMS.replace("schema_version\":2", "schema_version\":1"),
+    ] {
+        assert!(parse(&invalid).is_err());
+    }
+    let mut menu = instrument();
+    let ui = parse(SPEC).unwrap();
+    assert!(matches!(
+        enter(&mut menu, &ui, &[Button1, Button1, Button1]).body,
+        Body::List { .. }
+    ));
+}
+
 #[test]
 fn plugin_views_fit_small_odd_and_scaled_displays() {
-    let ui = parse(SPEC).unwrap();
+    check_plugin_views(
+        SPEC,
+        &[Button1, Button3, Button1, Button3, Button3, Button3],
+    );
+    check_plugin_views(PROGRAMS, &[Button1, EncoderPress, Button4, Button3]);
+}
+
+fn check_plugin_views(spec: &str, inputs: &[Input]) {
+    let ui = parse(spec).unwrap();
     let mut menu = instrument();
-    for input in [Button1, Button3, Button1, Button3, Button3, Button3] {
+    menu.plugin_sounds[0].display_name =
+        "Very long program with multiple words and digits 105".into();
+    for &input in inputs {
         enter(&mut menu, &ui, &[input]);
         for (w, h) in [
             (64, 32),

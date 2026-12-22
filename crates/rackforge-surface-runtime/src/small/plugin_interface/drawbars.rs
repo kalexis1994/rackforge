@@ -17,6 +17,14 @@ pub(crate) enum Cap {
     Black,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum DrawbarDirection {
+    #[default]
+    Down,
+    Up,
+}
+
 #[derive(Debug)]
 pub(super) struct Bank {
     title: String,
@@ -25,6 +33,7 @@ pub(super) struct Bank {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Drawbars {
+    pub direction: DrawbarDirection,
     pub stops: Vec<(u8, Cap)>,
     pub focus: usize,
 }
@@ -104,6 +113,13 @@ impl PluginPage {
             }
             stops.push((value(parameter).round().clamp(0., 8.) as u8, *cap));
         }
-        Some((&bank.title, Drawbars { stops, focus }))
+        Some((
+            &bank.title,
+            Drawbars {
+                stops,
+                focus,
+                direction: self.drawbar_direction,
+            },
+        ))
     }
 }

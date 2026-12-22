@@ -12,6 +12,7 @@ pub(super) enum HomeSpec {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Component {
+    Program,
     Drawbars { page: String, bank: String },
     Indicator { parameter: String, label: String },
 }
@@ -23,6 +24,7 @@ pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, Strin
     let mut indicators = BTreeSet::new();
     for (i, component) in components.iter().enumerate() {
         let supported = match component {
+            Component::Program => i == 0,
             Component::Drawbars { page, bank } => i == 0 && valid(page) && valid(bank),
             Component::Indicator { parameter, label } => {
                 valid(parameter)

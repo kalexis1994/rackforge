@@ -27,8 +27,10 @@ mod pixels;
 mod play;
 mod plugin_interface;
 mod plugin_navigation;
+mod program_card;
 pub use plugin_navigation::PluginHome;
 pub(crate) use plugin_navigation::PluginNavigation;
+pub use program_card::ProgramCard;
 mod program;
 mod projection;
 mod rack;
@@ -86,6 +88,7 @@ pub enum Body {
     Home(HomeItem),
     Play(Box<PlayCarousel>),
     PluginHome(Box<PluginHome>),
+    Program(Box<ProgramCard>),
     List {
         rows: Vec<Row>,
         first: usize,
@@ -202,6 +205,7 @@ impl SmallScreen {
         let body = match &self.body {
             Body::Play(carousel) => carousel.description(),
             Body::PluginHome(home) => home.description(),
+            Body::Program(card) => card.description(),
             Body::Home(item) => format!(
                 "{} of {}  {}",
                 *item as usize + 1,

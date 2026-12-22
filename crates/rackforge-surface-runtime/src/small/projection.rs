@@ -172,6 +172,12 @@ impl Menu {
             }
             Page::PluginPlay => {
                 let sounds = self.filtered_sounds();
+                if self.plugin_play_context == crate::PluginPlayContext::Standalone
+                    && let Some(ui) = self.active_plugin_instance_id.as_deref().and_then(lookup)
+                    && ui.has_program_cards()
+                {
+                    return self.program_card(viewport, ui, &sounds);
+                }
                 viewport.list(
                     &self.active_plugin_short_name,
                     self.plugin_play_index,

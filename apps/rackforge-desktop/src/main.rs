@@ -2546,11 +2546,20 @@ impl DesktopApp {
         // What a control just did to a parameter, named in the header: any
         // link -- the player's map, a learnt link, the controller's defaults
         // -- in PLAY or in a Rack's Slot.
-        if let Some(touch) = rackforge_core::parameter_touch::PARAMETER_TOUCHES
-            .latest(&mut self.parameter_touch_seen)
-            && let Some(report) = self.parameter_touch_report(&touch)
-        {
+        let changes = rackforge_core::parameter_touch::PARAMETER_TOUCHES
+            .changes_since(&mut self.parameter_touch_seen);
+        if changes.overflow {
+            self.sync_little_plugin_parameters();
+        }
+        let mut last_report = None;
+        for touch in changes.touches {
+            let Some(report) = self.parameter_touch_report(&touch) else {
+                continue;
+            };
             self.menu.sync_instance_parameter(&report.instance_id, report.parameter.index, report.value);
+            last_report = Some((touch, report));
+        }
+        if let Some((touch, report)) = last_report {
             let pickup = report.control.map(|_| (touch.value, f64::from(touch.parameter_position)));
             let feedback = ControlFeedback::parameter(
                 &report.parameter,

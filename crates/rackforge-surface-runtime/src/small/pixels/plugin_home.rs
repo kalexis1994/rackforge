@@ -8,6 +8,10 @@ impl Canvas {
         let height = self.grid.body;
         let top = self.grid.top;
         let selected = &home.tiles[home.selected];
+        if home.shows_program() && (home.selected == 0 || (height >= 32 && width >= 98)) {
+            self.program_home(title, home);
+            return;
+        }
         if height < 32 || width < 98 {
             self.header(&selected.label, "");
             self.ink = Role::Value;
@@ -34,7 +38,7 @@ impl Canvas {
                         width: pitch,
                         height: height - 4,
                     };
-                    self.drawbar(slot, level, cap, None);
+                    self.drawbar(slot, level, cap, bank.direction, None);
                 }
                 self.ink = if home.selected == 0 {
                     Role::Focus

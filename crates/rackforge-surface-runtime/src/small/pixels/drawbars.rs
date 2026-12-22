@@ -2,7 +2,7 @@
 use super::{Area, Canvas, Role};
 use crate::small::{
     Control,
-    plugin_interface::{Cap, Drawbars},
+    plugin_interface::{Cap, DrawbarDirection, Drawbars},
 };
 
 impl Canvas {
@@ -23,7 +23,13 @@ impl Canvas {
                 width: pitch,
                 height: height - 2,
             };
-            self.drawbar(slot, level, cap, (i == bank.focus).then_some(accent));
+            self.drawbar(
+                slot,
+                level,
+                cap,
+                bank.direction,
+                (i == bank.focus).then_some(accent),
+            );
         }
         let x = left + span + 2;
         let space = width - x;
@@ -43,7 +49,14 @@ impl Canvas {
         self.label_in(x, space, name_y + band, &control.value, scale);
     }
 
-    pub(super) fn drawbar(&mut self, slot: Area, level: u8, color: Cap, focus: Option<Role>) {
+    pub(super) fn drawbar(
+        &mut self,
+        slot: Area,
+        level: u8,
+        color: Cap,
+        direction: DrawbarDirection,
+        focus: Option<Role>,
+    ) {
         let Area {
             x,
             y,
@@ -58,7 +71,13 @@ impl Canvas {
         let shaft = (width / 3).max(2);
         let stem_x = x + (width - shaft) / 2;
         let start = y + band;
-        let handle = start + extension;
+        let (handle, stem_y) = match direction {
+            DrawbarDirection::Down => (start + extension, start),
+            DrawbarDirection::Up => {
+                let handle = start + travel - extension;
+                (handle, handle + cap)
+            }
+        };
         self.ink = focus.unwrap_or(Role::Strip);
         self.fill(x, y, width, if focus.is_some() { height } else { band - 1 });
         self.ink = if focus.is_some() {
@@ -81,7 +100,7 @@ impl Canvas {
         } else {
             Role::Secondary
         };
-        self.fill(stem_x, start, shaft, extension);
+        self.fill(stem_x, stem_y, shaft, extension);
         let inset = (width / 8).max(1);
         let tab = width - 2 * inset;
         self.ink = match (focus, color) {

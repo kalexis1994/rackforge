@@ -16,6 +16,7 @@ mod pattern;
 mod play;
 mod plugin_home;
 mod portrait;
+mod program_card;
 mod stage;
 mod symbol;
 mod widgets;
@@ -59,6 +60,7 @@ impl SmallScreen {
             Body::Home(item) => lcd.home(&self.title, *item),
             Body::Play(carousel) => lcd.play_carousel(&self.title, carousel),
             Body::PluginHome(home) => lcd.plugin_home(&self.title, home),
+            Body::Program(card) => lcd.program_card(card),
             Body::List {
                 rows,
                 first,

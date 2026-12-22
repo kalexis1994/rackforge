@@ -1,0 +1,157 @@
+//! The browser and the dashboard share the same title and instrument portrait.
+use super::{Area, Canvas, Role, font, stage::compact};
+use crate::small::{PlaySymbol, PluginHome, ProgramCard};
+
+impl Canvas {
+    pub(super) fn program_card(&mut self, card: &ProgramCard) {
+        let count = format!("{}/{}", card.selected + 1, card.total);
+        let label = match (card.active, self.context_width >= 60) {
+            (true, true) => "Playing",
+            (true, false) => "On",
+            (false, true) => "Program",
+            (false, false) => "Pgm",
+        };
+        self.header(label, &count);
+        self.program_portrait(&card.name, &card.symbol, self.grid.body);
+    }
+
+    pub(super) fn program_home(&mut self, title: &str, home: &PluginHome) {
+        let width = self.grid.width;
+        let height = self.grid.body;
+        let title = if home.selected == 0 && self.context_width < 50 {
+            "Pgm"
+        } else {
+            title
+        };
+        self.header(
+            title,
+            &format!("{}/{}", home.selected + 1, home.tiles.len()),
+        );
+        let indicators = &home.tiles[1..];
+        if indicators.is_empty() || height < 32 || width < 98 {
+            self.program_portrait(&home.tiles[0].value, &home.symbol, height);
+            return;
+        }
+        let scale = (height / 42).min(width / 116).clamp(1, 3);
+        let band = 10 * scale + 1;
+        self.program_portrait(&home.tiles[0].value, &home.symbol, height - band);
+        let top = self.grid.top + height - band;
+        let span = width / indicators.len();
+        for (index, tile) in indicators.iter().enumerate() {
+            let x = index * span;
+            let focused = index + 1 == home.selected;
+            self.ink = if focused { Role::Focus } else { Role::Strip };
+            self.fill(x, top, span - 1, band - 1);
+            self.ink = if focused { Role::OnFocus } else { Role::Brand };
+            let caption = format!("{} {}", tile.label, tile.value.replace(" deg", "°"));
+            let size = if title_width(&caption, scale) < span - 3 {
+                scale
+            } else {
+                1
+            };
+            let y = top + (band - 1 - 7 * size) / 2;
+            let inset = (span.saturating_sub(title_width(&caption, size)) / 2).max(2);
+            self.program_line(x + inset, y, span - inset - 1, &caption, size);
+        }
+    }
+
+    fn program_portrait(&mut self, title: &str, symbol: &PlaySymbol, height: usize) {
+        let width = self.grid.width;
+        let top = self.grid.top;
+        let mut side = (height - 1).min(width / 3);
+        let margin = (width / 36).clamp(2, 10);
+        let title = title.trim();
+        if !title.contains(' ') && height >= 16 {
+            let remaining = width.saturating_sub(3 * margin + title_width(title, 2));
+            if remaining >= side * 2 / 3 {
+                side = side.min(remaining);
+            }
+        }
+        let x = width - margin - side;
+        self.symbol(
+            symbol.drawing(),
+            Area {
+                x,
+                y: top + (height - side) / 2,
+                width: side,
+                height: side,
+            },
+            Role::Value,
+        );
+        let available = x - 2 * margin;
+        let split = title
+            .match_indices(' ')
+            .min_by_key(|(at, _)| at.abs_diff(title.len() / 2));
+        self.ink = Role::Label;
+        if height >= 16
+            && let Some((at, _)) = split
+        {
+            let (first, second) = title.split_at(at);
+            let second = second.trim_start();
+            let gap = (height / 10).clamp(2, 8);
+            let units = ((height - gap - 2) / 7).max(2);
+            let primary = title_scale(first, available, units.div_ceil(2));
+            let secondary = title_scale(second, available, (units - primary).min(primary));
+            let top = top + (height - gap - 7 * (primary + secondary)) / 2;
+            self.program_line(margin, top, available, first, primary);
+            self.ink = Role::Brand;
+            self.program_line(
+                margin,
+                top + 7 * primary + gap,
+                available,
+                second,
+                secondary,
+            );
+        } else {
+            let scale = title_scale(title, available, height / 7);
+            self.program_line(
+                margin,
+                top + (height - 7 * scale) / 2,
+                available,
+                title,
+                scale,
+            );
+        }
+    }
+
+    fn program_line(&mut self, mut x: usize, y: usize, width: usize, text: &str, scale: usize) {
+        if title_width(text, scale) > width {
+            self.condensed_text(x, y + 1, &compact(text, width));
+            return;
+        }
+        for glyph in text.chars().map(title_glyph) {
+            let (left, span) = ink_span(glyph);
+            self.glyph(x.saturating_sub(left * scale), y, glyph, scale);
+            x += span * scale + scale.div_ceil(2);
+        }
+    }
+}
+
+fn title_scale(text: &str, width: usize, limit: usize) -> usize {
+    (2..=limit.min(6))
+        .rev()
+        .find(|&s| title_width(text, s) <= width)
+        .unwrap_or(1)
+}
+
+fn title_width(text: &str, scale: usize) -> usize {
+    let spacing = scale.div_ceil(2);
+    text.chars()
+        .map(title_glyph)
+        .map(|glyph| ink_span(glyph).1 * scale + spacing)
+        .sum::<usize>()
+        .saturating_sub(spacing)
+}
+
+fn title_glyph(character: char) -> u8 {
+    u8::try_from(character).unwrap_or(b'?')
+}
+
+fn ink_span(glyph: u8) -> (usize, usize) {
+    let columns = font::columns(glyph);
+    let Some(left) = columns.iter().position(|&bits| bits != 0) else {
+        return (0, 2);
+    };
+    let right = columns.iter().rposition(|&bits| bits != 0).unwrap_or(left);
+    (left, right - left + 1)
+}

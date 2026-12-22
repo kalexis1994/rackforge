@@ -263,6 +263,8 @@ impl ScreenMailbox {
 pub struct PlaySound {
     pub id: String,
     pub name: String,
+    /// Original case and length for graphical surfaces.
+    pub display_name: String,
     pub bank: String,
     pub detail: String,
     pub editable: bool,
@@ -297,9 +299,11 @@ impl PlaySound {
         bank: impl Into<String>,
         detail: impl Into<String>,
     ) -> Self {
+        let name = name.into();
         Self {
             id: id.into(),
-            name: normalized_display_text(&name.into(), "UNNAMED").to_ascii_uppercase(),
+            name: normalized_display_text(&name, "UNNAMED").to_ascii_uppercase(),
+            display_name: clean_surface_text(&name, "UNNAMED"),
             bank: bank.into(),
             detail: normalized_display_text(&detail.into(), " "),
             editable: false,

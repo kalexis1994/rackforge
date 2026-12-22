@@ -237,6 +237,22 @@ fn long_status_moves_only_between_the_context_and_the_mode_badge() {
 }
 
 #[test]
+fn proportional_status_travel_depends_on_the_glyphs_not_the_character_count() {
+    use std::time::Duration;
+    for (width, height) in [(240, 128), (480, 272)] {
+        let viewport = Viewport::new(width, height).unwrap();
+        let sample = |glyph: &str, seconds| {
+            StageHeader::Live {
+                name: Some(glyph.repeat(19)),
+            }
+            .sample(viewport, Duration::from_secs(seconds))
+        };
+        assert_eq!(sample("i", 0), sample("i", 2));
+        assert_ne!(sample("W", 0), sample("W", 2));
+    }
+}
+
+#[test]
 fn exact_fit_stays_still_and_large_displays_use_the_full_name() {
     use std::time::Duration;
     let viewport = Viewport::new(128, 64).unwrap();

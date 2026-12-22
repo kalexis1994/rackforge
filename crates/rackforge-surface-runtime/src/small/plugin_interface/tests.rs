@@ -66,6 +66,23 @@ fn shared_symbols_choose_their_drawing_in_physical_pixels() {
 }
 
 #[test]
+fn optical_sets_and_inline_frames_share_a_bounded_drawing_budget() {
+    let mut doc: serde_json::Value = serde_json::from_str(SPEC).unwrap();
+    let svg = doc["pages"][0]["controls"][0]["frames"][0].clone();
+    doc["symbols"] = (0..32)
+        .map(|index| {
+            serde_json::json!({
+                "id": format!("control-{index}"), "small":svg, "medium":svg, "large":svg
+            })
+        })
+        .collect();
+    doc["pages"][0]["controls"][0]["frames"] = serde_json::json!(["@control-0", "@control-31"]);
+    assert!(parse(&doc.to_string()).is_ok());
+    doc["pages"][0]["controls"][0]["frames"][1] = svg;
+    assert!(parse(&doc.to_string()).is_err());
+}
+
+#[test]
 fn control_frames_accept_up_to_sixteen_positions() {
     let mut spec: serde_json::Value = serde_json::from_str(SPEC).unwrap();
     let frame = spec["pages"][0]["controls"][0]["frames"][0].clone();
@@ -129,13 +146,13 @@ fn stop_manual() -> Menu {
 #[test]
 fn drawbar_direction_changes_the_drawing_without_reversing_the_registration() {
     let menu = stop_manual();
-    let render = |direction: &str| {
+    let render = |direction: &str, viewport: Viewport| {
         let spec = STOPS.replace(
             r#""layout":"portrait""#,
             &format!(r#""layout":"portrait","drawbar_direction":"{direction}""#),
         );
         let ui = parse(&spec).unwrap();
-        let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
+        let screen = menu.render_small_with_interface(viewport, |_| Some(&ui));
         let Body::Controls(panel) = &screen.body else {
             panic!()
         };
@@ -143,9 +160,24 @@ fn drawbar_direction_changes_the_drawing_without_reversing_the_registration() {
             panel.drawbars.as_ref().unwrap().stops,
             [(8, Cap::Brown), (3, Cap::White)]
         );
-        screen.artwork().encode(PixelFormat::MonoPages)
+        let artwork = screen.artwork();
+        if viewport.spacious() {
+            let grid = viewport.layout();
+            let header = grid.top * grid.scale;
+            let footer = (grid.top + grid.body) * grid.scale;
+            assert!(
+                artwork
+                    .edges
+                    .iter()
+                    .any(|edge| { (header..footer).contains(&(edge.index / viewport.width())) })
+            );
+        }
+        artwork.encode(PixelFormat::MonoPages)
     };
-    assert_ne!(render("up"), render("down"));
+    for (width, height) in [(128, 64), (240, 128), (288, 176), (480, 272)] {
+        let viewport = Viewport::new(width, height).unwrap();
+        assert_ne!(render("up", viewport), render("down", viewport));
+    }
 }
 
 #[test]

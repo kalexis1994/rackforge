@@ -177,9 +177,6 @@ impl Canvas {
         }
         let mut size = h.min(88);
         let mut width = face.width(text, size);
-        // Keep short program names still. Only scroll when fitting them
-        // would make the status noticeably smaller than its context.
-        let scroll = scroll.filter(|_| width * 4 > w * 5);
         let mut content = std::borrow::Cow::Borrowed(text);
         if scroll.is_none() && width > w {
             let minimum = (8 * scale).clamp(10, 32).min(size);

@@ -2,6 +2,31 @@ use super::typography::{Align, Face};
 use super::{Area, Canvas, Role, clipped, font, footer::condensed_width};
 use crate::small::{StageHeader, StageStrip, stage::STATUS_PADDING, symbols};
 
+fn status_area(grid: &super::Layout, split: usize) -> Area {
+    let height = (grid.top - 3).min((grid.width / 17).max(9));
+    let badge = grid.width - (grid.top - 5) - 3;
+    Area {
+        x: split + 5,
+        y: (grid.top - 1 - height) / 2,
+        width: badge - split - 9,
+        height,
+    }
+}
+
+/// Measure proportional glyphs before scheduling frames. Keep a fitting
+/// status still, even when a fixed-width estimate would report overflow.
+pub(in crate::small) fn status_travel(grid: &super::Layout, split: usize, label: &str) -> usize {
+    let area = status_area(grid, split);
+    let width = Face::Label.width(label, area.height * grid.scale);
+    let available = area.width * grid.scale;
+    let minimum = (8 * grid.scale).clamp(10, 32).min(area.height * grid.scale);
+    if width * 4 > available * 5 || Face::Label.width(label, minimum) > available {
+        width.saturating_sub(available).div_ceil(grid.scale)
+    } else {
+        0
+    }
+}
+
 impl Canvas {
     pub(super) fn section_context(&mut self, title: &str, counter: &str) {
         self.context_line(title, counter, 0);
@@ -120,19 +145,12 @@ impl Canvas {
                 accent,
                 Align::Center,
             );
-            let travel = (strip.label.chars().count() * 6)
-                .saturating_sub(1 + width - split - STATUS_PADDING);
             self.scrolling_label(
-                Area {
-                    x: split + 5,
-                    y: 1,
-                    width: x - split - 9,
-                    height: height - 3,
-                },
-                &strip.label.replace('|', " · "),
+                status_area(&self.grid, split),
+                &strip.label,
                 Role::OnFocus,
                 strip.offset,
-                travel,
+                strip.travel,
             );
             return;
         }

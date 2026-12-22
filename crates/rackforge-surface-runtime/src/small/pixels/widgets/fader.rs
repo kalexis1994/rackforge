@@ -10,7 +10,12 @@ impl Canvas {
         origin: Position,
     ) {
         let center = area.x + area.width / 2;
-        let half_height = (area.height / 14).clamp(2, 5);
+        let spacious = self.viewport.spacious();
+        let half_height = if spacious {
+            (area.height / 10).clamp(2, 7)
+        } else {
+            (area.height / 14).clamp(2, 5)
+        };
         let half_width = (area.width / 5).clamp(5, 13);
         let top = area.y + half_height;
         let travel = area.height - 2 * half_height - 1;
@@ -22,10 +27,12 @@ impl Canvas {
         let divisions = if travel < 20 { 4 } else { 10 };
         for step in 0..=divisions {
             let y = top + step * travel / divisions;
-            let length = if step % (divisions / 2) == 0 { 5 } else { 3 };
+            let major = step % (divisions / 2) == 0;
+            let length = if major { 5 } else { 3 };
+            let inset = if spacious { half_width + 1 } else { 4 };
             self.ink = Role::Rule;
-            self.fill(center - 4 - length, y, length, 1);
-            self.fill(center + 5, y, length, 1);
+            self.fill(center - inset - length, y, length, 1);
+            self.fill(center + inset + 1, y, length, 1);
         }
         self.ink = Role::Meter;
         self.fill(
@@ -34,19 +41,19 @@ impl Canvas {
             3,
             thumb.abs_diff(reference) + 1,
         );
-        self.ink = Role::Value;
-        self.fill(
-            center - half_width + 1,
-            thumb - half_height,
-            2 * half_width - 1,
-            2 * half_height + 1,
-        );
-        self.fill(
-            center - half_width,
-            thumb - half_height + 1,
-            2 * half_width + 1,
-            2 * half_height - 1,
-        );
+        let handle = Area {
+            x: center - half_width,
+            y: thumb - half_height,
+            width: 2 * half_width + 1,
+            height: 2 * half_height + 1,
+        };
+        if spacious {
+            self.rounded_panel(handle, 2, Role::Value);
+        } else {
+            self.ink = Role::Value;
+            self.fill(handle.x + 1, handle.y, handle.width - 2, handle.height);
+            self.fill(handle.x, handle.y + 1, handle.width, handle.height - 2);
+        }
         self.ink = Role::OnFocus;
         self.fill(center - half_width + 2, thumb, 2 * half_width - 3, 1);
     }

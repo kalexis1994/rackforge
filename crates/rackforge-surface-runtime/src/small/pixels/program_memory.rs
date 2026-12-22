@@ -1,4 +1,5 @@
 //! Discrete program positions stay readable on a one-bit LCD.
+use super::typography::{Align, Face};
 use super::{Area, Canvas, Role, program_card::title_scale};
 use crate::small::{
     plugin_interface::{BankMarker, ProgramAddress},
@@ -19,6 +20,10 @@ impl Canvas {
             _ => format!("{a}-{b} "),
         };
         let name = title.strip_prefix(&prefix).unwrap_or(title);
+        if self.viewport.spacious() {
+            self.memory_ribbon(area, memory, name);
+            return;
+        }
         if width < 60 && matches!(memory.address.marker, BankMarker::Group { .. }) {
             self.ink = Role::Peak;
             self.fill(x, y + (height - 9) / 2, 16, 9);
@@ -60,10 +65,6 @@ impl Canvas {
         }
 
         let room = height - ribbon;
-        if self.viewport.spacious() {
-            self.program_title(name, x, y + ribbon, width, room);
-            return;
-        }
         let size = title_scale(name, width, room / 7);
         if size >= 2 * scale || !name.contains(' ') || room < 16 {
             self.ink = Role::Label;
@@ -71,6 +72,71 @@ impl Canvas {
         } else {
             self.program_title(name, x, y + ribbon, width, room);
         }
+    }
+
+    fn memory_ribbon(&mut self, area: Area, memory: &ProgramMemory, name: &str) {
+        let [a, b] = memory.address.digits;
+        let code = match memory.address.marker {
+            BankMarker::Group { letter, .. } => format!("{}{a}{b}", char::from(letter)),
+            BankMarker::PointAfter(0) => format!("{a}.{b}"),
+            BankMarker::PointAfter(1) => format!("{a}{b}."),
+            _ => format!("{a}{b}"),
+        };
+        let height = (area.height / 3).clamp(10, 21);
+        let gap = (height / 4).max(2);
+        let width = (height * 2).min(area.width / 3);
+        let badge = Area {
+            width,
+            height,
+            ..area
+        };
+        self.rounded_panel(badge, 2, Role::Peak);
+        self.typeset(badge, &code, Face::Label, Role::OnFocus, Align::Center);
+        let bank = Area {
+            x: area.x + width + gap,
+            width: area.width - width - gap,
+            height,
+            ..area
+        };
+        if let BankMarker::Group { buttons, .. } = memory.address.marker {
+            let pitch = (bank.width / usize::from(buttons)).min(height + 2);
+            for index in 0..buttons {
+                let active = b == index + 1;
+                let button = Area {
+                    x: bank.x + usize::from(index) * pitch,
+                    width: pitch - 1,
+                    ..bank
+                };
+                self.rounded_panel(button, 2, if active { Role::Brand } else { Role::Strip });
+                self.typeset(
+                    button,
+                    &(index + 1).to_string(),
+                    Face::Label,
+                    if active {
+                        Role::OnFocus
+                    } else {
+                        Role::Secondary
+                    },
+                    Align::Center,
+                );
+            }
+        } else {
+            self.typeset(
+                bank,
+                &memory.bank,
+                Face::Label,
+                Role::Secondary,
+                Align::Left,
+            );
+        }
+        self.display_title(
+            Area {
+                y: area.y + height + gap,
+                height: area.height - height - gap,
+                ..area
+            },
+            name,
+        );
     }
 
     fn patch_buttons(&mut self, area: Area, count: u8, selected: u8) {

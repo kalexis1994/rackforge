@@ -21,10 +21,13 @@ mod portrait;
 mod program_card;
 mod program_memory;
 mod program_rows;
+mod shapes;
 mod stage;
 mod symbol;
 mod typography;
 mod widgets;
+
+pub(super) use stage::status_travel;
 
 #[derive(Clone, Copy)]
 struct Area {

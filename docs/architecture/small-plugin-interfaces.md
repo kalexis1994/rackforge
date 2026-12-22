@@ -11,6 +11,13 @@ measures the text at the display's physical resolution. Keep names readable
 on the compact layout too. Color is negotiated separately. Active rows use
 distinct accents on color panels and retain their numbers on one-bit panels.
 
+Review the Home, carousel and parameter editor at 128 × 64, 240 × 128
+and 480 × 272. The first uses the compact grid. The other two share
+adaptive controls, with curved edges drawn at the physical resolution.
+The selected sound scrolls only when it cannot fit at a readable size.
+Choice markers show relative position when a list has more choices than
+visible ticks. A plugin supplies the same menu and control IDs at every size.
+
 The following minimal example assumes that page `sound` contains a unitless
 floating-point parameter named `brightness` in the range 0 to 1.
 
@@ -262,7 +269,8 @@ and at least one SVG. Use `"illustration": "@tube"` on a page or
 The longest fitted edge in physical pixels selects `small` up to 23 px,
 `medium` at 24–47 px and `large` from 48 px. Keep the aspect ratio constant.
 Missing variants use the nearest available drawing, preferring the simpler
-one at a tie. Each supplied SVG counts once toward the 48-drawing limit.
+one at a tie. Each supplied SVG counts once toward the 96-drawing limit.
+This allows 32 complete optical sets within the document size budget.
 References are local to this document.
 
 ## Drawbar banks
@@ -297,7 +305,7 @@ effect. A controller receives pixels and host-generated soft-key state.
 The document cannot execute code or define input commands.
 
 A document may contain up to 64 KiB, 32 pages, 128 controls per page and
-48 SVG drawings overall. Names and IDs must be nonempty, at most 96 UTF-8
+96 SVG drawings overall. Names and IDs must be nonempty, at most 96 UTF-8
 bytes and contain no control characters. Duplicate page IDs or duplicate
 controls within a page, unsupported versions, unknown fields and invalid
 SVG invalidate the document. The plugin remains available with generic

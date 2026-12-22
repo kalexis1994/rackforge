@@ -93,15 +93,21 @@ impl StageHeader {
     }
 
     pub fn sample(self, viewport: Viewport, elapsed: std::time::Duration) -> StageStrip {
-        let width = viewport.layout().width;
-        let available = width - context_width(width) - STATUS_PADDING;
-        let label = self.label(available);
-        let length = (label.chars().count() * 6).saturating_sub(1);
-        let overflow = length.saturating_sub(available);
+        let grid = viewport.layout();
+        let split = context_width(grid.width);
+        let available = grid.width - split - STATUS_PADDING;
+        let mut label = self.label(available);
+        let travel = if viewport.spacious() {
+            label = label.replace('|', " · ");
+            super::pixels::status_travel(&grid, split, &label)
+        } else {
+            (label.chars().count() * 6).saturating_sub(available + 1)
+        };
         StageStrip {
             source: self,
             label,
-            offset: bounce(overflow, elapsed),
+            travel,
+            offset: bounce(travel, elapsed),
         }
     }
 
@@ -136,6 +142,7 @@ impl StageHeader {
 pub struct StageStrip {
     pub source: StageHeader,
     pub(super) label: String,
+    pub(super) travel: usize,
     pub(super) offset: usize,
 }
 

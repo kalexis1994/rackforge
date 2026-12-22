@@ -3,6 +3,10 @@ use super::{PlaySymbol, valid};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+// Room for 32 complete optical sets, including inline drawings. The same
+// interface byte limit applies before deserializing or parsing any artwork.
+const MAX_DRAWINGS: usize = 32 * 3;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct SymbolSpec {
@@ -53,7 +57,7 @@ impl Catalog {
         large: Option<&str>,
     ) -> Result<PlaySymbol, String> {
         let count = [small, medium, large].into_iter().flatten().count();
-        if count == 0 || self.drawings + count > 48 {
+        if count == 0 || self.drawings + count > MAX_DRAWINGS {
             return Err("Missing or excessive SMALL illustrations".into());
         }
         self.drawings += count;

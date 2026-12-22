@@ -1,7 +1,56 @@
 use super::{Area, Canvas, Role};
 
+fn choice_slot(selected: usize, count: usize, slots: usize) -> usize {
+    let end = count.saturating_sub(1).max(1) as u128;
+    (((selected as u128).min(end) * (slots - 1) as u128 + end / 2) / end) as usize
+}
+
+#[test]
+fn choice_marker_reaches_both_ends_without_wrapping() {
+    for count in [1, 2, 6, 15, 127] {
+        let slots = count.min(6);
+        let positions: Vec<_> = (0..count).map(|i| choice_slot(i, count, slots)).collect();
+        assert_eq!(positions[0], 0);
+        assert_eq!(positions[count - 1], slots - 1);
+        assert!(positions.is_sorted());
+    }
+}
+
 impl Canvas {
     pub(super) fn toggle(&mut self, area: Area, on: bool) {
+        if self.viewport.spacious() {
+            let width = area.width.min(area.height * 2).min(76);
+            let height = width / 2;
+            let x = area.x + (area.width - width) / 2;
+            let y = area.y + (area.height - height) / 2;
+            let inset = (height / 8).max(1);
+            let side = height - 2 * inset;
+            self.rounded_panel(
+                Area {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
+                height / 2,
+                if on { Role::Meter } else { Role::Track },
+            );
+            self.rounded_panel(
+                Area {
+                    x: if on {
+                        x + width - inset - side
+                    } else {
+                        x + inset
+                    },
+                    y: y + inset,
+                    width: side,
+                    height: side,
+                },
+                side / 2,
+                if on { Role::OnFocus } else { Role::Label },
+            );
+            return;
+        }
         let radius = ((area.height - 1) / 2).min((area.width - 1) / 4).min(11);
         let left = area.x + area.width / 2 - radius;
         let right = left + radius * 2;
@@ -28,9 +77,13 @@ impl Canvas {
     }
 
     pub(super) fn selector(&mut self, area: Area, selected: usize, count: usize) {
+        if self.viewport.spacious() {
+            self.choice_position(area, selected, count);
+            return;
+        }
         let width = area.width.min(76);
         let slots = count.min((width - 12) / 5).max(1);
-        let focus = selected.min(count.saturating_sub(1)) % slots;
+        let focus = choice_slot(selected, count, slots);
         let left = area.x + (area.width - width) / 2;
         let mid = area.y + area.height / 2;
         self.ink = Role::Label;
@@ -47,6 +100,50 @@ impl Canvas {
             };
             let h = if index == focus { half } else { 1 };
             self.fill(left + x + 1, mid - h, span - 2, h * 2 + 1);
+        }
+    }
+
+    fn choice_position(&mut self, area: Area, selected: usize, count: usize) {
+        use crate::small::SoftKey;
+        let side = (area.width / 5).clamp(5, 14).min(area.height);
+        let mid = area.y + area.height / 2;
+        for (key, x) in [
+            (SoftKey::Previous, area.x),
+            (SoftKey::Next, area.x + area.width - side),
+        ] {
+            self.symbol(
+                key.vector_icon(),
+                Area {
+                    x,
+                    y: mid - side / 2,
+                    width: side,
+                    height: side,
+                },
+                Role::Secondary,
+            );
+        }
+        let width = area.width - 2 * side;
+        let slots = count.min(width / 5).max(1);
+        // Long lists keep the thumb at the relative position, even past the last visible tick.
+        let focus = choice_slot(selected, count, slots);
+        for i in 0..slots {
+            let x = i * width / slots;
+            let span = (i + 1) * width / slots - x;
+            let height = if i == focus {
+                (area.height / 3).clamp(6, 18)
+            } else {
+                4
+            };
+            self.rounded_panel(
+                Area {
+                    x: area.x + side + x + 1,
+                    y: mid - height / 2,
+                    width: span - 2,
+                    height,
+                },
+                2,
+                if i == focus { Role::Edit } else { Role::Rule },
+            );
         }
     }
 

@@ -73,6 +73,10 @@ impl Canvas {
             height,
         } = tile;
         let radius = (width.min(height) / 7).clamp(2, 9);
+        if self.viewport.spacious() {
+            self.rounded_panel(tile, radius, background);
+            return;
+        }
         self.ink = background;
         for row in 0..height {
             let depth = row.min(height - 1 - row);

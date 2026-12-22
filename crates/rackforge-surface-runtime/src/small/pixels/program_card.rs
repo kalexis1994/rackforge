@@ -122,7 +122,21 @@ impl Canvas {
         } = area;
         self.symbol_tile(area, if focused { Role::Focus } else { Role::Strip });
         let pad = (width / 15).clamp(3, 8);
-        let label_width = (width / 3).min(40);
+        let label = label.to_uppercase();
+        let value = value.replace(" %", "%").replace(" deg", "°");
+        let available = width - 2 * pad - 2;
+        let scale = self.grid.scale;
+        let ideal = Face::Label
+            .width(&label, (height - 4) * scale)
+            .div_ceil(scale);
+        let reserve = Face::Title
+            .width(&value, (height - 2) * scale)
+            .div_ceil(scale);
+        let label_width = ideal.min(
+            available
+                .saturating_sub(reserve)
+                .clamp(available / 3, available * 3 / 5),
+        );
         let color = if focused {
             Role::OnFocus
         } else {
@@ -135,7 +149,7 @@ impl Canvas {
                 width: label_width,
                 height: height - 4,
             },
-            &label.to_uppercase(),
+            &label,
             Face::Label,
             color,
             Align::Left,
@@ -148,7 +162,7 @@ impl Canvas {
                 width: width - label_width - 2 * pad - 2,
                 height: height - 2,
             },
-            &value.replace(" %", "%").replace(" deg", "°"),
+            &value,
             Face::Title,
             color,
             Align::Right,
@@ -156,6 +170,10 @@ impl Canvas {
     }
 
     fn switch_bank(&mut self, area: Area, switches: &[bool], focused: bool) {
+        if self.viewport.spacious() {
+            self.numbered_switches(area, switches, focused);
+            return;
+        }
         let pitch = (area.width - 4) / switches.len();
         let left = area.x + (area.width - pitch * switches.len()) / 2;
         self.ink = Role::Strip;
@@ -188,6 +206,38 @@ impl Canvas {
             self.ink = Role::Focus;
             self.fill(area.x, area.y, 1, area.height);
             self.fill(area.x + area.width - 1, area.y, 1, area.height);
+        }
+    }
+
+    fn numbered_switches(&mut self, area: Area, switches: &[bool], focused: bool) {
+        let count = switches.len();
+        let gap = (area.width / (count * 6)).clamp(1, 3);
+        let accent = if focused { Role::Focus } else { Role::Brand };
+        for (index, &on) in switches.iter().enumerate() {
+            let left = index * (area.width + gap) / count;
+            let right = (index + 1) * (area.width + gap) / count;
+            let button = Area {
+                x: area.x + left,
+                width: right - left - gap,
+                height: area.height - if focused { 3 } else { 0 },
+                ..area
+            };
+            self.rounded_panel(button, 2, if on { accent } else { Role::Strip });
+            self.typeset(
+                Area {
+                    y: button.y + 1,
+                    height: button.height - 2,
+                    ..button
+                },
+                &(index + 1).to_string(),
+                Face::Label,
+                if on { Role::OnFocus } else { Role::Secondary },
+                Align::Center,
+            );
+        }
+        if focused {
+            self.ink = Role::Focus;
+            self.fill(area.x, area.y + area.height - 2, area.width, 2);
         }
     }
 

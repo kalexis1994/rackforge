@@ -1,6 +1,7 @@
-//! The embedded desktop preview speaks the same inputs as a controller.
+//! Controller display output and offline frame diagnostics.
 //! Only the local router registers these endpoints.
 mod keylab;
+pub(super) mod output;
 use super::{DesktopControlCall, SmallTarget, WebState};
 use axum::{
     Extension, Json,
@@ -161,8 +162,9 @@ async fn exchange(
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize, Debug, PartialEq, Eq, Default)]
 enum Source {
+    #[default]
     Session,
     Components,
     Patterns,

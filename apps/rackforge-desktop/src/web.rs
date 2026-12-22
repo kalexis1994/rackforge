@@ -865,6 +865,10 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
         let small_cache = small::Cache::default();
         router
             .route(
+                "/api/v1/small/output",
+                get(small::output::read).put(small::output::save),
+            )
+            .route(
                 "/api/v1/small/keylab",
                 get(small::connect).layer(axum::Extension(small_cache.clone())),
             )

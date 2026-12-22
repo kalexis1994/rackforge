@@ -27,6 +27,7 @@ async fn small_arm_roundtrip() -> Result<()> {
     let peer = std::env::var_os("KEYLAB_SMALL_PEER").expect("Path to small_roundtrip");
     let directory =
         std::env::temp_dir().join(format!("rackforge-small-arm-{}", std::process::id()));
+    fs::create_dir(&directory)?;
     let mut process = Command::new(peer)
         .arg(&directory)
         .stdout(Stdio::piped())
@@ -77,7 +78,6 @@ async fn small_arm_roundtrip() -> Result<()> {
     for line in output.lines() {
         println!("{}", line?);
     }
-    println!("Guest snapshots in {}", directory.display());
     assert_eq!(fs::read(directory.join("resumed.raw"))?, studio);
     for index in 0..8 {
         let received = fs::read(directory.join(format!("frame-{index}.raw")))?;
@@ -85,8 +85,9 @@ async fn small_arm_roundtrip() -> Result<()> {
         match index {
             0 => expected.apply_input(Input::Button4),
             1 => {
-                for _ in 0..7 {
-                    expected.apply_input(Input::EncoderLeft);
+                // The gallery stops at both ends. Move forward from Studio to EQ.
+                for _ in 0..23 {
+                    expected.apply_input(Input::EncoderRight);
                 }
             }
             2 | 3 => expected.apply_input(Input::EncoderPress),
@@ -100,6 +101,14 @@ async fn small_arm_roundtrip() -> Result<()> {
             _ => {}
         }
     }
+    // Keep failed snapshots for diagnosis. Remove only the files this peer produced.
+    for name in ["waiting.png", "eq.png", "spectrum.png", "resumed.raw"] {
+        fs::remove_file(directory.join(name))?;
+    }
+    for index in 0..10 {
+        fs::remove_file(directory.join(format!("frame-{index}.raw")))?;
+    }
+    fs::remove_dir(directory)?;
     Ok(())
 }
 

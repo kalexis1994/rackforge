@@ -1,4 +1,4 @@
-//! The local SMALL page owns the connection lifetime. Only status travels
+//! The local Desktop workspace owns the connection lifetime. Only status travels
 //! over its WebSocket. Rust handles frames and inputs directly.
 mod protocol;
 #[cfg(test)]
@@ -46,7 +46,7 @@ pub(in crate::web) async fn connect(
     upgrade.on_upgrade(move |socket| run(socket, state, cache, query.source))
 }
 
-fn same_origin(headers: &HeaderMap) -> bool {
+pub(super) fn same_origin(headers: &HeaderMap) -> bool {
     let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
         return false;
     };

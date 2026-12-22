@@ -13,6 +13,8 @@ import {
 } from "../../host";
 import { ChangePinCard } from "../../pages/settings/ChangePinCard";
 import { ScreenGlassCard } from "../../pages/settings/ScreenGlassCard";
+import { SmallOutputCard } from "./SmallOutputCard";
+import type { SmallOutput } from "../../small/useSmallOutput";
 import { TypingKeyboardCard } from "../../pages/settings/TypingKeyboardCard";
 import { ControllerTakeoverCard } from "../../pages/settings/ControllerTakeoverCard";
 import { HostSettingsBootstrap } from "../../pages/settings/hostSettings";
@@ -28,10 +30,12 @@ function defaultBufferFor(supported: readonly number[]): number | undefined {
 }
 
 export function SettingsPage({
+  smallOutput,
   initial,
   onConfigChange,
   onAudioChange,
 }: {
+  smallOutput: SmallOutput | null;
   initial: HostSettingsBootstrap;
   onConfigChange: (config: WebPublicConfig) => void;
   onAudioChange: (audioSettings: HostAudioSettings) => void;
@@ -427,6 +431,7 @@ export function SettingsPage({
         {settingsTab === "input" && hostKeepsControllerMaps() ? <ControllerTakeoverCard /> : null}
         {settingsTab === "input" ? <TypingKeyboardCard /> : null}
         {settingsTab === "screen" ? <ScreenGlassCard /> : null}
+        {settingsTab === "screen" && smallOutput ? <SmallOutputCard output={smallOutput} /> : null}
         {/* Audio and MIDI are two sections of one card because the host keeps
             one audio document, but each tab's Apply commits its own half of it
             and leaves the other half where the player left it. */}

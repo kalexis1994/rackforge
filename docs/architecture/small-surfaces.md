@@ -2,47 +2,44 @@
 
 SMALL renders RackForge menus on pixel displays. [LITTLE](little-surfaces.md)
 remains the character surface. They share a single host-owned `Menu`, including
-its focus, drafts, active instance and commands. A turn or press in the Desktop
-preview can change the running session. Resizing or changing the palette cannot.
+its focus, drafts, active instance and commands. A turn or press on the
+controller can change the running session.
 
-## Try it in Desktop
+## Send SMALL to a controller
 
-Open **SMALL** in the local Desktop navigation. The default preview uses
-128 × 64 RGB888. Select **Mono · 1 bit** to inspect the same screen at the
-KeyLab target size. Other presets include 96 × 32, 160 × 80, 240 × 128 and
-320 × 240. Custom dimensions accept 64–1024 pixels across and 32–512 down.
+Open **Settings → Screen** in local Desktop, select a **Display source**
+and enable **SMALL output**. The default source is **Session**. Output is
+off by default. Desktop stores these preferences in `data/settings/small-output.json`
+through the local-only `/api/v1/small/output` endpoint. Navigating to PLAY, MIDI Learn or another page
+keeps the link open. Changing the source acquires a new session. Switching
+off or closing Desktop ends the connection.
 
-| Gesture | Desktop shortcut | Function |
-| --- | --- | --- |
-| Drag the dial, scroll over it or use its arrows | Arrow keys | Move focus or adjust a value |
-| Press the dial | Enter | Select or commit |
-| Press a soft key | 1–4 | Use the legend under the screen |
-| Hold a key for 650 ms | Shift + 1–4 | Send its long press |
-| Press the fourth key | Escape | Go back, clear live peaks or undo an edit |
-| Hold the fourth key | Shift + Escape | Return to the active mode through the host |
+For a physical KeyLab running RackForge firmware, use **Start SMALL.cmd**
+from the matching bundle and keep the bridge console open. For emulation,
+run the lab in **Custom Rust** link mode instead. Only one listener can
+use port 47861. **Waiting for controller** means the settings are active
+and the adapter has not completed the link. **Connected** confirms the
+controller handshake. The display and controls are on the device.
 
-## KeyLab emulator
-
-In the independent KeyLab lab, select **Custom Rust**. In the local Desktop
-SMALL page, choose **Components** and **Link KeyLab**. Press the fourth key
-in Studio and use the virtual encoder and the four keys to browse the gallery.
-The current source is shared with the preview. Changing source reacquires the
-device. Session and live controls can change the running host. The link ends
-when the user unlinks or leaves SMALL. The lab returns to its native logo.
+| Controller gesture | Function |
+| --- | --- |
+| Turn the dial | Move focus or adjust a value |
+| Press the dial | Select or commit |
+| Press a soft key | Use the legend under the screen |
+| Hold a key | Send its long press after the configured threshold |
+| Press the fourth key | Go back, clear live peaks or undo an edit |
+| Hold the fourth key | Return to the active mode through the host |
 
 The local-only `/api/v1/small/keylab` WebSocket owns the lifetime of the
 adapter and reports connection status. The Rust adapter handles the v1
 capability exchange, ordered gestures, RGB soft keys and dirty LCD pages
 on loopback port 47861. Use only a trusted local emulator or the lab's
-SMALL MIDI bridge. The 128 x 64 mono output is independent of the preview
-size and palette. Only the bridge opens the physical MIDI ports.
+SMALL MIDI bridge. The KeyLab uses 128 × 64 monochrome output. Only the bridge opens the physical MIDI ports.
 See the lab's `docs/small-link.md` for the wire format and cross-project test.
 
 ### Connecting plugin parameters
 
-Launch the matched Desktop and 0.0.14 bridge with **Start SMALL.cmd**.
-Select **Session** and **Link KeyLab**. The link stays open when navigating
-to PLAY. **Unlink KeyLab** ends the session. The bridge automatically uses
+Choose **Session** and enable **SMALL output**. The bridge automatically uses
 the installed `org.rackforge.arturia-keylab-essential-mk3` controller map
 for each instrument or Rack slot. The first eight knob and fader positions
 use CC 96–103 and 105–112. The package reserves the ninth pair for master
@@ -65,10 +62,9 @@ The Components gallery never requests auxiliary controls.
 
 ## Components
 
-Select **Components** in the preview to try a private instrument defined in
+Select **Components** as the display source to try a private instrument defined in
 [gallery.json](../../crates/rackforge-surface-runtime/src/small/gallery.json).
-This menu runs entirely inside the local preview. Its commands never reach
-the host, audio engine or a controller. **Pulse** steps through sample output
+The gallery uses private example values and keeps the live session unchanged. **Pulse** steps through sample output
 levels. Press **Back** in Studio to open the example browser. Turn the encoder
 to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the
@@ -404,8 +400,7 @@ key's RGB light independently of the LCD format.
 | `Rgb565Be` | Row-major, high byte first | 16,384 |
 | `MonoPages` | Horizontal runs of 8-pixel vertical pages, top bit at bit 0 | 1,024 |
 
-Unused bits in the last monochrome page are zero. The preview expands the
-received pixels one for one and uses CSS for magnification. Text descriptions
+Unused bits in the last monochrome page are zero. Text descriptions
 and button availability accompany the pixels for accessibility.
 
 ## Scope and extension points
@@ -423,7 +418,7 @@ status components. Empty collections and other pages retain a two-line fallback.
 Labels use uppercase Latin text with selected accent substitutions. The
 password wheel preserves case. Unsupported glyphs display a question mark.
 
-The local Desktop router exposes `/api/v1/small` for this preview. GET takes
+The local Desktop router exposes `/api/v1/small` for local diagnostics. GET takes
 `width`, `height`, `format` (rgb888, rgb565 or mono) and an optional `known`
 revision. An unchanged GET with the current revision returns HTTP 204.
 POST accepts one JSON gesture and returns a frame. The optional query
@@ -433,7 +428,7 @@ or master effects. They are mutually exclusive. The client serializes
 requests and drops queued gestures after a failed exchange to prevent replay.
 The router keeps one latest preview frame. Remote Web clients have no route.
 
-The preview leaves `little@1`, plugin ABIs and the hardware drivers intact.
+The output leaves `little@1`, plugin ABIs and the hardware drivers intact.
 A physical controller still needs a transport and firmware support for its
 display geometry, pixel order, refresh limits and input events.
 

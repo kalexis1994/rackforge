@@ -90,8 +90,7 @@ import {
 import { FirstRunScreen } from "./FirstRunScreen";
 import { BootCurtain } from "./components/BootCurtain";
 import { LivePage, type PerformanceGraphWorkspace } from "./LivePage";
-import { KeyLabProvider } from "./small/KeyLabLink";
-import { SmallPage } from "./small/SmallPage";
+import { useSmallOutput } from "./small/useSmallOutput";
 import { TouchControllerPage } from "./TouchControllerPage";
 import {
   controllerPresentationTransition,
@@ -408,6 +407,7 @@ function RackForgeApp() {
     navigate,
   });
   const vstHost = isVstHost();
+  const smallOutput = useSmallOutput(isDesktopHost() && !vstHost);
   // The web builds open onto whatever the engine and the catalogue say, as
   // they arrive; the desktop shows its own startup before its window has an
   // interface at all, and a plugin host has no start of its own.
@@ -608,7 +608,7 @@ function RackForgeApp() {
             where it really is a route. */}
         <NavigationLinks
           items={(vstHost ? vstNavItems : navItems).filter(
-            (item) => (item.path !== "/small" || isDesktopHost()) && !(dockableController && item.path === "/controller"),
+            (item) => !(dockableController && item.path === "/controller"),
           )}
           onPlayRequest={requestPlayNavigation}
           scrollCues
@@ -643,9 +643,7 @@ function RackForgeApp() {
             isLiveSurface ? " live-host-page" : ""
           }`}
         >
-          <KeyLabProvider>
           <Routes>
-            {isDesktopHost() && <Route path="/small" element={<SmallPage />} />}
             <Route path="/" element={<Navigate to="/play" replace />} />
             <Route
               path="/live"
@@ -707,6 +705,7 @@ function RackForgeApp() {
               path="/settings"
               element={vstHost ? <Navigate to="/plugins" replace /> : settingsBootstrap ? (
                 <SettingsPage
+                  smallOutput={smallOutput}
                   initial={settingsBootstrap}
                   onConfigChange={(config) => setSettingsBootstrap((current) =>
                     current ? { ...current, config } : current
@@ -722,7 +721,6 @@ function RackForgeApp() {
             <Route path="/about" element={<AboutPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
-          </KeyLabProvider>
         </div>
         {showControllerDock ? (
           <div className="global-controller-dock">

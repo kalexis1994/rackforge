@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { PanelTop } from "lucide-react";
-import { KeyLabLink } from "./KeyLabLink";
+import { KeyLabLink, useKeyLab } from "./KeyLabLink";
 import { SmallDisplay } from "./SmallDisplay";
 import { SmallEncoder } from "./SmallEncoder";
 import { SmallKeys } from "./SmallKeys";
@@ -45,7 +45,7 @@ function DisplaySize({ size, onChange }: { size: Size; onChange: (size: Size) =>
 }
 
 export function SmallPage() {
-  const [source, setSource] = useState<SmallSource>("Session");
+  const { source, setSource } = useKeyLab();
   const gallery = source === "Components";
   const mixer = source === "Live mixer";
   const clips = source === "Live clips";
@@ -85,7 +85,7 @@ export function SmallPage() {
           </div>
         </div>
         <div className="small-size">
-          <KeyLabLink source={source} />
+          <KeyLabLink />
           <DisplaySize size={size} onChange={setSize} />
           <label>Output
             <select value={format} onChange={event => setFormat(event.target.value as PixelFormat)}>

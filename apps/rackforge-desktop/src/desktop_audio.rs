@@ -1219,6 +1219,9 @@ impl DesktopAudio {
             control_layers: Default::default(),
             host_buttons: Vec::new(),
             held_controls: Vec::new(),
+            small_controls_source: stable_midi_source_key_from_id(
+                &super::small_controls::source().id,
+            ),
             velocity_curve: preferences.velocity_curve.sanitised(),
             velocity_curves: compile_velocity_curves(&preferences.velocity_curves),
             last_strike: Arc::clone(&last_strike),
@@ -1613,9 +1616,14 @@ impl DesktopAudio {
     pub fn replace_parameter_links(
         &self,
         table: rackforge_core::parameter_link::ParameterLinkTable,
+        rack_links: Vec<CompiledParameterLink>,
     ) -> Result<()> {
         let (reply, receiver) = mpsc::sync_channel(1);
-        self.send_command(AudioCommand::ReplaceParameterLinks { table, reply })?;
+        self.send_command(AudioCommand::ReplaceParameterLinks {
+            table,
+            rack_links,
+            reply,
+        })?;
         receive_control_response(receiver, "replace parameter links")
     }
 
@@ -1946,6 +1954,7 @@ enum AudioCommand {
     /// The links and the Fn buttons that choose between their layers.
     ReplaceParameterLinks {
         table: rackforge_core::parameter_link::ParameterLinkTable,
+        rack_links: Vec<CompiledParameterLink>,
         reply: SyncSender<Result<(), String>>,
     },
     InjectMidi(MidiPacket),
@@ -2369,6 +2378,7 @@ struct AudioProcessor {
     /// Controllers' controls that never play, on their ports: the links read
     /// them, and no instrument or sequencer hears them.
     held_controls: Vec<(MidiSourceKey, rackforge_session_api::HeldControl)>,
+    small_controls_source: MidiSourceKey,
     /// The reading for a device with none of its own.
     velocity_curve: VelocityCurve,
     /// And the readings that belong to a particular keybed. A handful of
@@ -2507,11 +2517,14 @@ impl AudioProcessor {
                 );
             }
             let ingress = packet.ingress_at(frame);
-            self.recorder.record_event(
-                self.recorder.frames_written() + u64::from(frame),
-                packet.length,
-                packet.data,
-            );
+            let link_only = source == self.small_controls_source;
+            if !link_only {
+                self.recorder.record_event(
+                    self.recorder.frames_written() + u64::from(frame),
+                    packet.length,
+                    packet.data,
+                );
+            }
             let active_voice = self.active_voice;
             let mut consume = false;
             // A controller's Fn button opens its Fn layer, and does nothing
@@ -2538,10 +2551,11 @@ impl AudioProcessor {
             }
             // A control its controller keeps from the instruments: the links
             // read it, and nothing plays or records it.
-            let held = rackforge_core::parameter_link::ParameterLinkTable::holds_back(
-                &self.held_controls,
-                ingress,
-            );
+            let held = link_only
+                || rackforge_core::parameter_link::ParameterLinkTable::holds_back(
+                    &self.held_controls,
+                    ingress,
+                );
             if let Some(rack) = self.rack.as_mut() {
                 // The Rack's Slots take it through their own stages, and the
                 // links to their parameters; conducting still comes first.
@@ -3174,13 +3188,20 @@ impl AudioProcessor {
                     }
                     let _ = reply.try_send(result);
                 }
-                AudioCommand::ReplaceParameterLinks { table, reply } => {
+                AudioCommand::ReplaceParameterLinks {
+                    table,
+                    rack_links,
+                    reply,
+                } => {
                     let mut links = table.links;
                     rackforge_core::parameter_link::carry_link_state(
                         &mut links,
                         &self.parameter_links,
                     );
                     self.parameter_links = links;
+                    if let Some(rack) = self.rack.as_mut() {
+                        rack.0.set_parameter_links(rack_links);
+                    }
                     self.control_layers.replace(table.modifiers);
                     self.host_buttons = table.host_buttons;
                     self.held_controls = table.held;

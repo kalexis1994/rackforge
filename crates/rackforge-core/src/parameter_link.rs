@@ -1363,7 +1363,7 @@ fn quantize(value: f64, origin: f64, step: f64) -> f64 {
 
 /// Where a parameter's value sits over its range, 0..=1: the inverse of
 /// [`map_parameter_value`], on the same taper.
-fn normalize_parameter_value(kind: &ParameterKind, value: f64) -> f64 {
+pub fn normalize_parameter_value(kind: &ParameterKind, value: f64) -> f64 {
     let position = match kind {
         ParameterKind::Float {
             minimum,

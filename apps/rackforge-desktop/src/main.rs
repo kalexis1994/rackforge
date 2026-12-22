@@ -17,6 +17,9 @@ mod setup;
 mod shutdown;
 #[cfg(desktop_host)]
 mod single_instance;
+#[cfg(desktop_host)]
+mod small_controls;
+mod small_live;
 mod small_patterns;
 mod startup;
 #[cfg(desktop_host)]
@@ -235,7 +238,7 @@ fn compile_desktop_parameter_links(
                     format!("MIDI Link {} targets inactive plugin {plugin_id}", link.id)
                 })?;
             CompiledParameterLink::new(
-                link.clone(),
+                small_controls::configure_link(link.clone()),
                 desktop_audio::stable_midi_source_key_from_id(&link.source.source_id),
                 plugin.runtime.parameters(),
             )
@@ -319,6 +322,10 @@ fn compile_desktop_parameter_links(
                 })?,
             );
         }
+    }
+    let small = small_controls::KeyLabBindings::new(controller_maps, links);
+    for plugin in plugins {
+        compiled.extend(small.compile(&plugin.plugin_id, &plugin.instance_id, plugin.runtime.parameters()));
     }
     for link in &mut compiled {
         link.set_takeover(takeover);
@@ -545,9 +552,13 @@ struct DesktopApp {
     #[cfg(desktop_host)]
     small_feedback: Option<ControlFeedback>,
     #[cfg(desktop_host)]
+    small_controls_seen: Option<Instant>,
+    #[cfg(desktop_host)]
     clip_launcher: rackforge_surface_runtime::small::ClipLauncher,
     #[cfg(desktop_host)]
     live_mixer: std::cell::RefCell<Option<live_mixer::LiveMixer>>,
+    #[cfg(desktop_host)]
+    staged_slots: std::cell::RefCell<Vec<(String, &'static LoadedPlugin)>>,
     /// The last parameter touch the header showed.
     #[cfg(desktop_host)]
     parameter_touch_seen: u64,
@@ -943,14 +954,17 @@ impl DesktopApp {
         #[cfg(desktop_host)]
         if let Some(audio) = &audio {
             sync_desktop_audio(audio, &session, &menu)?;
-            audio.replace_parameter_links(compile_desktop_parameter_links(
-                &restored_parameter_links,
-                &plugins,
-                &performance_repository,
-                &controller_semantic_profiles,
-                &controller_maps,
-                controller_takeover,
-            )?)?;
+            audio.replace_parameter_links(
+                compile_desktop_parameter_links(
+                    &restored_parameter_links,
+                    &plugins,
+                    &performance_repository,
+                    &controller_semantic_profiles,
+                    &controller_maps,
+                    controller_takeover,
+                )?,
+                Vec::new(),
+            )?;
             let active = session
                 .read()
                 .expect("session lock poisoned")
@@ -1022,10 +1036,14 @@ impl DesktopApp {
             #[cfg(desktop_host)]
             small_feedback: None,
             #[cfg(desktop_host)]
+            small_controls_seen: None,
+            #[cfg(desktop_host)]
             clip_launcher: Default::default(),
             small_patterns: Default::default(),
             #[cfg(desktop_host)]
             live_mixer: Default::default(),
+            #[cfg(desktop_host)]
+            staged_slots: Default::default(),
             #[cfg(desktop_host)]
             parameter_touch_seen: rackforge_core::parameter_touch::PARAMETER_TOUCHES
                 .current_sequence(),
@@ -1288,6 +1306,8 @@ impl DesktopApp {
         self.audio = None;
         self.clip_launcher = Default::default();
         self.live_mixer.take();
+        #[cfg(desktop_host)]
+        self.staged_slots.take();
         self.audio_watchdog = None;
     }
 
@@ -2763,20 +2783,7 @@ impl DesktopApp {
                 else {
                     return;
                 };
-                let result = match parameter {
-                    RackForgeParameterValue::MasterLevel(level) => {
-                        self.set_master_level(level, None)
-                    }
-                    RackForgeParameterValue::MasterPan(pan) => self.set_master_pan(pan, None),
-                };
-                if let Err(error) = result {
-                    self.status = error;
-                    return;
-                }
-                self.show_controller_host_value(
-                    parameter.little_header(),
-                    ControlFeedback::master(parameter),
-                );
+                self.apply_controller_master_value(parameter);
             }
             // The header names the parameter the control actually moved,
             // once its link has run; the role's fixed label and the raw CC
@@ -2935,6 +2942,24 @@ impl DesktopApp {
     }
 
     #[cfg(desktop_host)]
+    fn apply_controller_master_value(&mut self, parameter: RackForgeParameterValue) {
+        let result = match parameter {
+            RackForgeParameterValue::MasterLevel(level) => {
+                self.set_master_level(level, None)
+            }
+            RackForgeParameterValue::MasterPan(pan) => self.set_master_pan(pan, None),
+        };
+        if let Err(error) = result {
+            self.status = error;
+            return;
+        }
+        self.show_controller_host_value(
+            parameter.little_header(),
+            ControlFeedback::master(parameter),
+        );
+    }
+
+    #[cfg(desktop_host)]
     fn show_controller_host_value(&mut self, header: String, feedback: ControlFeedback) {
         self.small_feedback = Some(feedback);
         let mut screen = self.menu.render();
@@ -2948,6 +2973,17 @@ impl DesktopApp {
     fn poll_web_control(&mut self) {
         while let Ok(call) = self.web_control.try_recv() {
             match call {
+                web::DesktopControlCall::SmallGestures {
+                    target,
+                    viewport,
+                    inputs,
+                    response,
+                } => {
+                    if !response.is_closed() {
+                        let screen = self.apply_small_gestures(target, viewport, &inputs);
+                        let _ = response.send(screen);
+                    }
+                }
                 web::DesktopControlCall::SmallSurface {
                     target,
                     viewport,
@@ -2957,59 +2993,11 @@ impl DesktopApp {
                     if response.is_closed() {
                         continue;
                     }
-                    if target == web::SmallTarget::Effects {
-                        #[cfg(desktop_host)]
-                        if let Some(audio) = self.audio.as_mut() {
-                            let _ = response.send(audio.effects_screen(viewport, input));
-                            continue;
-                        }
-                        let offline =
-                            rackforge_surface_runtime::small::EffectsPanel::offline(viewport);
-                        let _ = response.send(offline);
-                        continue;
-                    }
-                    if target == web::SmallTarget::Patterns {
-                        let _ = response.send(self.pattern_screen(viewport, input));
-                        continue;
-                    }
-                    if target == web::SmallTarget::Clips {
-                        #[cfg(desktop_host)]
-                        let screen = live_clips::screen(
-                            self.audio.as_ref(),
-                            &mut self.clip_launcher,
-                            viewport,
-                            input,
-                        );
-                        #[cfg(not(desktop_host))]
-                        let screen = rackforge_surface_runtime::small::ClipLauncher::unavailable(
-                            viewport, "NO AUDIO",
-                        );
-                        let _ = response.send(screen);
-                        continue;
-                    }
-                    if target == web::SmallTarget::Mixer {
-                        #[cfg(desktop_host)]
-                        if let Some(mixer) = self.live_mixer.borrow_mut().as_mut() {
-                            let _ = response.send(mixer.screen(viewport, input));
-                            continue;
-                        }
-                        let offline = rackforge_surface_runtime::small::Mixer::offline(viewport);
-                        let _ = response.send(offline);
-                        continue;
-                    }
-                    if let Some(input) = input {
-                        self.apply_input(input);
-                    }
-                    let mut screen = self.menu.render_small_for(viewport);
-                    let now = Instant::now();
-                    if self.password_visible_until.is_none_or(|end| now >= end) {
-                        screen.mask_password_cursor();
-                    }
-                    #[cfg(desktop_host)]
-                    if self.controller_header_restore_at.is_some_and(|end| now < end) {
-                        screen.feedback.clone_from(&self.small_feedback);
-                    }
-                    let _ = response.send(screen);
+                    let _ = response.send(self.small_live_screen(target, viewport, input));
+                }
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallControls(messages) => {
+                    self.accept_small_controls(messages);
                 }
                 web::DesktopControlCall::Session { request, response } => {
                     let _ = response.send(self.handle_web_control(request));
@@ -3730,6 +3718,8 @@ impl DesktopApp {
                 identified: registered.identified,
             })
             .collect();
+        #[cfg(desktop_host)]
+        let controllers = self.with_small_controller(controllers);
         ControlResponse::ControllerMaps {
             controllers,
             maps: self.controller_maps.values().cloned().collect(),
@@ -4006,7 +3996,10 @@ impl DesktopApp {
             self.audio
                 .as_ref()
                 .ok_or_else(|| "Desktop audio is unavailable".to_owned())?
-                .replace_parameter_links(compiled)
+                .replace_parameter_links(
+                    compiled,
+                    self.rack_parameter_links(&links, &self.staged_slots.borrow()),
+                )
                 .map_err(|error| format!("Could not apply MIDI parameter links: {error:#}"))
         }
         #[cfg(not(desktop_host))]
@@ -4824,8 +4817,14 @@ impl DesktopApp {
                         .iter()
                         .cloned()
                         .collect::<BTreeSet<_>>();
-                    let sources =
+                    let mut sources =
                         approved_midi_source_statuses(self.audio_preferences.as_ref(), &present);
+                    if let Some(last) = self.small_controls_seen {
+                        sources.push(MidiSourceStatus {
+                            connected: last.elapsed() < Duration::from_secs(2),
+                            source: small_controls::source(),
+                        });
+                    }
                     ControlResponse::MidiSources { sources }
                 }
                 #[cfg(not(desktop_host))]
@@ -5755,6 +5754,8 @@ impl DesktopApp {
         match result {
             Ok(value) => {
                 self.live_state_dirty = Some(Instant::now());
+                #[cfg(desktop_host)]
+                self.show_small_parameter(instance_id.as_str(), parameter_index, value);
                 ControlResponse::PluginParameterSet {
                     instance_id: instance_id.clone(),
                     parameter_index,
@@ -6198,12 +6199,30 @@ impl DesktopApp {
                 2,
             )
             .map_err(|error| format!("{} cannot be built: {error:#}", rack.name))?;
-            engine.set_parameter_links(self.rack_parameter_links(&engine));
+            // Retain only slot identities and schemas. MIDI Learn can then
+            // refresh links off the audio thread without reloading the Rack.
+            let staged_slots: Vec<_> = specs
+                .iter()
+                .filter_map(|spec| {
+                    Some((
+                        spec.slot_id.clone(),
+                        engine.link_target_plugin(&spec.slot_id)?,
+                    ))
+                })
+                .collect();
+            let links = self
+                .session
+                .read()
+                .expect("session lock poisoned")
+                .parameter_links
+                .clone();
+            engine.set_parameter_links(self.rack_parameter_links(&links, &staged_slots));
             let slots = engine.slot_count();
             let mixer = live_mixer::LiveMixer::attach(&mut engine, rack, audio.sample_rate());
             audio
                 .set_rack(Some(engine))
                 .map_err(|error| format!("{} cannot be put on stage: {error:#}", rack.name))?;
+            self.staged_slots.replace(staged_slots);
             self.live_mixer.replace(mixer);
             println!("LIVE_RACK_ON_STAGE rack={} slots={slots}", rack.id);
         }
@@ -6217,41 +6236,60 @@ impl DesktopApp {
     #[cfg(desktop_host)]
     fn rack_parameter_links(
         &self,
-        rack: &rackforge_core::rack_voice::RackEngine<'static>,
+        links: &[ParameterLink],
+        slots: &[(String, &'static LoadedPlugin)],
     ) -> Vec<CompiledParameterLink> {
-        let links = self
-            .session
-            .read()
-            .expect("session lock poisoned")
-            .parameter_links
-            .clone();
+        if slots.is_empty() {
+            return Vec::new();
+        }
         let approved: Vec<String> = self
             .audio_preferences
             .as_ref()
             .map(|preferences| preferences.midi_inputs.clone())
             .unwrap_or_default();
-        links
-            .into_iter()
+        let small = small_controls::source();
+        let mut compiled_links: Vec<_> = links
+            .iter()
             .filter_map(|link| {
-                let plugin = rack.link_target_plugin(&link.instance_id)?;
-                let source_key = approved.iter().find_map(|name| {
-                    let descriptor = desktop_audio::midi_source_descriptor(name).ok()?;
-                    (descriptor.id == link.source.source_id)
-                        .then(|| desktop_audio::stable_midi_source_key_from_id(&descriptor.id))
+                let (_, plugin) = slots.iter().find(|(slot, _)| {
+                    rackforge_core::rack_graph::voice_matches_link_target(slot, &link.instance_id)
                 })?;
-                let mut compiled =
-                    CompiledParameterLink::new(link.clone(), source_key, plugin.parameters())
-                        .map_err(|error| {
-                            eprintln!(
-                                "PARAMETER_LINK_PENDING link={} instance={} reason={error:#}",
-                                link.id, link.instance_id
-                            );
-                        })
-                        .ok()?;
+                let source_id = &link.source.source_id;
+                if *source_id != small.id
+                    && !approved.iter().any(|name| {
+                        desktop_audio::midi_source_descriptor(name)
+                            .is_ok_and(|port| port.id == *source_id)
+                    })
+                {
+                    return None;
+                }
+                let source_key = desktop_audio::stable_midi_source_key_from_id(source_id);
+                let mut compiled = CompiledParameterLink::new(
+                    small_controls::configure_link(link.clone()),
+                    source_key,
+                    plugin.parameters(),
+                )
+                .map_err(|error| {
+                    eprintln!(
+                        "PARAMETER_LINK_PENDING link={} instance={} reason={error:#}",
+                        link.id, link.instance_id
+                    );
+                })
+                .ok()?;
                 compiled.set_takeover(self.controller_takeover);
                 Some(compiled)
             })
-            .collect()
+            .collect();
+        let bindings = small_controls::KeyLabBindings::new(&self.controller_maps, links);
+        for (slot, plugin) in slots {
+            let id = slot.rsplit('/').next().unwrap_or(slot);
+            let mut mapped = bindings.compile(&plugin.manifest().id, id, plugin.parameters());
+            for link in &mut mapped {
+                link.set_takeover(self.controller_takeover);
+            }
+            compiled_links.extend(mapped);
+        }
+        compiled_links
     }
 
     /// Takes the Rack off the stage; the active voice plays again.
@@ -6265,6 +6303,8 @@ impl DesktopApp {
         }
         #[cfg(desktop_host)]
         self.live_mixer.take();
+        #[cfg(desktop_host)]
+        self.staged_slots.take();
     }
 
     /// The Rack LIVE names, built again: after its definition changed, or

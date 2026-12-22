@@ -172,6 +172,14 @@ pub enum SmallTarget {
 }
 
 pub enum DesktopControlCall {
+    #[cfg(desktop_host)]
+    SmallControls(Vec<[u8; 3]>),
+    SmallGestures {
+        target: SmallTarget,
+        viewport: rackforge_surface_runtime::small::Viewport,
+        inputs: Vec<rackforge_surface_runtime::Input>,
+        response: tokio::sync::oneshot::Sender<rackforge_surface_runtime::small::SmallScreen>,
+    },
     SmallSurface {
         target: SmallTarget,
         viewport: rackforge_surface_runtime::small::Viewport,

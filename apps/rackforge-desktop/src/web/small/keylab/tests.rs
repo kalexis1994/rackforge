@@ -103,6 +103,41 @@ async fn small_arm_roundtrip() -> Result<()> {
     Ok(())
 }
 
+#[cfg(desktop_host)]
+#[tokio::test]
+async fn small_controls_use_a_separate_negotiated_poll() -> Result<()> {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+    };
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+    let address = listener.local_addr()?;
+    let peer = tokio::spawn(async move {
+        let (mut connection, _) = listener.accept().await.unwrap();
+        let mut request = [0; 6];
+        connection.read_exact(&mut request).await.unwrap();
+        assert_eq!(&request, b"RF\x01\x01\0\0");
+        connection
+            .write_all(b"RF\x01\x02\x07\0\x80\x40\x01\x04\x01\x0f\x01")
+            .await
+            .unwrap();
+        connection.read_exact(&mut request).await.unwrap();
+        assert_eq!(&request, b"RF\x01\x40\0\0");
+        connection
+            .write_all(b"RF\x01\x41\x06\0\0\x3c\0\x0c\x7f\0")
+            .await
+            .unwrap();
+    });
+    let mut terminal = Terminal::acquire(TcpStream::connect(address).await?).await?;
+    assert!(terminal.controls);
+    assert_eq!(
+        terminal.read_controls().await?,
+        [[0xb0, 105, 60], [0xb0, 96, 127]]
+    );
+    peer.await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn small_session_uses_only_dirty_pages_and_stops_on_stale_ack() -> Result<()> {
     use crate::web::{DesktopControlCall, SmallTarget};

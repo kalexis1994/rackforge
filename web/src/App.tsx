@@ -90,6 +90,7 @@ import {
 import { FirstRunScreen } from "./FirstRunScreen";
 import { BootCurtain } from "./components/BootCurtain";
 import { LivePage, type PerformanceGraphWorkspace } from "./LivePage";
+import { KeyLabProvider } from "./small/KeyLabLink";
 import { SmallPage } from "./small/SmallPage";
 import { TouchControllerPage } from "./TouchControllerPage";
 import {
@@ -642,6 +643,7 @@ function RackForgeApp() {
             isLiveSurface ? " live-host-page" : ""
           }`}
         >
+          <KeyLabProvider>
           <Routes>
             {isDesktopHost() && <Route path="/small" element={<SmallPage />} />}
             <Route path="/" element={<Navigate to="/play" replace />} />
@@ -720,6 +722,7 @@ function RackForgeApp() {
             <Route path="/about" element={<AboutPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
+          </KeyLabProvider>
         </div>
         {showControllerDock ? (
           <div className="global-controller-dock">

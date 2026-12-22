@@ -33,10 +33,35 @@ when the user unlinks or leaves SMALL. The lab returns to its native logo.
 The local-only `/api/v1/small/keylab` WebSocket owns the lifetime of the
 adapter and reports connection status. The Rust adapter handles the v1
 capability exchange, ordered gestures, RGB soft keys and dirty LCD pages
-on loopback port 47861. Use it only with a trusted local emulator. The
-128 x 64 mono output is independent of the preview size and palette. This
-transport does not modify the physical KeyLab driver or send USB messages.
+on loopback port 47861. Use only a trusted local emulator or the lab's
+SMALL MIDI bridge. The 128 x 64 mono output is independent of the preview
+size and palette. Only the bridge opens the physical MIDI ports.
 See the lab's `docs/small-link.md` for the wire format and cross-project test.
+
+### Connecting plugin parameters
+
+Launch the matched Desktop and 0.0.14 bridge with **Start SMALL.cmd**.
+Select **Session** and **Link KeyLab**. The link stays open when navigating
+to PLAY. **Unlink KeyLab** ends the session. The bridge automatically uses
+the installed `org.rackforge.arturia-keylab-essential-mk3` controller map
+for each instrument or Rack slot. The first eight knob and fader positions
+use CC 96–103 and 105–112. The package reserves the ninth pair for master
+pan and level unless reassigned. The controller gallery stays isolated.
+
+The stable bridge source `rackforge.small.keylab` is separate from the
+physical MIDI port. Desktop projects the 61's existing main-port session
+links onto that source in memory, then fills remaining assignments from
+the controller map and finally the package's semantic roles. Turns use
+two's complement only on the bridge. This leaves the official program's
+absolute readings and the stored map intact. MIDI Learn is optional for
+new assignments. A navigation burst reaches Desktop in one call and only
+the final screen is sent back to the panel.
+
+The Rust adapter polls a negotiated bridge extension after each successful
+display exchange. One batch holds up to 21 unique controls. Only their
+validated addresses and values feed MIDI Learn and the parameter links.
+The dedicated source is excluded from raw recording and instrument MIDI.
+The Components gallery never requests auxiliary controls.
 
 ## Components
 
@@ -274,8 +299,10 @@ output omit that character. In Desktop Session the host masks it again after
 The header shows the current page, a section icon and a position or edit badge.
 When both names fit it also shows the parent section. Moving a linked control
 temporarily replaces the header without changing the body, selection or keys.
-Desktop uses the same 1.5 second deadline for SMALL and LITTLE. The master
-volume and pan report their positions directly.
+Desktop uses the same 1.5 second deadline for SMALL and LITTLE. Session,
+Live mixer, Live clips, Patterns and Master FX share the most recent touch.
+Modal dialogs and loaders retain their own headings. The master volume
+and pan report their positions directly.
 
 The bar shows the current position as a square and a pending pickup point as
 a T-shaped mark. The arrow indicates which way to move when both readings fit.

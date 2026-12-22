@@ -183,6 +183,17 @@ async fn resolve(
     viewport: Viewport,
     input: Option<Input>,
 ) -> Result<rackforge_surface_runtime::small::SmallScreen, StatusCode> {
+    resolve_batch(state, cache, source, viewport, input.as_slice()).await
+}
+
+/// One trip to the application thread for the entire encoder burst.
+async fn resolve_batch(
+    state: &WebState,
+    cache: &Cache,
+    source: Source,
+    viewport: Viewport,
+    inputs: &[Input],
+) -> Result<rackforge_surface_runtime::small::SmallScreen, StatusCode> {
     let target = match source {
         Source::Components => {
             let mut slot = cache
@@ -191,7 +202,7 @@ async fn resolve(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             let gallery = slot.get_or_insert_with(ComponentGallery::default);
             gallery.advance_to(cache.animation_start.get_or_init(Instant::now).elapsed());
-            if let Some(input) = input {
+            for &input in inputs {
                 gallery.apply_input(input);
             }
             return Ok(gallery.screen(viewport));
@@ -203,14 +214,24 @@ async fn resolve(
         Source::Clips => SmallTarget::Clips,
     };
     let (response, reply) = oneshot::channel();
-    state
-        .control
-        .send(DesktopControlCall::SmallSurface {
+    let call = if inputs.len() > 1 {
+        DesktopControlCall::SmallGestures {
             target,
             viewport,
-            input,
+            inputs: inputs.to_vec(),
             response,
-        })
+        }
+    } else {
+        DesktopControlCall::SmallSurface {
+            target,
+            viewport,
+            input: inputs.first().copied(),
+            response,
+        }
+    };
+    state
+        .control
+        .send(call)
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     tokio::time::timeout(super::DESKTOP_CONTROL_TIMEOUT, reply)
         .await

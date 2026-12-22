@@ -14,6 +14,9 @@ const CAPABILITIES: u8 = 2;
 const PRESENT: u8 = 3;
 const POLL: u8 = 4;
 const ACK: u8 = 5;
+const READ_CONTROLS: u8 = 0x40;
+const CONTROL_CHANGES: u8 = 0x41;
+const CONTROL_COUNT: usize = 21;
 const PAGE: usize = 128;
 const MAX_EVENTS: usize = 32;
 
@@ -24,6 +27,7 @@ pub(super) struct Terminal {
     lights: [u8; 12],
     pub(super) viewport: Viewport,
     pub(super) fps: u8,
+    pub(super) controls: bool,
 }
 
 impl Terminal {
@@ -31,17 +35,27 @@ impl Terminal {
         stream.set_nodelay(true)?;
         let caps = request(&mut stream, HELLO, &[], CAPABILITIES).await?;
         ensure!(
-            caps.len() == 6 && caps[..5] == [128, 64, 1, 4, 1] && caps[5] > 0,
+            (caps.len() == 6 || (caps.len() == 7 && caps[6] == 1))
+                && caps[..5] == [128, 64, 1, 4, 1]
+                && caps[5] > 0,
             "Incompatible KeyLab capabilities"
         );
         Ok(Self {
             stream,
             viewport: Viewport::KEYLAB,
+            controls: caps.len() == 7,
             fps: caps[5].min(30),
             sequence: 0,
             previous: None,
             lights: [0; 12],
         })
+    }
+
+    #[cfg(desktop_host)]
+    pub(super) async fn read_controls(&mut self) -> Result<Vec<[u8; 3]>> {
+        ensure!(self.controls, "Bridge does not support auxiliary controls");
+        let changes = request(&mut self.stream, READ_CONTROLS, &[], CONTROL_CHANGES).await?;
+        crate::small_controls::decode_changes(&changes)
     }
 
     /// Only one outstanding frame. Any failure drops this session and its
@@ -134,8 +148,13 @@ async fn request(stream: &mut TcpStream, kind: u8, body: &[u8], expected: u8) ->
     let mut header = [0; 6];
     stream.read_exact(&mut header).await?;
     let length = u16::from_le_bytes([header[4], header[5]]) as usize;
+    let limit = if expected == CONTROL_CHANGES {
+        CONTROL_COUNT * 3
+    } else {
+        4 + MAX_EVENTS
+    };
     ensure!(
-        header[..4] == [b'R', b'F', 1, expected] && length <= 4 + MAX_EVENTS,
+        header[..4] == [b'R', b'F', 1, expected] && length <= limit,
         "Unexpected KeyLab response"
     );
     let mut reply = vec![0; length];

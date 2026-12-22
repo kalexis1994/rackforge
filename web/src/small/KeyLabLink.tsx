@@ -1,10 +1,29 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { Cable } from "lucide-react";
 import type { SmallSource } from "./useSmallSurface";
 
 type LinkStatus = "waiting" | "linked";
 
-export function KeyLabLink({ source }: { source: SmallSource }) {
+interface KeyLabSession {
+  source: SmallSource;
+  setSource: (source: SmallSource) => void;
+  enabled: boolean;
+  status: LinkStatus;
+  toggle: () => void;
+}
+
+const Session = createContext<KeyLabSession | null>(null);
+
+export function useKeyLab() {
+  const session = useContext(Session);
+  if (!session) throw new Error("Missing KeyLab provider");
+  return session;
+}
+
+// MIDI Learn runs on the plugin page. Keep the selected surface linked
+// across route changes until the user unlinks it or closes the workspace.
+export function KeyLabProvider({ children }: { children: ReactNode }) {
+  const [source, setSource] = useState<SmallSource>("Session");
   const [enabled, setEnabled] = useState(false);
   const [status, setStatus] = useState<LinkStatus>("waiting");
 
@@ -35,19 +54,29 @@ export function KeyLabLink({ source }: { source: SmallSource }) {
     };
   }, [enabled, source]);
 
+  const toggle = () => {
+    setStatus("waiting");
+    setEnabled(current => !current);
+  };
+  return <Session.Provider value={{ source, setSource, enabled, status, toggle }}>
+    {children}
+  </Session.Provider>;
+}
+
+export function KeyLabLink() {
+  const { enabled, status, toggle } = useKeyLab();
   return <div className="small-keylab">
     <button type="button" aria-pressed={enabled}
-      title="Send the selected SMALL view to Custom Rust in the KeyLab emulator"
+      title="Keep this SMALL view connected while using other pages, including MIDI Learn"
       onClick={event => {
-        setStatus("waiting");
-        setEnabled(!enabled);
+        toggle();
         if (event.detail > 0) event.currentTarget.blur();
       }}>
       <Cable size={15} aria-hidden />
       {enabled ? "Unlink KeyLab" : "Link KeyLab"}
     </button>
     {enabled && <span role="status" data-connected={status === "linked"}>
-      {status === "linked" ? "Emulator linked · 128 × 64" : "Waiting for Custom Rust…"}
+      {status === "linked" ? "KeyLab linked · 128 × 64" : "Waiting for KeyLab…"}
     </span>}
   </div>;
 }

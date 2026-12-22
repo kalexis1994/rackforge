@@ -4,7 +4,7 @@ mod protocol;
 #[cfg(test)]
 mod tests;
 
-use super::{Cache, Source, WebState, resolve};
+use super::{Cache, Source, WebState, resolve_batch};
 use anyhow::{Result, anyhow};
 use axum::{
     Extension,
@@ -103,23 +103,20 @@ async fn drive(
     loop {
         interval.tick().await;
         inputs = timeout(DEADLINE, async {
-            // Preserve gesture order, but send only the newest resulting image.
-            let mut latest = None;
-            for input in inputs {
-                latest = Some(
-                    resolve(state, cache, source, terminal.viewport, Some(input))
-                        .await
-                        .map_err(|status| anyhow!("{status}"))?,
-                );
-            }
-            let mut screen = match latest {
-                Some(screen) => screen,
-                None => resolve(state, cache, source, terminal.viewport, None)
-                    .await
-                    .map_err(|status| anyhow!("{status}"))?,
-            };
+            let mut screen = resolve_batch(state, cache, source, terminal.viewport, &inputs)
+                .await
+                .map_err(|status| anyhow!("{status}"))?;
             screen.set_animation_time(cache.animation_start.get_or_init(Instant::now).elapsed());
-            terminal.sync(screen).await
+            let gestures = terminal.sync(screen).await?;
+            #[cfg(desktop_host)]
+            if terminal.controls && !matches!(source, Source::Components) {
+                let messages = terminal.read_controls().await?;
+                state
+                    .control
+                    .send(super::DesktopControlCall::SmallControls(messages))
+                    .map_err(|_| anyhow!("Desktop control channel closed"))?;
+            }
+            Ok::<_, anyhow::Error>(gestures)
         })
         .await??;
     }

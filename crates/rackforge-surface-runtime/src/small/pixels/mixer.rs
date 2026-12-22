@@ -37,6 +37,16 @@ impl Canvas {
     }
 
     fn mixer_header(&mut self, bank: &MixerBank) {
+        if self.context_width < self.grid.width {
+            let current = bank.current();
+            let value = if bank.focus == Focus::Pan {
+                current.pan_label()
+            } else {
+                current.level_label()
+            };
+            self.section_context(&current.name, &value);
+            return;
+        }
         let current = bank.current();
         let width = self.grid.width;
         let height = self.grid.top;

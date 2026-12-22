@@ -432,9 +432,19 @@ output omit that character. In Desktop Session the host masks it again after
 
 ### Section and control headers
 
-The header shows the current page, a section icon and a position or edit badge.
-When both names fit it also shows the parent section. Moving a linked control
-temporarily replaces the header without changing the body, selection or keys.
+Desktop controller displays share one header row. The left 42% shows the
+section and position, or the RackForge logo on Home. Moving a linked control
+temporarily replaces only this context. The filled right side identifies
+what will play, independent of the page or the highlighted carousel item.
+Play shows the plugin and program or session preset with a fixed P. Live
+shows the current rack or song with a fixed L. Idle uses a dash. The
+component gallery reads the same status without forwarding its gestures.
+A long plugin name can use its short name. Overflowing text moves back and
+forth at 20 logical pixels per second with a 1.2 second pause at each end.
+The motion restarts when the sound changes. The body and soft keys keep
+their full layout. Standalone screens without session data keep the
+full-width section header.
+
 Desktop uses the same 1.5 second deadline for SMALL and LITTLE. Session,
 Live mixer, Live clips, Patterns and Master FX share the most recent touch.
 Modal dialogs and loaders retain their own headings. The master volume

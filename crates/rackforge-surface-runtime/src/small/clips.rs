@@ -223,6 +223,7 @@ impl ClipLauncher {
             viewport,
             title: "CLIPS".into(),
             section: Section::Play,
+            stage: None,
             feedback: None,
             keys,
             body: Body::Clips(Box::new(ClipFrame {
@@ -237,6 +238,7 @@ impl ClipLauncher {
             viewport,
             title: "CLIPS".into(),
             section: Section::Play,
+            stage: None,
             feedback: None,
             keys: [SoftKey::Unavailable; 4],
             body: Body::Message {

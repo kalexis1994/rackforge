@@ -22,6 +22,10 @@ impl Section {
 
 impl Canvas {
     pub(super) fn header(&mut self, title: &str, counter: &str) {
+        if self.context_width < self.grid.width {
+            self.section_context(title, counter);
+            return;
+        }
         let width = self.grid.width;
         let height = self.grid.top;
         let y = (height - 8) / 2;
@@ -82,7 +86,19 @@ impl Canvas {
     }
 
     pub(super) fn control_header(&mut self, feedback: &ControlFeedback) {
-        let width = self.grid.width;
+        let width = self.context_width;
+        if width < 64 {
+            let name = feedback
+                .name
+                .strip_prefix("MASTER ")
+                .unwrap_or(&feedback.name);
+            let has_bar = self.grid.top >= 13;
+            self.context_line(name, &feedback.value, if has_bar { 3 } else { 0 });
+            if has_bar {
+                self.travel_bar(feedback, width - 2, false);
+            }
+            return;
+        }
         let height = self.grid.top;
         self.ink = Role::Strip;
         self.fill(0, 0, width, height);
@@ -148,7 +164,15 @@ impl Canvas {
             .min(available.saturating_sub(3).max(1));
         self.ink = Role::Label;
         let name_columns = (value_end - left - count * 6 - 2) / 6;
-        self.text(left, y, &feedback.name, name_columns, 1);
+        let name = if width < self.grid.width && feedback.name.chars().count() > name_columns {
+            feedback
+                .name
+                .strip_prefix("MASTER ")
+                .unwrap_or(&feedback.name)
+        } else {
+            &feedback.name
+        };
+        self.text(left, y, name, name_columns, 1);
         self.ink = if feedback.pickup.is_some() {
             Role::Brand
         } else {
@@ -159,7 +183,7 @@ impl Canvas {
     }
 
     fn travel_bar(&mut self, feedback: &ControlFeedback, right: usize, compact: bool) {
-        let width = self.grid.width;
+        let width = self.context_width;
         let height = self.grid.top;
         let (start, end, row) = if compact {
             (right + 3, width - 3, height / 2)

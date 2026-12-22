@@ -163,6 +163,7 @@ fn display_positions_clamp_and_track_endpoints_in_both_palettes() {
         let screen = |position| {
             SmallScreen {
                 section: Default::default(),
+                stage: None,
                 feedback: None,
                 title: "Level".into(),
                 viewport: Viewport::KEYLAB,

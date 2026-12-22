@@ -2,6 +2,11 @@ use super::{Canvas, Role};
 use crate::small::Transport;
 impl Canvas {
     pub(super) fn transport_header(&mut self, clock: Transport) {
+        if self.context_width < self.grid.width {
+            let label = if clock.running { "RUN" } else { "STOP" };
+            self.section_context(label, &Transport::tempo_label(clock.tenths));
+            return;
+        }
         let width = self.grid.width;
         let height = self.grid.top;
         let y = (height - 8) / 2;

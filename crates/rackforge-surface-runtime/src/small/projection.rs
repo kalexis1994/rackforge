@@ -14,6 +14,7 @@ impl Menu {
             let screen = self.render();
             SmallScreen {
                 section: Default::default(),
+                stage: None,
                 feedback: None,
                 viewport,
                 title: screen

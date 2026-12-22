@@ -218,7 +218,9 @@ async fn resolve_batch(
             for &input in inputs {
                 gallery.apply_input(input);
             }
-            return Ok(gallery.screen(viewport));
+            let mut screen = gallery.screen(viewport);
+            screen.stage = state.display_sources.gallery_stage(viewport);
+            return Ok(screen);
         }
         Source::Session => SmallTarget::Session,
         Source::Effects => SmallTarget::Effects,

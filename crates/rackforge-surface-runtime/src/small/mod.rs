@@ -29,6 +29,7 @@ mod program;
 mod projection;
 mod rack;
 mod retained;
+mod stage;
 mod status;
 #[cfg(test)]
 mod status_tests;
@@ -59,6 +60,7 @@ pub use pattern::composer::CompositionFrame;
 pub use pattern::{PatternEditor, PatternFrame, PatternLens, PatternWorkspace};
 pub use play::{PlayCarousel, PlaySymbol};
 pub use retained::{Change, RetainedSurface};
+pub use stage::{StageHeader, StageStrip};
 pub use synthesis::{Envelope, Stage, Waveform};
 pub use velocity::VelocityHandle;
 pub use viewport::Viewport;
@@ -68,6 +70,7 @@ pub struct SmallScreen {
     pub viewport: Viewport,
     pub title: String,
     pub section: Section,
+    pub stage: Option<StageStrip>,
     pub feedback: Option<ControlFeedback>,
     pub body: Body,
     pub keys: [SoftKey; 4],
@@ -142,6 +145,7 @@ impl Viewport {
         let rows = (first..total.min(first + capacity)).map(row).collect();
         Some(SmallScreen {
             section: Default::default(),
+            stage: None,
             feedback: None,
             viewport: self,
             title: title.into(),
@@ -179,6 +183,14 @@ impl Viewport {
 
 impl SmallScreen {
     pub fn description(&self) -> String {
+        let content = self.page_description();
+        match &self.stage {
+            Some(stage) => format!("{}  {content}", stage.source.description()),
+            None => content,
+        }
+    }
+
+    fn page_description(&self) -> String {
         let body = match &self.body {
             Body::Play(carousel) => carousel.description(),
             Body::Home(item) => format!(

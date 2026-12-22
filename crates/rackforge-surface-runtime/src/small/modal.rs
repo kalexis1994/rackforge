@@ -71,6 +71,7 @@ impl Modal {
             viewport,
             title: title.to_owned(),
             section: Default::default(),
+            stage: None,
             feedback: None,
             body: Body::Modal(self),
             keys,

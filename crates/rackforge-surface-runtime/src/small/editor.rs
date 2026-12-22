@@ -113,6 +113,7 @@ impl Menu {
             viewport,
             title: title.into(),
             section: Default::default(),
+            stage: None,
             feedback: None,
             keys,
             body: Body::Text(field),

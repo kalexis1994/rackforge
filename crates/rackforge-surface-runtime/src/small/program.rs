@@ -108,6 +108,7 @@ impl Menu {
             }
             return Some(SmallScreen {
                 section: Default::default(),
+                stage: None,
                 feedback: None,
                 title: page.label.clone(),
                 viewport,

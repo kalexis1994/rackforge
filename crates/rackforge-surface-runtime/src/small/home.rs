@@ -31,6 +31,7 @@ impl Viewport {
             viewport: self,
             title: "RACKFORGE".into(),
             section: super::Section::Home,
+            stage: None,
             feedback: None,
             body: Body::Home(*HomeItem::ALL.get(selected)?),
             keys: if self.stacked_home() {

@@ -101,6 +101,11 @@ impl Canvas {
     }
 
     fn composition_header(&mut self, frame: &CompositionFrame) {
+        if self.context_width < self.grid.width {
+            let (field, value) = &frame.fields[frame.focus];
+            self.section_context(field.label(), value);
+            return;
+        }
         let w = self.grid.width;
         let h = self.grid.top;
         let y = (h - 8) / 2;

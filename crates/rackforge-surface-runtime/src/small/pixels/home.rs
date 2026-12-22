@@ -133,6 +133,10 @@ impl Canvas {
     }
 
     fn home_header(&mut self, label: &str, selected: HomeItem) {
+        if self.context_width < self.grid.width {
+            self.section_context(label, "");
+            return;
+        }
         let width = self.grid.width;
         let height = self.grid.top;
         let y = (height - 7) / 2;

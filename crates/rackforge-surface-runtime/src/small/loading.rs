@@ -27,6 +27,7 @@ impl Loading {
             viewport,
             title: title.into(),
             section: Default::default(),
+            stage: None,
             feedback: None,
             keys,
             body: Body::Loading(Self {

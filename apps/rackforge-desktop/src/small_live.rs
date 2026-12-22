@@ -1,9 +1,8 @@
-//! All live SMALL sources share one transient header. The component gallery
-//! is sandboxed and never calls this path.
+//! All connected SMALL sources share the confirmed session header.
 use super::{DesktopApp, web::SmallTarget};
 use rackforge_surface_runtime::{
     Input,
-    small::{SmallScreen, Viewport},
+    small::{SmallScreen, StageHeader, Viewport},
 };
 use std::time::Instant;
 
@@ -58,6 +57,37 @@ impl DesktopApp {
     }
 
     pub(super) fn small_live_screen(
+        &mut self,
+        target: SmallTarget,
+        viewport: Viewport,
+        input: Option<Input>,
+    ) -> SmallScreen {
+        let mut screen = self.small_content(target, viewport, input);
+        screen.stage = Some(
+            self.web_servers
+                .controller_stage(self.small_stage(), viewport),
+        );
+        screen
+    }
+
+    pub(super) fn small_stage(&self) -> StageHeader {
+        let session = self.session.read().expect("session lock poisoned");
+        let mut stage =
+            StageHeader::from_session(&session, self.performance_repository.library(), |id| {
+                self.plugins
+                    .iter()
+                    .find(|plugin| plugin.instance_id == id.as_str())
+                    .and_then(|plugin| plugin.selected_host_preset.as_deref())
+            });
+        if let StageHeader::Live { name } = &mut stage
+            && let Some(preview) = &self.previewed_rack_name
+        {
+            *name = Some(preview.clone());
+        }
+        stage
+    }
+
+    fn small_content(
         &mut self,
         target: SmallTarget,
         viewport: Viewport,

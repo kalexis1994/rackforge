@@ -130,6 +130,7 @@ impl Composer {
             section: Section::Play,
             viewport,
             keys,
+            stage: None,
             feedback: None,
             body: Body::Composition(CompositionFrame {
                 kind: self.kind,

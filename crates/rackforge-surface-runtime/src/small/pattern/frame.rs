@@ -161,6 +161,7 @@ impl PatternEditor {
         SmallScreen {
             viewport,
             section: Section::Play,
+            stage: None,
             feedback: None,
             title: "PATTERN".into(),
             keys: if field.is_some() {

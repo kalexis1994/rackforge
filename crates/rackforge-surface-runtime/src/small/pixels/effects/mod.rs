@@ -35,6 +35,11 @@ impl Canvas {
     }
 
     fn effect_header(&mut self, frame: &EffectsFrame, fields: &[(&str, String)]) {
+        if self.context_width < self.grid.width {
+            let (name, value) = &fields[frame.selected];
+            self.section_context(name, value);
+            return;
+        }
         let width = self.grid.width;
         let height = self.grid.top;
         let y = (height - 7) / 2;

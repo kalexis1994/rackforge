@@ -165,6 +165,7 @@ struct DesktopPlugin {
     sound_summaries: Vec<SoundSummary>,
     sounds: Vec<PlaySound>,
     selected_sound_id: Option<String>,
+    selected_host_preset: Option<String>,
     /// Whether the live state saved for this plugin -- its last panel and
     /// the adjustments made since its program was chosen -- belongs to the
     /// program selected: true once the session's program was restored, or
@@ -576,6 +577,8 @@ struct DesktopApp {
     live_mixer: std::cell::RefCell<Option<live_mixer::LiveMixer>>,
     #[cfg(desktop_host)]
     staged_slots: std::cell::RefCell<Vec<(String, &'static LoadedPlugin)>>,
+    /// A preview changes the audible rack without committing a LIVE location.
+    previewed_rack_name: Option<String>,
     /// The last parameter touch the header showed.
     #[cfg(desktop_host)]
     parameter_touch_seen: u64,
@@ -1062,6 +1065,7 @@ impl DesktopApp {
             live_mixer: Default::default(),
             #[cfg(desktop_host)]
             staged_slots: Default::default(),
+            previewed_rack_name: None,
             #[cfg(desktop_host)]
             parameter_touch_seen: rackforge_core::parameter_touch::PARAMETER_TOUCHES
                 .current_sequence(),
@@ -1326,6 +1330,7 @@ impl DesktopApp {
         self.live_mixer.take();
         #[cfg(desktop_host)]
         self.staged_slots.take();
+        self.previewed_rack_name = None;
         self.audio_watchdog = None;
     }
 
@@ -3572,6 +3577,9 @@ impl DesktopApp {
                     plugin.banks = banks;
                     plugin.sound_summaries = sound_summaries;
                     plugin.sounds = sounds;
+                    if plugin.selected_sound_id != selected_sound_id {
+                        plugin.selected_host_preset = None;
+                    }
                     plugin.selected_sound_id = selected_sound_id;
                     let next_session_state = plugin_session_state(plugin);
                     let mut session = self.session.write().expect("session lock poisoned");
@@ -3696,6 +3704,9 @@ impl DesktopApp {
                 plugin.banks = banks;
                 plugin.sound_summaries = sound_summaries;
                 plugin.sounds = sounds;
+                if plugin.selected_sound_id != selected_sound_id {
+                    plugin.selected_host_preset = None;
+                }
                 plugin.selected_sound_id = selected_sound_id;
                 let next_session_state = plugin_session_state(plugin);
                 let mut session = self.session.write().expect("session lock poisoned");
@@ -5467,7 +5478,7 @@ impl DesktopApp {
         }
         let Some(plugin) = self
             .plugins
-            .iter()
+            .iter_mut()
             .find(|plugin| plugin.instance_id == instance_id.as_str())
         else {
             return self.preset_error(ControlErrorCode::NotFound, "plugin instance is missing");
@@ -5500,10 +5511,13 @@ impl DesktopApp {
         let plugin_id = plugin.plugin_id.clone();
         match self.state_store.save_preset(name, reference) {
             Ok(preset) => match self.state_store.list_presets(&plugin_id) {
-                Ok(presets) => ControlResponse::PluginPresetSaved {
-                    preset: Box::new(preset),
-                    presets,
-                },
+                Ok(presets) => {
+                    plugin.selected_host_preset = Some(preset.name.clone());
+                    ControlResponse::PluginPresetSaved {
+                        preset: Box::new(preset),
+                        presets,
+                    }
+                }
                 Err(error) => self.preset_error(ControlErrorCode::Internal, error),
             },
             Err(error) => self.preset_error(ControlErrorCode::InvalidRequest, error),
@@ -5590,6 +5604,7 @@ impl DesktopApp {
             self.plugins[index].sounds.clone(),
             preset.state.selected_sound_id.as_deref(),
         );
+        self.plugins[index].selected_host_preset = Some(preset.name.clone());
         self.menu.complete_plugin_preset_load(preset_id);
         self.sync_little_plugin_parameters();
         self.live_state_dirty = Some(Instant::now());
@@ -6149,6 +6164,7 @@ impl DesktopApp {
             (rack, commands)
         };
         self.put_rack_on_stage(self.performance_repository.library(), &rack)?;
+        self.previewed_rack_name = None;
         let events = self.apply_program_events(
             vec![SessionEvent::LiveTargetActivated {
                 location,
@@ -6322,7 +6338,7 @@ impl DesktopApp {
     }
 
     /// Takes the Rack off the stage; the active voice plays again.
-    fn take_rack_off_stage(&self) {
+    fn take_rack_off_stage(&mut self) {
         #[cfg(desktop_host)]
         if let Some(audio) = &self.audio
             && let Err(error) = audio.set_rack(None)
@@ -6334,6 +6350,7 @@ impl DesktopApp {
         self.live_mixer.take();
         #[cfg(desktop_host)]
         self.staged_slots.take();
+        self.previewed_rack_name = None;
     }
 
     /// The Rack LIVE names, built again: after its definition changed, or
@@ -6355,7 +6372,10 @@ impl DesktopApp {
             .map_err(|error| error.to_string())
             .and_then(|rack| self.put_rack_on_stage(self.performance_repository.library(), &rack));
         match result {
-            Ok(()) => println!("LIVE_RACK_RELOADED reason={reason}"),
+            Ok(()) => {
+                self.previewed_rack_name = None;
+                println!("LIVE_RACK_RELOADED reason={reason}");
+            }
             Err(error) => {
                 eprintln!("LIVE_RACK_RELOAD_FAILED reason={reason} error={error}");
                 self.status = format!("The LIVE Rack could not be loaded again: {error}");
@@ -6376,6 +6396,7 @@ impl DesktopApp {
             None => library.racks.push(draft.clone()),
         }
         self.put_rack_on_stage(&library, &draft)?;
+        self.previewed_rack_name = Some(draft.name);
         Ok(Vec::new())
     }
 
@@ -6656,6 +6677,7 @@ impl DesktopApp {
             .load_preset(sound_id)
             .map_err(|error| format!("Could not load {sound_id}: {error:#}"))?;
         self.plugins[index].selected_sound_id = Some(sound_id.to_owned());
+        self.plugins[index].selected_host_preset = None;
 
         let active = self
             .session
@@ -8847,6 +8869,7 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
         sound_summaries,
         sounds,
         selected_sound_id,
+        selected_host_preset: None,
         live_state_matches: Cell::new(false),
         instance,
         resources: BTreeMap::new(),
@@ -9170,6 +9193,7 @@ impl eframe::App for RackForgeApp {
                 #[cfg(desktop_host)]
                 app.poll_controller();
                 app.poll_web_control();
+                app.web_servers.refresh_gallery_stage(|| app.small_stage());
                 #[cfg(desktop_host)]
                 app.publish_forwarded_midi_route();
                 #[cfg(desktop_host)]

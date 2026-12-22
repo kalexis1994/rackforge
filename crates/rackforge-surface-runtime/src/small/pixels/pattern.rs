@@ -121,6 +121,13 @@ impl Canvas {
     }
 
     fn pattern_header(&mut self, frame: &PatternFrame) {
+        if self.context_width < self.grid.width {
+            self.section_context(
+                &format!("{} {}", frame.title, frame.step + 1),
+                &frame.readout,
+            );
+            return;
+        }
         let width = self.grid.width;
         let height = self.grid.top;
         let y = (height - 8) / 2;

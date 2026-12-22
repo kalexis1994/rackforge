@@ -67,6 +67,7 @@ impl EffectsPanel {
             viewport,
             title: "MASTER FX".into(),
             section: Section::Effects,
+            stage: None,
             feedback: None,
             body: Body::Message {
                 first: detail.into(),
@@ -271,6 +272,7 @@ impl EffectsPanel {
             viewport,
             title: frame.page.title().into(),
             section: Section::Effects,
+            stage: None,
             feedback: None,
             body: Body::Effects(Box::new(visible)),
             keys: if frame.editing {

@@ -13,6 +13,7 @@ mod modal;
 mod panel;
 mod pattern;
 mod play;
+mod stage;
 mod symbol;
 mod widgets;
 
@@ -25,6 +26,7 @@ struct Area {
 }
 
 struct Canvas {
+    context_width: usize,
     section: super::Section,
     viewport: Viewport,
     grid: Layout,
@@ -35,10 +37,17 @@ struct Canvas {
 
 impl SmallScreen {
     pub fn artwork(&self) -> Artwork {
+        let grid = self.viewport.layout();
+        let context_width = if self.stage.is_some() {
+            super::stage::context_width(grid.width)
+        } else {
+            grid.width
+        };
         let mut lcd = Canvas {
+            context_width,
             section: self.section,
             viewport: self.viewport,
-            grid: self.viewport.layout(),
+            grid,
             roles: vec![Role::Background; self.viewport.width() * self.viewport.height()],
             edges: Vec::new(),
             ink: Role::Label,
@@ -120,15 +129,18 @@ impl SmallScreen {
                 lcd.centered(lcd.grid.top + 7 + gap * 2, second.trim(), 1);
             }
         }
+        let modal = matches!(self.body, Body::Modal(_) | Body::Loading(_));
+        lcd.footer(self.keys, modal);
         if let Some(feedback) = &self.feedback
-            && !matches!(self.body, Body::Modal(_) | Body::Loading(_))
+            && !modal
         {
+            let start = lcd.grid.top * lcd.grid.scale * lcd.viewport.width();
+            lcd.edges.retain(|edge| edge.index >= start);
             lcd.control_header(feedback);
         }
-        lcd.footer(
-            self.keys,
-            matches!(self.body, Body::Modal(_) | Body::Loading(_)),
-        );
+        if let Some(stage) = &self.stage {
+            lcd.stage_header(stage);
+        }
         Artwork {
             viewport: self.viewport,
             roles: lcd.roles,

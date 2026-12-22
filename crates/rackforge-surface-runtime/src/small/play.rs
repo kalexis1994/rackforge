@@ -122,6 +122,7 @@ impl Menu {
             viewport,
             title: "PLAY".into(),
             section: Section::Play,
+            stage: None,
             feedback: None,
             body: Body::Play(Box::new(carousel)),
             keys: SoftKey::browse(total),

@@ -95,6 +95,7 @@ impl Viewport {
         }
         SmallScreen {
             section: Default::default(),
+            stage: None,
             feedback: None,
             viewport: self,
             title: title.into(),

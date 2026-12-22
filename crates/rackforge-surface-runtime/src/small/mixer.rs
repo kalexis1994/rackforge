@@ -99,6 +99,7 @@ impl Mixer {
         SmallScreen {
             viewport,
             section: Section::Audio,
+            stage: None,
             feedback: None,
             title: "MIXER".into(),
             body: Body::Message {
@@ -242,6 +243,7 @@ impl Mixer {
         SmallScreen {
             viewport,
             section: Section::Audio,
+            stage: None,
             feedback: None,
             title: "MIXER".into(),
             body: Body::Mixer(bank),

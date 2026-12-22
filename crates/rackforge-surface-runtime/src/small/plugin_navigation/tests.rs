@@ -48,6 +48,58 @@ fn enter(menu: &mut Menu, ui: &PluginInterface, inputs: &[Input]) -> SmallScreen
 }
 
 #[test]
+fn program_knobs_follow_the_live_instance_and_preserve_the_edit_target() {
+    let spec = r#"{"schema_version":2,"plugin_id":"test",
+      "home":{"layout":"dashboard","components":[{"type":"program"},
+        {"type":"knob","parameter":"gain","label":"Volume"}]}}"#;
+    let ui = parse(spec).unwrap();
+    let mut menu = instrument();
+    let before = enter(&mut menu, &ui, &[EncoderPress]);
+    menu.sync_instance_parameter("one", 0, 0.9);
+    let after = enter(&mut menu, &ui, &[]);
+    let Body::PluginHome(home) = &after.body else {
+        panic!("missing knob dashboard")
+    };
+    assert_eq!(home.knobs[0].position.at(100), 90);
+    assert_ne!(
+        before.artwork().encode(PixelFormat::MonoPages),
+        after.artwork().encode(PixelFormat::MonoPages)
+    );
+    let focused = enter(&mut menu, &ui, &[Button3]);
+    assert_eq!(focused.title, "Volume");
+    let editor = enter(&mut menu, &ui, &[EncoderPress]);
+    assert!(editor.description().contains("Gain"));
+    assert_eq!(focused, enter(&mut menu, &ui, &[Button4]));
+    check_plugin_views(
+        spec,
+        &[EncoderPress, Button3, EncoderPress, Button4, Button1],
+    );
+    for id in ["enabled", "shape", "missing"] {
+        let invalid = parse(&spec.replace("gain", id)).unwrap();
+        assert!(matches!(
+            enter(&mut instrument(), &invalid, &[EncoderPress]).body,
+            Body::Play(_)
+        ));
+    }
+}
+
+#[test]
+fn knob_banks_require_a_plain_program_and_up_to_three_distinct_knobs() {
+    let spec = |count: usize| {
+        let mut components = vec![serde_json::json!({"type":"program"})];
+        components.extend((0..count).map(
+            |i| serde_json::json!({"type":"knob","parameter":format!("p{i}"),"label":"Level"}),
+        ));
+        serde_json::json!({"schema_version":2,"plugin_id":"test","home":{"layout":"dashboard","components":components}}).to_string()
+    };
+    assert!(parse(&spec(3)).is_ok());
+    assert!(parse(&spec(4)).is_err());
+    assert!(parse(&spec(2).replace("p1", "p0")).is_err());
+    assert!(parse(&spec(2).replacen("knob", "indicator", 1)).is_err());
+    assert!(parse(&spec(1).replace("program", "knob")).is_err());
+}
+
+#[test]
 fn dashboard_shortcuts_preserve_the_entry_point_and_live_instance() {
     let ui = parse(SPEC).unwrap();
     let mut menu = instrument();

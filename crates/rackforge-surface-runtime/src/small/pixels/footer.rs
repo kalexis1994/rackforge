@@ -1,6 +1,7 @@
 use super::typography::{Align, Face};
 use super::{Area, Canvas, Role};
 use crate::small::SoftKey;
+mod tab;
 
 impl Canvas {
     pub(super) fn footer(&mut self, keys: [SoftKey; 4], hide_inactive: bool) {
@@ -41,13 +42,7 @@ impl Canvas {
             width,
             height,
         } = area;
-        let radius: usize = if self.viewport.spacious() {
-            height / 5
-        } else if height >= 10 {
-            2
-        } else {
-            1
-        };
+        let radius: usize = if height >= 10 { 2 } else { 1 };
         let accent = key.accent();
         let disabled = accent == Role::Disabled;
         let edge = if disabled {
@@ -64,28 +59,31 @@ impl Canvas {
         } else {
             Role::Face
         };
-        for row in 0..height {
-            let inset = radius.saturating_sub(row);
-            self.ink = edge;
-            self.fill(x + inset, y + row, width - inset * 2, 1);
-            // Break the outline on a one-bit panel without eroding tiny glyphs.
-            if disabled {
-                self.ink = Role::Background;
-                if row == 0 {
-                    for column in (inset + 1..width - inset).step_by(2) {
-                        self.fill(x + column, y, 1, 1);
+        if self.viewport.spacious() {
+            self.open_tab(area, edge, face);
+        } else {
+            for row in 0..height {
+                let inset = radius.saturating_sub(row);
+                self.ink = edge;
+                self.fill(x + inset, y + row, width - inset * 2, 1);
+                // Break the outline on a one-bit panel without eroding tiny glyphs.
+                if disabled {
+                    self.ink = Role::Background;
+                    if row == 0 {
+                        for column in (inset + 1..width - inset).step_by(2) {
+                            self.fill(x + column, y, 1, 1);
+                        }
+                    } else if row % 2 == 1 {
+                        self.fill(x + inset, y + row, width - 2 * inset, 1);
                     }
-                } else if row % 2 == 1 {
-                    self.fill(x + inset, y + row, width - 2 * inset, 1);
+                }
+                // Open the lower edge where the tab meets the display bezel.
+                if row > 0 {
+                    self.ink = face;
+                    self.fill(x + inset + 1, y + row, width - 2 * inset - 2, 1);
                 }
             }
-            // Open the lower edge where the tab meets the display bezel.
-            if row > 0 {
-                self.ink = face;
-                self.fill(x + inset + 1, y + row, width - 2 * inset - 2, 1);
-            }
         }
-
         let label = match key {
             SoftKey::Apply if width < 36 => "USE",
             SoftKey::Tools if width < 36 => "OPT",
@@ -107,6 +105,10 @@ impl Canvas {
                 | SoftKey::DisabledIncrease
                 | SoftKey::Unavailable
         );
+        if self.viewport.spacious() {
+            self.vector_legend(area, key, primary, (!icon_only).then_some(label));
+            return;
+        }
         let full_width = label.len() * 6 + 9;
         let text_width = condensed_width(label);
         let compact_width = text_width + 9;
@@ -128,12 +130,6 @@ impl Canvas {
             (full_width, false)
         } else {
             (compact_width, true)
-        };
-        let detailed = self.viewport.spacious() && !icon_only;
-        let used = if detailed {
-            (label.len() * 6 + 13).min(width - 8)
-        } else {
-            used
         };
         let left = x + (width - used) / 2;
         let top = y + (height - 7) / 2;
@@ -157,24 +153,56 @@ impl Canvas {
         } else {
             Role::Label
         };
-        if detailed {
-            let inset = if label_only { 0 } else { 10 };
-            self.typeset(
-                Area {
-                    x: left + inset,
-                    y: y + 2,
-                    width: used - inset,
-                    height: height - 4,
-                },
-                label,
-                Face::Label,
-                self.ink,
-                Align::Center,
-            );
-        } else if compact {
+        if compact {
             self.condensed_text(if label_only { left } else { left + 9 }, top + 1, label);
         } else {
             self.text(left + 10, top, label, label.len(), 1);
+        }
+    }
+
+    fn vector_legend(&mut self, area: Area, key: SoftKey, primary: bool, label: Option<&str>) {
+        let scale = self.grid.scale;
+        let size = (area.height - 4).min(area.width / 3);
+        let icon = (size * 4 / 5).max(8);
+        let gap = (size / 4).max(2);
+        let label_width = label.map_or(0, |text| {
+            Face::Label
+                .width(text, size * scale)
+                .div_ceil(scale)
+                .min(area.width - icon - gap - 6)
+        });
+        let used = icon + label_width + if label.is_some() { gap } else { 0 };
+        let left = area.x + (area.width - used) / 2;
+        self.symbol(
+            key.vector_icon(),
+            Area {
+                x: left,
+                y: area.y + (area.height - icon).div_ceil(2),
+                width: icon,
+                height: icon,
+            },
+            if primary { Role::OnFocus } else { key.accent() },
+        );
+        if let Some(label) = label {
+            let ink = if primary {
+                Role::OnFocus
+            } else if key.enabled() {
+                Role::Label
+            } else {
+                Role::Disabled
+            };
+            self.typeset(
+                Area {
+                    x: left + icon + gap,
+                    y: area.y + (area.height - size) / 2,
+                    width: label_width,
+                    height: size,
+                },
+                label,
+                Face::Label,
+                ink,
+                Align::Center,
+            );
         }
     }
 

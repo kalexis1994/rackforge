@@ -90,6 +90,30 @@ assumes the instrument has a `rotary` parameter page with `speed` and `mix`.
   including batches, and `render_small_with_interface` with the same lookup.
   Native LITTLE input continues to use `apply_input`.
 
+## Rotary front panels
+
+For a front panel with up to three live dials, follow a plain program
+component with one to three distinct knobs. Each knob targets a writable
+numeric parameter and uses the page's value format. The encoder opens
+the corresponding control. Compact panels show the selected dial's value
+in place of its caption. Larger displays show every value beside its label.
+
+```json
+{
+  "layout": "dashboard",
+  "components": [
+    { "type": "program" },
+    { "type": "knob", "parameter": "volume", "label": "Volume" },
+    { "type": "knob", "parameter": "tremolo", "label": "Tremolo" },
+    { "type": "knob", "parameter": "speaker", "label": "Speaker" }
+  ]
+}
+```
+
+This layout reserves the lower row for dials. It cannot mix knobs with
+indicators, switch banks, drawbars or live program illustrations.
+Incompatible parameters fall back to the standard plugin menu.
+
 ## Program portraits
 
 Use a program as the first dashboard component to show the current sound

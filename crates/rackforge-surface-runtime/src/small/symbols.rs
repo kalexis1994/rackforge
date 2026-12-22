@@ -2,6 +2,8 @@
 use rackforge_ui::symbols::{SymbolSources, VectorSymbol};
 use std::sync::LazyLock;
 
+mod actions;
+
 #[cfg(test)]
 mod tests;
 

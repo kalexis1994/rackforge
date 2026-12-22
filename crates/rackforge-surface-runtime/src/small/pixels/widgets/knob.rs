@@ -4,13 +4,20 @@ use std::f64::consts::PI;
 impl Canvas {
     /// The sweep runs clockwise over 270 degrees. The thin inactive ring
     /// uses tick marks in mono and the pointer remains visible at zero.
-    pub(super) fn knob(&mut self, area: Area, position: Position, origin: Position) {
-        let radius = ((area.width.min(area.height) - 1) / 2).min(44) as i32;
-        let center_x = (area.x + area.width / 2) as i32;
-        let center_y = (area.y + area.height / 2) as i32;
+    pub(in crate::small::pixels) fn knob(
+        &mut self,
+        area: Area,
+        position: Position,
+        origin: Position,
+    ) {
+        // Sample round contours at physical resolution on high-density panels.
+        let scale = self.grid.scale;
+        let radius = ((area.width.min(area.height) * scale - 1) / 2).min(44 * scale) as i32;
+        let center_x = (area.x * scale + area.width * scale / 2) as i32;
+        let center_y = (area.y * scale + area.height * scale / 2) as i32;
         let thickness = (radius / 5).max(2);
         let inner = radius - thickness;
-        let face = inner - 2;
+        let face = inner - (radius / 9).max(2);
         let extent = PI * 0.75;
         let angle = |position: Position| (position.at(1000) as f64 / 500.0 - 1.0) * extent;
         let start = angle(origin);
@@ -49,8 +56,9 @@ impl Canvas {
                 } else {
                     continue;
                 };
-                self.ink = ink;
-                self.fill((center_x + x) as usize, (center_y + y) as usize, 1, 1);
+                let row = (center_y + y) as usize;
+                let col = (center_x + x) as usize;
+                self.roles[row * self.viewport.width() + col] = ink;
             }
         }
     }

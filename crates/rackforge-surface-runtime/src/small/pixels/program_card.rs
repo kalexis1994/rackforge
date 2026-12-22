@@ -46,6 +46,10 @@ impl Canvas {
             },
         );
         let indicators = &home.tiles[1..];
+        if !home.knobs.is_empty() && height >= 32 && width >= 98 {
+            self.knob_bank(home);
+            return;
+        }
         if indicators.is_empty() || height < 32 || width < 98 {
             self.program_portrait(
                 &home.tiles[0].value,

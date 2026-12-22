@@ -8,6 +8,7 @@ mod effects;
 mod footer;
 mod header;
 mod home;
+mod knob_bank;
 mod list;
 mod loading;
 mod mixer;

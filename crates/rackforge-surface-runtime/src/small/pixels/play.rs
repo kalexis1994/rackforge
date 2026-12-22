@@ -1,6 +1,6 @@
 use super::typography::{Align, Face};
 use super::{Area, Canvas, Role};
-use crate::small::PlayCarousel;
+use crate::small::{PlayCarousel, SoftKey};
 
 impl Canvas {
     pub(super) fn play_carousel(&mut self, title: &str, carousel: &PlayCarousel) {
@@ -121,6 +121,26 @@ impl Canvas {
                     },
                     Role::Secondary,
                 );
+            }
+            if self.viewport.spacious() {
+                let key = if side == 0 {
+                    SoftKey::Previous
+                } else {
+                    SoftKey::Next
+                };
+                let size = 2 * radius + 1;
+                let x = margin - offset - radius;
+                self.symbol(
+                    key.vector_icon(),
+                    Area {
+                        x: if side == 0 { x } else { width - x - size },
+                        y: middle - radius,
+                        width: size,
+                        height: size,
+                    },
+                    Role::Brand,
+                );
+                continue;
             }
             self.ink = Role::Brand;
             for row in 0..=2 * radius {

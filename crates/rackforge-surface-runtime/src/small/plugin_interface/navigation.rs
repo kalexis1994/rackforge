@@ -46,6 +46,10 @@ pub(crate) enum Component {
         parameter: String,
         label: String,
     },
+    Knob {
+        parameter: String,
+        label: String,
+    },
 }
 
 pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, String> {
@@ -54,6 +58,7 @@ pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, Strin
     };
     let mut indicators = BTreeSet::new();
     let mut banks = BTreeSet::new();
+    let mut knobs = BTreeSet::new();
     for (i, component) in components.iter().enumerate() {
         let supported = match component {
             Component::Program {
@@ -77,8 +82,18 @@ pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, Strin
             Component::Indicator { parameter, label } => {
                 valid(parameter) && valid(label) && indicators.insert(parameter)
             }
+            Component::Knob { parameter, label } => {
+                matches!(components.first(), Some(Component::Program { illustration_parameter: None, illustration_rows }) if illustration_rows.is_empty())
+                    && valid(parameter)
+                    && valid(label)
+                    && knobs.insert(parameter)
+            }
         };
-        if !supported || indicators.len() + banks.len() > 2 {
+        if !supported
+            || indicators.len() + banks.len() > 2
+            || knobs.len() > 3
+            || (!knobs.is_empty() && (!indicators.is_empty() || !banks.is_empty()))
+        {
             return Err("Invalid SMALL dashboard component".into());
         }
     }

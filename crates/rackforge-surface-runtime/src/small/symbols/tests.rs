@@ -6,6 +6,75 @@ use crate::{
 use rackforge_ui::symbols::OpticalSize;
 
 #[test]
+fn vector_actions_have_ink_and_keep_their_direction_when_disabled() {
+    use crate::small::{Boundary, SoftKey::*};
+    for key in [
+        Menu,
+        Confirm,
+        Apply,
+        AddNote,
+        RemoveNote,
+        Tools,
+        View,
+        Point,
+        Play,
+        Pause,
+        Launch,
+        Stop,
+        Quantize(Boundary::Beat),
+        Tempo,
+        Slots,
+        Mute(true),
+        Solo(true),
+        Pan,
+        Power(true),
+        Freeze(false),
+        Mode,
+        Band,
+        Dry,
+        ClearPeaks,
+        Save,
+        Discard,
+        Delete,
+        Cancel,
+        Install,
+        Retry,
+        Previous,
+        Next,
+        Up,
+        Down,
+        Back,
+        Edit,
+        Trigger,
+        Done,
+        Decrease,
+        Increase,
+        Undo,
+        Reset,
+        Unavailable,
+    ] {
+        for edge in [8, 10, 24, 52] {
+            let mask = key.vector_icon().rasterize(edge).unwrap();
+            let ink = mask.coverage().iter().filter(|&&v| v >= 128).count();
+            assert!((3..edge * edge).contains(&ink), "{key:?} at {edge}");
+        }
+    }
+    for (active, disabled) in [
+        (Up, DisabledUp),
+        (Down, DisabledDown),
+        (Previous, DisabledPrevious),
+        (Next, DisabledNext),
+        (Increase, DisabledIncrease),
+        (Decrease, DisabledDecrease),
+    ] {
+        assert!(std::ptr::eq(active.vector_icon(), disabled.vector_icon()));
+        assert_eq!(disabled.light(), [0; 3]);
+    }
+    let arrow = Next.vector_icon().rasterize(24).unwrap();
+    assert!(arrow.coverage().iter().any(|&v| v > 0 && v < 255));
+}
+
+#[test]
 fn all_nine_drawings_survive_one_bit_output() {
     for (size, variant) in [
         (20, OpticalSize::Small),

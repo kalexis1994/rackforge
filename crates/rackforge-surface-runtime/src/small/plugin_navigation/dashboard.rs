@@ -1,6 +1,6 @@
 use super::{Destination, Menu, PluginInterface};
-use crate::small::PlaySymbol;
 use crate::small::plugin_interface::{Component, Drawbars, IllustrationRow};
+use crate::small::{PlaySymbol, Position, Widget};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginHome {
@@ -8,7 +8,25 @@ pub struct PluginHome {
     pub(crate) selected: usize,
     pub(crate) symbol: PlaySymbol,
     pub(crate) illustration_rows: Vec<Option<PlaySymbol>>,
+    pub(crate) knobs: Vec<DashboardKnob>,
     pub(crate) tiles: Vec<Tile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct DashboardKnob {
+    pub position: Position,
+    pub origin: Position,
+}
+
+impl DashboardKnob {
+    fn from_widget(widget: Widget) -> Option<Self> {
+        match widget {
+            Widget::Knob { position, origin } | Widget::Fader { position, origin } => {
+                Some(Self { position, origin })
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +134,7 @@ impl Menu {
     pub(super) fn plugin_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
         let mut symbol = ui.symbol.clone();
         let mut rows = Vec::new();
+        let mut knobs = Vec::new();
         let mut memory = None;
         let mut tiles = Vec::with_capacity(ui.home.len());
         for component in &ui.home {
@@ -187,22 +206,28 @@ impl Menu {
                     }
                 }
                 Component::SwitchBank { page, label } => self.switch_bank_tile(page, label)?,
-                Component::Indicator { parameter, label } => {
+                Component::Indicator { parameter, label }
+                | Component::Knob { parameter, label } => {
                     let schema = self.plugin_parameter_schema.as_ref()?;
                     let descriptor = schema.parameters.iter().find(|p| p.id == *parameter)?;
                     let destination =
                         self.parameter_destination(&descriptor.page, Some(parameter))?;
+                    let current = self.plugin_parameter_value(descriptor);
+                    if matches!(component, Component::Knob { .. }) {
+                        if descriptor.flags.read_only {
+                            return None;
+                        }
+                        knobs.push(DashboardKnob::from_widget(
+                            crate::small::controls::parameter_widget(descriptor, current),
+                        )?);
+                    }
                     let mut value = crate::little_parameter_display(
                         descriptor,
-                        self.plugin_parameter_value(descriptor),
+                        current,
                         schema.display_decimals,
                     );
                     if let Some(page) = ui.page(&descriptor.page) {
-                        page.format_value(
-                            descriptor,
-                            self.plugin_parameter_value(descriptor),
-                            &mut value,
-                        );
+                        page.format_value(descriptor, current, &mut value);
                     }
                     Tile {
                         label: label.clone(),
@@ -219,6 +244,7 @@ impl Menu {
             return None;
         }
         Some(PluginHome {
+            knobs,
             illustration_rows: rows,
             memory,
             selected: self.small_plugin.home_index.min(tiles.len() - 1),

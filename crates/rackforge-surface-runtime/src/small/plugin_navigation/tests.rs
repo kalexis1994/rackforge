@@ -154,6 +154,57 @@ const PROGRAMS: &str = r#"{
 }"#;
 
 #[test]
+fn switch_banks_follow_page_order_and_open_the_first_boolean() {
+    let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
+    spec["home"]["components"][1] =
+        serde_json::json!({"type":"switch_bank","page":"mode","label":"Ops"});
+    let ui = parse(&spec.to_string()).unwrap();
+    let mut menu = instrument();
+    assert!(menu.plugin_dashboard(&ui).is_none());
+    for count in [1, 2, 6, 8, 9] {
+        let mut schema = test_live_parameter_schema();
+        let switch = schema.parameters[1].clone();
+        schema.parameters.truncate(1);
+        for index in (1..=count).rev() {
+            let mut parameter = switch.clone();
+            parameter.index = index;
+            parameter.order = index as _;
+            parameter.id = format!("switch{index}");
+            parameter.name = format!("Switch {index}");
+            schema.parameters.push(parameter);
+        }
+        menu.sync_plugin_parameters(schema, (1..=count).map(|index| (index, 1.)));
+        if !(2..=8).contains(&count) {
+            assert!(menu.plugin_dashboard(&ui).is_none());
+            continue;
+        }
+        let initial = enter(&mut menu, &ui, &[EncoderPress, Button3]);
+        assert_eq!(initial.title, "Ops");
+        menu.sync_instance_parameter("one", 2, 0.);
+        let changed = enter(&mut menu, &ui, &[]);
+        assert!(changed.description().contains("Ops 1-"));
+        assert_ne!(
+            initial.artwork().encode(PixelFormat::MonoPages),
+            changed.artwork().encode(PixelFormat::MonoPages)
+        );
+        for (w, h) in [(64, 32), (98, 56), (128, 64), (240, 128)] {
+            let view = Viewport::new(w, h).unwrap();
+            menu.render_small_with_interface(view, |_| Some(&ui))
+                .artwork();
+        }
+        assert!(
+            enter(&mut menu, &ui, &[EncoderPress])
+                .description()
+                .contains("Switch 1")
+        );
+        menu = instrument();
+    }
+    let components = spec["home"]["components"].as_array_mut().unwrap();
+    components.push(components[1].clone());
+    assert!(parse(&spec.to_string()).is_err());
+}
+
+#[test]
 fn home_follows_live_choice_order_without_changing_program_art() {
     let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
     spec["home"]["components"][0]["illustration_parameter"] = "shape".into();

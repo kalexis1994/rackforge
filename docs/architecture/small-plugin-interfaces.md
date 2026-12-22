@@ -97,6 +97,13 @@ dashboard follows parameter edits, including controller changes. Missing
 controls or incompatible frame sets fall back to the program artwork.
 The browser always shows each program's own illustration.
 
+A program dashboard can use `{"type":"switch_bank","page":"operators","label":"Ops"}`
+in either indicator slot. The page must contain two to eight boolean controls.
+The dashboard numbers them in page order and fills each enabled switch.
+Pressing the encoder opens the page at the first switch. Compact displays
+use a dash for each disabled switch. An incompatible page falls back to the
+plugin menu.
+
 ```json
 {
   "schema_version": 2,

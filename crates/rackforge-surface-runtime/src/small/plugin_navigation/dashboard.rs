@@ -15,6 +15,7 @@ pub(crate) struct Tile {
     pub label: String,
     pub value: String,
     pub drawbars: Option<Drawbars>,
+    pub switches: Option<Vec<bool>>,
     destination: Destination,
 }
 
@@ -45,6 +46,39 @@ impl PluginHome {
 }
 
 impl Menu {
+    fn switch_bank_tile(&self, page: &str, label: &str) -> Option<Tile> {
+        let controls = self.parameters_on_page(page);
+        if !(2..=8).contains(&controls.len())
+            || controls
+                .iter()
+                .any(|p| !matches!(p.kind, crate::ParameterKind::Boolean { .. }))
+        {
+            return None;
+        }
+        let switches: Vec<_> = controls
+            .iter()
+            .map(|p| self.plugin_parameter_value(p) >= 0.5)
+            .collect();
+        let value = switches
+            .iter()
+            .enumerate()
+            .map(|(index, &on)| {
+                if on {
+                    char::from(b'1' + index as u8)
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        Some(Tile {
+            label: label.into(),
+            value,
+            switches: Some(switches),
+            drawbars: None,
+            destination: self.parameter_destination(page, None)?,
+        })
+    }
+
     fn live_program_symbol<'a>(&self, ui: &'a PluginInterface, id: &str) -> Option<&'a PlaySymbol> {
         let schema = self.plugin_parameter_schema.as_ref()?;
         let parameter = schema.parameters.iter().find(|p| p.id == id)?;
@@ -94,6 +128,7 @@ impl Menu {
                     Tile {
                         label: "Program".into(),
                         value,
+                        switches: None,
                         drawbars: None,
                         destination: Destination::Library(programs),
                     }
@@ -118,9 +153,11 @@ impl Menu {
                         label: bank.clone(),
                         value,
                         drawbars: Some(drawbars),
+                        switches: None,
                         destination,
                     }
                 }
+                Component::SwitchBank { page, label } => self.switch_bank_tile(page, label)?,
                 Component::Indicator { parameter, label } => {
                     let schema = self.plugin_parameter_schema.as_ref()?;
                     let descriptor = schema.parameters.iter().find(|p| p.id == *parameter)?;
@@ -141,6 +178,7 @@ impl Menu {
                     Tile {
                         label: label.clone(),
                         value,
+                        switches: None,
                         drawbars: None,
                         destination,
                     }

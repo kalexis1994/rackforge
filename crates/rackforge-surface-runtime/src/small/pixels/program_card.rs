@@ -66,6 +66,19 @@ impl Canvas {
         for (index, tile) in indicators.iter().enumerate() {
             let x = index * span;
             let focused = index + 1 == home.selected;
+            if let Some(switches) = &tile.switches {
+                self.switch_bank(
+                    Area {
+                        x,
+                        y: top,
+                        width: span - 1,
+                        height: band - 1,
+                    },
+                    switches,
+                    focused,
+                );
+                continue;
+            }
             self.ink = if focused { Role::Focus } else { Role::Strip };
             self.fill(x, top, span - 1, band - 1);
             self.ink = if focused { Role::OnFocus } else { Role::Brand };
@@ -78,6 +91,42 @@ impl Canvas {
             let y = top + (band - 1 - 7 * size) / 2;
             let inset = (span.saturating_sub(title_width(&caption, size)) / 2).max(2);
             self.program_line(x + inset, y, span - inset - 1, &caption, size);
+        }
+    }
+
+    fn switch_bank(&mut self, area: Area, switches: &[bool], focused: bool) {
+        let pitch = (area.width - 4) / switches.len();
+        let left = area.x + (area.width - pitch * switches.len()) / 2;
+        self.ink = Role::Strip;
+        self.fill(area.x, area.y, area.width, area.height);
+        let scale = ((area.height - 2) / 7).min((pitch - 1) / 5).max(1);
+        for (index, &on) in switches.iter().enumerate() {
+            let x = left + index * pitch;
+            let width = pitch - 1;
+            if on {
+                self.ink = if focused { Role::Focus } else { Role::Brand };
+                self.fill(x, area.y, width, area.height);
+            }
+            self.ink = if on { Role::OnFocus } else { Role::Secondary };
+            if width >= 5 {
+                self.glyph(
+                    x + (width - 5 * scale) / 2,
+                    area.y + (area.height - 7 * scale) / 2,
+                    b'1' + index as u8,
+                    scale,
+                );
+            } else {
+                self.condensed_text(
+                    x + (width - 3) / 2,
+                    area.y + (area.height - 5) / 2,
+                    &(index + 1).to_string(),
+                );
+            }
+        }
+        if focused {
+            self.ink = Role::Focus;
+            self.fill(area.x, area.y, 1, area.height);
+            self.fill(area.x + area.width - 1, area.y, 1, area.height);
         }
     }
 

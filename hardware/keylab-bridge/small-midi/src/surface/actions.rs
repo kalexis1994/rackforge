@@ -206,6 +206,39 @@ mod tests {
     }
 
     #[test]
+    fn synth_waves_stack_and_filter_routes_keep_their_own_lamps() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            ..Default::default()
+        };
+        lights.colors[..2].fill(ActionColor::Cyan);
+        lights.colors[2..5].fill(ActionColor::Amber);
+        lights.colors[5..7].fill(ActionColor::Violet);
+        lights.colors[7..10].fill(ActionColor::Green);
+        let mut previous = profile.colors(0, 0);
+        actions.present(lights);
+        actions.illuminate(&profile, &mut previous);
+        for slot in (0..10).chain((0..10).rev()) {
+            lights.active ^= 1 << slot;
+            actions.present(lights);
+            let mut current = profile.colors(0, 0);
+            actions.illuminate(&profile, &mut current);
+            for lamp in 0..LAMP_COUNT {
+                assert_eq!(
+                    previous[lamp] != current[lamp],
+                    lamp == actions.controls[slot]
+                );
+            }
+            previous = current;
+        }
+    }
+
+    #[test]
     fn piano_families_share_one_bright_selection_each_and_part_is_independent() {
         let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
         let mut actions = Actions {

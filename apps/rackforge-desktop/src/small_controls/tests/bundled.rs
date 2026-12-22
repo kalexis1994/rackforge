@@ -299,13 +299,22 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
         assert_eq!(&package.manifest().id, id);
         let mut plugin = crate::load_desktop_plugin(&package, data.path())?;
         let schema = plugin.runtime.parameters().clone();
-        let ui = plugin.small_interface.as_ref().expect("Missing action metadata");
+        let ui = plugin
+            .small_interface
+            .as_ref()
+            .expect("Missing action metadata");
         let mut menu = Menu::default();
         menu.sync_active_plugin("test", id, id, vec![], None);
         let mut values = Vec::new();
         for parameter in &schema.parameters {
-            if !matches!(parameter.kind, ParameterKind::Trigger | ParameterKind::Meter { .. }) {
-                values.push((parameter.index, plugin.instance.get_parameter(parameter.index)?));
+            if !matches!(
+                parameter.kind,
+                ParameterKind::Trigger | ParameterKind::Meter { .. }
+            ) {
+                values.push((
+                    parameter.index,
+                    plugin.instance.get_parameter(parameter.index)?,
+                ));
             }
         }
         menu.sync_plugin_parameters(schema, values);
@@ -316,11 +325,31 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
             let edit = guide.edit(slot).expect("Missing target");
             plugin.instance.set_parameter(edit.index, edit.value)?;
             let actual = plugin.instance.get_parameter(edit.index)?;
-            assert!((actual - edit.value).abs() < 0.0001, "{id} slot {slot}: {actual}");
+            assert!(
+                (actual - edit.value).abs() < 0.0001,
+                "{id} slot {slot}: {actual}"
+            );
             menu.sync_instance_parameter("test", edit.index, actual);
             let after = menu.plugin_actions("test", ui, layout).unwrap();
             let mut lights = after.lights();
             assert_eq!(lights.enabled.count_ones() as usize, actions.len());
+            if matches!(
+                plugin
+                    .runtime
+                    .parameters()
+                    .parameters
+                    .iter()
+                    .find(|p| p.index == edit.index)
+                    .map(|p| &p.kind),
+                Some(ParameterKind::Boolean { .. })
+            ) {
+                let bit = 1u32 << (slot - 1);
+                assert_eq!(lights.active & bit != 0, actual >= 0.5);
+                assert_eq!((lights.active ^ guide.lights().active) & bit, bit);
+                let reverse = after.edit(slot).expect("Toggle must remain available");
+                assert_eq!(reverse.index, edit.index);
+                assert_eq!(reverse.value, 1.0 - actual);
+            }
             lights.focus = slot;
             assert_eq!(
                 ActionLights::decode(lights.encode(), layout.controls.len()),

@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.12.0"
+version = "0.13.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -607,6 +607,10 @@ controls = [
   { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
 ]
 [surfaces.display.mapping.actions.plugins]
+"org.rackforge.rf-5" = [
+  "a-saw", "a-pulse", "b-saw", "b-triangle",
+  "b-pulse", "sync", "unison", "key-track", "poly-filter", "wheel-filter"
+]
 "org.rackforge.concert-grand" = [
   "tone-warm", "tone-natural", "tone-bright", "tone-brilliant",
   "lid-low", "lid-short", "lid-half", "lid-full", "grand-action", "upright-action"
@@ -621,6 +625,12 @@ controls = [
 switch_cc = 115
 controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
 [surfaces.display.mapping.layer.plugins]
+"org.rackforge.rf-5" = [
+  "oscillator-a-level", "oscillator-b-level", "noise-level", "oscillator-a-frequency",
+  "oscillator-b-pulse-width", "poly-mod-oscillator-b-amount", "wheel-mod-source-mix", "glide",
+  "vintage-spread", "oscillator-b-frequency", "oscillator-b-detune", "oscillator-a-pulse-width",
+  "filter-cutoff", "filter-resonance", "lfo-frequency", "poly-mod-filter-envelope-amount"
+]
 "org.rackforge.concert-grand" = [
   "lab_felt_corner", "lab_bloom", "lab_clang", "lab_phantoms",
   "lab_prompt_decay", "lab_tail", "lab_board", "lab_thump",

@@ -77,7 +77,34 @@ impl Role {
     }
 }
 
+/// Keep fractional coverage at contour pixels only. Monochrome already
+/// has the thresholded role, while color can use the final display palette.
+pub(super) struct SymbolEdge {
+    pub index: usize,
+    pub background: Role,
+    pub ink: Role,
+    pub alpha: u8,
+}
+
+impl SymbolEdge {
+    fn blend(&self, palette: &impl Fn(Role) -> Rgb) -> Rgb {
+        let background = palette(self.background);
+        let ink = palette(self.ink);
+        let alpha = self.alpha as u16;
+        std::array::from_fn(|channel| {
+            ((background[channel] as u16 * (255 - alpha) + ink[channel] as u16 * alpha + 127) / 255)
+                as u8
+        })
+    }
+}
+
+fn rgb565(color: Rgb) -> [u8; 2] {
+    let [r, g, b] = color.map(u16::from);
+    ((r >> 3) << 11 | (g >> 2) << 5 | (b >> 3)).to_be_bytes()
+}
+
 pub struct Artwork {
+    pub(super) edges: Vec<SymbolEdge>,
     pub(super) viewport: Viewport,
     pub(super) roles: Vec<Role>,
 }
@@ -98,12 +125,18 @@ impl Artwork {
                 for &role in &self.roles {
                     bytes.extend(palette(role));
                 }
+                for edge in &self.edges {
+                    let offset = edge.index * 3;
+                    bytes[offset..offset + 3].copy_from_slice(&edge.blend(&palette));
+                }
             }
             PixelFormat::Rgb565Be => {
                 for &role in &self.roles {
-                    let [r, g, b] = palette(role).map(u16::from);
-                    let pixel = (r >> 3) << 11 | (g >> 2) << 5 | (b >> 3);
-                    bytes.extend(pixel.to_be_bytes());
+                    bytes.extend(rgb565(palette(role)));
+                }
+                for edge in &self.edges {
+                    let offset = edge.index * 2;
+                    bytes[offset..offset + 2].copy_from_slice(&rgb565(edge.blend(&palette)));
                 }
             }
             PixelFormat::MonoPages => {

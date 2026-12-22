@@ -31,6 +31,7 @@ mod retained;
 mod status;
 #[cfg(test)]
 mod status_tests;
+mod symbols;
 mod synthesis;
 #[cfg(test)]
 mod synthesis_tests;

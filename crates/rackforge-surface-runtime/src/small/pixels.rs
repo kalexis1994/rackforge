@@ -12,6 +12,7 @@ mod mixer;
 mod modal;
 mod panel;
 mod pattern;
+mod symbol;
 mod widgets;
 
 #[derive(Clone, Copy)]
@@ -27,6 +28,7 @@ struct Canvas {
     viewport: Viewport,
     grid: Layout,
     roles: Vec<Role>,
+    edges: Vec<super::output::SymbolEdge>,
     ink: Role,
 }
 
@@ -37,6 +39,7 @@ impl SmallScreen {
             viewport: self.viewport,
             grid: self.viewport.layout(),
             roles: vec![Role::Background; self.viewport.width() * self.viewport.height()],
+            edges: Vec::new(),
             ink: Role::Label,
         };
         match &self.body {
@@ -127,6 +130,7 @@ impl SmallScreen {
         Artwork {
             viewport: self.viewport,
             roles: lcd.roles,
+            edges: lcd.edges,
         }
     }
 }

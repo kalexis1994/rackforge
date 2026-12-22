@@ -1,10 +1,17 @@
 //! The three destinations share the same focus treatment in color and mono.
 use super::{Area, Canvas, Role, footer::condensed_width};
-use crate::small::HomeItem;
-
-mod icons;
+use crate::small::{HomeItem, symbols};
+use rackforge_ui::symbols::VectorSymbol;
 
 impl HomeItem {
+    fn symbol(self) -> &'static VectorSymbol {
+        match self {
+            Self::Live => &symbols::LIVE,
+            Self::Play => &symbols::PLAY,
+            Self::Settings => &symbols::SETTINGS,
+        }
+    }
+
     fn accent(self) -> Role {
         match self {
             Self::Live => Role::Brand,
@@ -92,8 +99,8 @@ impl Canvas {
             width: size,
             height: size,
         };
-        self.home_icon(
-            item,
+        self.symbol(
+            item.symbol(),
             icon,
             if focused {
                 Role::OnFocus
@@ -143,24 +150,15 @@ impl Canvas {
         }
     }
 
-    // Pixel-aligned version of the RF signal path from the brand mark.
     fn signal_mark(&mut self, y: usize) {
-        self.ink = Role::Peak;
-        self.fill(3, y + 4, 10, 1);
-        self.fill(2, y + 3, 3, 3);
-        self.fill(5, y, 8, 1);
-        self.fill(5, y + 1, 1, 2);
-        self.fill(13, y + 1, 1, 3);
-        self.ink = Role::Brand;
-        for i in 0..5 {
-            self.fill(10 + i, y + 5 + i, 2, 1);
-        }
-        self.fill(15, y + 9, 3, 1);
-        self.fill(18, y + 5, 1, 4);
-        self.ink = Role::Value;
-        self.fill(18, y + 1, 1, 4);
-        self.fill(19, y, 6, 1);
-        self.fill(18, y + 4, 8, 1);
-        self.fill(23, y + 3, 2, 3);
+        let area = Area {
+            x: 2,
+            y,
+            width: 23,
+            height: 10,
+        };
+        self.symbol(&symbols::LEG, area, Role::Brand);
+        self.symbol(&symbols::BOWL, area, Role::Peak);
+        self.symbol(&symbols::ARM, area, Role::Value);
     }
 }

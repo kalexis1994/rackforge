@@ -516,7 +516,8 @@ key's RGB light independently of the LCD format.
 1. The host translates a controller gesture into `Input` and consumes
    `MenuCommand` exactly as it does for LITTLE. A read only projects state.
 2. `Menu::render_small_for(viewport)` produces a `SmallScreen`. Its body is a
-   list, control panel, mixer bank, master effects, clip launcher, pattern, text field, modal, loader or message.
+   home screen, list, control panel, mixer bank, master effects, clip launcher,
+   pattern, text field, modal, loader or message.
    The list stores the visible rows, absolute focus,
    scroll offset and total. The active marker belongs to the sounding item.
    A repeated song in a setlist uses its entry and part identifiers.
@@ -542,6 +543,32 @@ key's RGB light independently of the LCD format.
 
 Unused bits in the last monochrome page are zero. Text descriptions
 and button availability accompany the pixels for accessibility.
+
+### Optical symbols
+
+The Home projection keeps the menu cursor and changes the direction of the
+middle soft keys when the tiles stack vertically. LIVE, PLAY and SETTINGS
+each have three SVG drawings under `crates/rackforge-surface-runtime/src/small/symbols`.
+The RF mark uses three aligned layers in the same directory. The diagonal,
+bowl and arm draw in that order with palette roles supplied by SMALL.
+
+`rackforge_ui::symbols::VectorSymbol` compiles filled paths once. Supply a
+`SymbolSources` with optional small, medium and large drawings of the same
+aspect ratio. The internal SVG profile accepts an origin-based viewBox and
+direct path children with d and optional fill-rule (nonzero or evenodd).
+Outline strokes before export. No text, embedded images or external resources
+are needed. Each file has a 64 KiB limit and a budget of 2048 simplified path
+commands. A malformed supplied file returns an error. An empty set uses the
+generic plug. This is an internal drawing API. Plugin manifests are unchanged.
+
+`rasterize_in` measures the longest fitted side in physical pixels after
+layout scaling. Small covers up to 23 px, Medium covers 24–47 px and Large
+starts at 48 px. Missing drawings use the nearest available tier with ties
+going to the simpler drawing. At 128 × 64, tiles request 20 × 20 and the mark
+requests 23 × 10. Each symbol retains four recent masks across palette and
+focus changes. Color outputs blend contour coverage with the caller's
+palette. Mono uses an independent threshold of 128. Below 16 pixels on the
+shorter side, hard sampling keeps neighboring strokes distinct.
 
 ## Scope and extension points
 

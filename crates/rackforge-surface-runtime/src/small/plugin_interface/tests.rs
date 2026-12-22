@@ -41,6 +41,16 @@ fn shared_symbols_choose_their_drawing_in_physical_pixels() {
 }
 
 #[test]
+fn control_frames_accept_up_to_sixteen_positions() {
+    let mut spec: serde_json::Value = serde_json::from_str(SPEC).unwrap();
+    let frame = spec["pages"][0]["controls"][0]["frames"][0].clone();
+    for (count, accepted) in [(16, true), (17, false)] {
+        spec["pages"][0]["controls"][0]["frames"] = vec![frame.clone(); count].into();
+        assert_eq!(parse(&spec.to_string()).is_ok(), accepted);
+    }
+}
+
+#[test]
 fn discrete_frames_follow_choice_order_and_require_matching_counts() {
     let ui = parse(SPEC).unwrap();
     let page = ui.page("level").unwrap();

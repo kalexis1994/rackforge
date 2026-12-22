@@ -185,7 +185,7 @@ impl PluginInterface {
                     .is_some_and(|n| n > 6 || control.format.is_some())
                     || !valid(&control.parameter)
                     || control.label.as_ref().is_some_and(|s| !valid(s))
-                    || control.frames.len() > 8
+                    || control.frames.len() > 16
                     || controls.contains_key(&control.parameter)
                 {
                     return Err("Invalid or duplicate SMALL control".into());
@@ -286,29 +286,35 @@ impl PluginPage {
         }
         *text = text
             .replace('\u{b0}', "deg")
+            .replace('\u{b2}', "2")
             .replace('\u{b3}', "3")
             .replace('\u{d7}', "x");
     }
 
-    pub fn portrait(&self, id: &str, widget: Widget) -> Option<Portrait> {
-        if !matches!(self.layout, Layout::Portrait) {
-            return None;
-        }
-        let frames = self
-            .controls
-            .get(id)
-            .map(|hint| hint.frames.as_slice())
-            .unwrap_or_default();
+    pub(super) fn control_frame(&self, id: &str, widget: Widget) -> Option<&PlaySymbol> {
+        let frames = &self.controls.get(id)?.frames;
         let index = match widget {
             Widget::Knob { position, .. } | Widget::Fader { position, .. } => {
                 position.at(frames.len().saturating_sub(1))
             }
             Widget::Selector { selected, count } if count == frames.len() => selected,
             Widget::Toggle { on } if frames.len() == 2 => usize::from(on),
-            _ => 0,
+            _ if frames.len() == 1 => 0,
+            _ => return None,
         };
+        frames.get(index)
+    }
+
+    pub fn portrait(&self, id: &str, widget: Widget) -> Option<Portrait> {
+        if !matches!(self.layout, Layout::Portrait) {
+            return None;
+        }
         Some(Portrait {
-            illustration: frames.get(index).unwrap_or(&self.illustration).clone(),
+            illustration: self
+                .control_frame(id, widget)
+                .or_else(|| self.controls.get(id)?.frames.first())
+                .unwrap_or(&self.illustration)
+                .clone(),
             accent: self.accent,
         })
     }

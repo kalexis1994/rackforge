@@ -45,13 +45,25 @@ impl PluginHome {
 }
 
 impl Menu {
+    fn live_program_symbol<'a>(&self, ui: &'a PluginInterface, id: &str) -> Option<&'a PlaySymbol> {
+        let schema = self.plugin_parameter_schema.as_ref()?;
+        let parameter = schema.parameters.iter().find(|p| p.id == id)?;
+        let widget = crate::small::controls::parameter_widget(
+            parameter,
+            self.plugin_parameter_value(parameter),
+        );
+        ui.page(&parameter.page)?.control_frame(id, widget)
+    }
+
     pub(super) fn plugin_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
         let mut symbol = ui.symbol.clone();
         let mut memory = None;
         let mut tiles = Vec::with_capacity(ui.home.len());
         for component in &ui.home {
             let tile = match component {
-                Component::Program => {
+                Component::Program {
+                    illustration_parameter,
+                } => {
                     let programs = self
                         .plugin_library_entries()
                         .iter()
@@ -64,6 +76,12 @@ impl Menu {
                         if self.plugin_active_preset_id.is_none() {
                             memory = self.program_memory(ui, sound);
                         }
+                    }
+                    if let Some(frame) = illustration_parameter
+                        .as_deref()
+                        .and_then(|id| self.live_program_symbol(ui, id))
+                    {
+                        symbol = frame.clone();
                     }
                     let preset = self
                         .plugin_presets

@@ -154,6 +154,36 @@ const PROGRAMS: &str = r#"{
 }"#;
 
 #[test]
+fn home_follows_live_choice_order_without_changing_program_art() {
+    let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
+    spec["home"]["components"][0]["illustration_parameter"] = "shape".into();
+    spec["pages"] = serde_json::json!([{
+        "page":"mode", "title":"Mode", "layout":"portrait",
+        "controls":[{"parameter":"shape","frames":[
+            "<svg viewBox='0 0 16 16'><path d='M0 0H8V16H0Z'/></svg>",
+            "<svg viewBox='0 0 16 16'><path d='M8 0H16V16H8Z'/></svg>"
+        ]}]
+    }]);
+    let ui = parse(&spec.to_string()).unwrap();
+    let mut menu = instrument();
+    let home_art = |menu: &Menu, ui: &PluginInterface| menu.plugin_dashboard(ui).unwrap().symbol;
+    let first = home_art(&menu, &ui);
+    assert_ne!(first, ui.program_symbol("init"));
+    menu.sync_instance_parameter("one", 2, 20.);
+    let second = home_art(&menu, &ui);
+    assert_ne!(first, second);
+    let browser = enter(&mut menu, &ui, &[EncoderPress, EncoderPress]);
+    assert!(
+        matches!(browser.body, Body::Program(card) if card.symbol == ui.program_symbol("init"))
+    );
+    spec["home"]["components"][0]["illustration_parameter"] = "missing".into();
+    let fallback = parse(&spec.to_string()).unwrap();
+    assert_eq!(home_art(&menu, &fallback), fallback.program_symbol("init"));
+    spec["home"]["components"][0]["illustration_parameter"] = "".into();
+    assert!(parse(&spec.to_string()).is_err());
+}
+
+#[test]
 fn program_browser_keeps_the_active_sound_until_confirmation() {
     let ui = parse(PROGRAMS).unwrap();
     let mut menu = instrument();

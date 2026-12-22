@@ -91,6 +91,12 @@ and open Programs with an encoder press. It replaces the optional drawbar
 bank and can precede up to two indicators. Button 1 still opens the menu.
 The program browser works independently of the dashboard.
 
+An optional `"illustration_parameter": "register"` on the `program` component
+displays the current frame of that control beside the active sound. The
+dashboard follows parameter edits, including controller changes. Missing
+controls or incompatible frame sets fall back to the program artwork.
+The browser always shows each program's own illustration.
+
 ```json
 {
   "schema_version": 2,
@@ -167,7 +173,7 @@ Extra parameter IDs have no effect when a version lacks that parameter.
 | `widget` | `knob` or `fader` for existing continuous widgets. Meters, switches, triggers and selectors retain their semantics. |
 | `format` | `percent` for a unitless float from 0 to 1. Other domains keep their native units. |
 | `decimals` | Display precision from 0 to 6. Mutually exclusive with `format`. |
-| `frames` | Up to eight drawings or symbol references for a portrait control. Knobs and faders choose the nearest drawing across their range. A selector uses choice order when each choice has a drawing. Toggles accept two drawings in off/on order. Other cases use the first drawing. |
+| `frames` | Up to 16 drawings or symbol references per control. Knobs and faders choose the nearest drawing across their range. A selector uses choice order when each choice has a drawing. Toggles accept two drawings in off/on order. Other cases use the first drawing in the editor. |
 | `drawbar` | Group adjacent organ stops into a registration display. |
 
 Concert Grand uses the same page IDs as its sound engine. Its lid angle

@@ -141,7 +141,7 @@ impl Menu {
     }
 }
 
-fn parameter_widget(parameter: &ParameterDescriptor, value: f64) -> Widget {
+pub(super) fn parameter_widget(parameter: &ParameterDescriptor, value: f64) -> Widget {
     let (min, max, logarithmic) = match &parameter.kind {
         ParameterKind::Boolean { .. } => return Widget::Toggle { on: value >= 0.5 },
         ParameterKind::Trigger => return Widget::Trigger,

@@ -125,10 +125,6 @@ impl SlottedController {
     }
 }
 
-/// RackForge's own controller packages beyond the catalog: known here so
-/// they are offered their map even before a host installs them.
-const RACKFORGE_CONTROLLERS: &[&str] = &[rackforge_controller_catalog::BUNDLED_PROCESS_MANIFEST];
-
 /// Offer slot maps even before the bundled packages have been installed.
 pub fn slotted_controllers(controllers_root: Option<&Path>) -> Vec<SlottedController> {
     known_controller_packages(controllers_root)
@@ -157,7 +153,11 @@ pub fn known_controller_packages(
     let own = rackforge_controller_catalog::BUNDLED
         .iter()
         .map(|bundled| bundled.manifest)
-        .chain(RACKFORGE_CONTROLLERS.iter().copied());
+        .chain(
+            rackforge_controller_catalog::PROCESS_MANIFESTS
+                .iter()
+                .copied(),
+        );
     for text in own {
         let manifest = stamp_bundled_manifest(text, &[])
             .ok()
@@ -205,10 +205,10 @@ mod tests {
     use super::*;
     use rackforge_midi_api::control_layout::ControlSlot;
 
-    const KEYLAB_PACKAGE: &str = rackforge_controller_catalog::BUNDLED_PROCESS_MANIFEST;
-
+    #[cfg(feature = "bundled-controller")]
     fn keylab() -> SlottedController {
-        let manifest: ControllerPackageManifest = toml::from_str(KEYLAB_PACKAGE).unwrap();
+        let manifest: ControllerPackageManifest =
+            toml::from_str(rackforge_controller_catalog::PROCESS_MANIFESTS[0]).unwrap();
         manifest.validate().unwrap();
         SlottedController::from_manifest(&manifest).unwrap()
     }
@@ -244,8 +244,10 @@ mod tests {
         let controllers = slotted_controllers(None);
         assert_eq!(
             controllers.len(),
-            rackforge_controller_catalog::BUNDLED.len() + RACKFORGE_CONTROLLERS.len()
+            rackforge_controller_catalog::BUNDLED.len()
+                + rackforge_controller_catalog::PROCESS_MANIFESTS.len()
         );
+        #[cfg(feature = "bundled-controller")]
         assert!(
             controllers
                 .iter()
@@ -270,6 +272,7 @@ mod tests {
     /// The KeyLab's layout came from its own map: laid out again on its
     /// slots, it plays the organ as before.
     #[test]
+    #[cfg(feature = "bundled-controller")]
     fn the_keylab_plays_the_organ_on_the_controls_it_always_did() {
         let map = factory_maps(&[keylab()], &bundled_layouts()).remove(0);
         let organ = map.plugin("org.rackforge.organ").unwrap();

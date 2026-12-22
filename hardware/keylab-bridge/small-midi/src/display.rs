@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 use rackforge_controller_api::small::{
     DisplayFormat, DisplayReady, FrameHeader, FrameReply, Gesture, SMALL_V1, SmallDisplay,
 };
-use std::io::{Read, Write};
+use std::io::Write;
+mod stream;
+use stream::{DisplayEndpoint, FrameReader, send_performance};
 
 const GESTURES: [Gesture; 11] = [
     Gesture::Key1,
@@ -76,37 +78,45 @@ pub fn serve(driver: &str, display: &SmallDisplay) -> Result<()> {
     result
 }
 
-fn run(session: &mut Session, driver: &str, display: &SmallDisplay) -> Result<()> {
-    let caps = session.exchange(HELLO)?;
+pub fn serve_emulator(driver: &str, display: &SmallDisplay) -> Result<()> {
+    ensure!(display.emulator, "Emulation is not enabled");
+    let mut emulator = super::emulator::Emulator::connect()?;
+    run(&mut emulator, driver, display)
+}
+
+fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay) -> Result<()> {
+    let caps = endpoint.exchange(HELLO)?;
+    ensure!(
+        matches!(caps.len(), 12 | 13) && caps[6..11] == [128, 64, 1, 4, 1],
+        "Unexpected capabilities"
+    );
+    let controls_available = caps.get(12) == Some(&1);
     let ready = DisplayReady {
         driver: driver.into(),
         layout: SMALL_V1.into(),
         width: caps[6].into(),
         height: caps[7].into(),
         format: DisplayFormat::MonoPages,
-        fps: caps[11],
+        fps: caps[11].min(display.max_fps),
+        parameter_controls: Some(controls_available && display.parameter_controls),
     };
     display
         .negotiate(&ready, driver)
         .map_err(anyhow::Error::msg)?;
     let mut output = std::io::stdout().lock();
-    let mut input = std::io::stdin().lock();
+    let input = FrameReader::spawn()?;
     writeln!(output, "{}", serde_json::to_string(&ready)?)?;
     output.flush()?;
     let mut panel = Panel::default();
-    for sequence in 1..=u32::MAX {
-        let mut raw = [0; FrameHeader::SIZE];
-        if input.read(&mut raw[..1])? == 0 {
-            return Ok(());
-        }
-        input.read_exact(&mut raw[1..])?;
-        let header = FrameHeader::decode(raw, sequence).context("Unexpected frame header")?;
-        let mut pixels = [0; 1024];
-        input.read_exact(&mut pixels)?;
+    let mut live = false;
+    while let Some((header, pixels)) =
+        input.next(live, || send_performance(&mut output, endpoint.notes()?))?
+    {
+        let sequence = header.sequence;
         let packet = panel.present(&header, pixels)?;
-        let reply = session.exchange(&packet)?;
+        let reply = endpoint.exchange(&packet)?;
         ensure!(
-            reply[6..10] == panel.sequence.to_le_bytes(),
+            reply.get(6..10) == Some(panel.sequence.to_le_bytes().as_slice()),
             "Stale LCD acknowledgement"
         );
         let gestures = reply[10..]
@@ -118,12 +128,21 @@ fn run(session: &mut Session, driver: &str, display: &SmallDisplay) -> Result<()
                     .context("Unknown gesture")
             })
             .collect::<Result<Vec<_>>>()?;
-        let controls = if header.poll_controls {
-            let changes = session.exchange(b"RF\x01\x40\0\0")?;
+        let mut controls = if header.poll_controls && controls_available {
+            let changes = endpoint.exchange(b"RF\x01\x40\0\0")?;
             parameters::decode_changes(&changes[6..])?
         } else {
             Vec::new()
         };
+        live = endpoint.physical()
+            && display.performance_midi
+            && header.poll_controls
+            && controls_available;
+        if live {
+            let mut batch = endpoint.notes()?;
+            stream::separate_expression(&mut controls, &mut batch);
+            send_performance(&mut output, batch)?;
+        }
         let response = FrameReply {
             sequence,
             gestures,

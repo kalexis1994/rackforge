@@ -2,6 +2,7 @@
 //!
 //! This crate has no MIDI, SysEx, USB or controller-model knowledge.
 
+pub mod little_adapter;
 pub mod small;
 
 use rackforge_audio_api::{

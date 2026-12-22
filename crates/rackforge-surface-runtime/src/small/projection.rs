@@ -6,7 +6,7 @@ use crate::{
 
 impl Menu {
     pub fn render_small(&self) -> SmallScreen {
-        self.render_small_for(Viewport::KEYLAB)
+        self.render_small_for(Viewport::LCD_128X64)
     }
     pub fn render_small_for(&self, viewport: Viewport) -> SmallScreen {
         let mut screen = self.small_page(viewport).unwrap_or_else(|| {

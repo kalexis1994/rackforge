@@ -36,17 +36,6 @@ impl LiveControls {
             }
             self.armed = true;
         }
-        // Drain the shared scanner queue. Notes are not parameter controls.
-        let batch = NoteBatch::drain(&device.exchange_raw(EVENTS)?)?;
-        if batch.lost != self.reported_loss {
-            if self.reported_loss == 0 || batch.lost / 100 != self.reported_loss / 100 {
-                eprintln!(
-                    "Scanner gap at {} ms. Cumulative loss {}. Display remains linked.",
-                    batch.tick, batch.lost
-                );
-            }
-            self.reported_loss = batch.lost;
-        }
         self.pedal.refresh()?;
         let analog = controls::analog_sample(&device.exchange_raw(ANALOG)?)?;
         let rotary = controls::rotary_sample(&device.exchange_raw(ROTARY)?)?;
@@ -59,6 +48,32 @@ impl LiveControls {
         }
         packet[4] = (packet.len() - 6) as u8;
         Ok(packet)
+    }
+
+    pub(crate) fn notes(
+        &mut self,
+        device: &mut Device,
+    ) -> Result<rackforge_controller_api::small::PerformanceBatch> {
+        let mut result = rackforge_controller_api::small::PerformanceBatch::default();
+        // Each reply has at most four edges. Continue immediately through chords.
+        for _ in 0..32 {
+            let batch = NoteBatch::decode(&device.exchange_raw(EVENTS)?)?;
+            if self.reported_loss != batch.lost {
+                eprintln!(
+                    "Scanner gap at {} ms. Cumulative loss {}",
+                    batch.tick, batch.lost
+                );
+                self.reported_loss = batch.lost;
+                result.discontinuity = true;
+                result.performance.clear();
+            }
+            let full = batch.messages.len() == 4;
+            result.performance.extend(batch.messages);
+            if !full {
+                break;
+            }
+        }
+        Ok(result)
     }
 
     fn positions(&mut self, raw: [u16; 12], packet: &mut Vec<u8>) {
@@ -85,9 +100,9 @@ impl LiveControls {
             return;
         };
         for (index, remainder) in self.remainder.iter_mut().enumerate() {
-            // Leftward motion counted up on the test unit. Keep incomplete
-            // steps so alternating single transitions cancel even across polls.
-            *remainder -= i32::from(current[index].wrapping_sub(previous[index]));
+            // Preserve the counter direction for relative CCs. Partial turns
+            // cancel across polls, including when the signed counter wraps.
+            *remainder += i32::from(current[index].wrapping_sub(previous[index]));
             let steps = (*remainder / TRANSITIONS_PER_STEP).clamp(-63, 63);
             *remainder %= TRANSITIONS_PER_STEP;
             if steps != 0 {
@@ -150,6 +165,22 @@ mod tests {
     }
 
     #[test]
+    fn all_nine_knobs_increase_clockwise_and_decrease_counterclockwise() {
+        let mut controls = LiveControls::default();
+        let mut packet = Vec::new();
+        controls.turns([50; 9], &mut packet);
+        controls.turns([53; 9], &mut packet);
+        assert!(packet.is_empty());
+
+        for (counter, relative_cc) in [(54, 1), (50, 127), (42, 126), (50, 2)] {
+            controls.turns([counter; 9], &mut packet);
+            let expected: Vec<_> = (96..=104).map(|cc| [0xb0, cc, relative_cc]).collect();
+            assert_eq!(crate::decode_changes(&packet).unwrap(), expected);
+            packet.clear();
+        }
+    }
+
+    #[test]
     fn knob_noise_cancels_and_signed_counters_wrap() {
         let mut controls = LiveControls::default();
         let mut packet = Vec::new();
@@ -165,6 +196,6 @@ mod tests {
         counters[0] = i16::MIN + 3;
         counters[8] -= 8;
         controls.turns(counters, &mut packet);
-        assert_eq!(packet, [12, 127, 0, 20, 2, 0]);
+        assert_eq!(packet, [12, 1, 0, 20, 126, 0]);
     }
 }

@@ -2687,7 +2687,7 @@ impl DesktopApp {
     #[cfg(desktop_host)]
     fn handle_controller_event(&mut self, event: desktop_audio::DesktopControllerEvent) {
         use desktop_audio::DesktopControllerEvent;
-        use rackforge_controller_catalog::compatibility::InputPhase;
+        use rackforge_surface_runtime::little_adapter::InputPhase;
 
         match event {
             DesktopControllerEvent::MidiObserved {
@@ -3014,6 +3014,10 @@ impl DesktopApp {
                 #[cfg(desktop_host)]
                 web::DesktopControlCall::SmallControls(profile, messages) => {
                     self.accept_small_controls(profile, messages);
+                }
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallMidiLearn(source, message) => {
+                    self.observe_midi_learn_from_source(source, 3, message, Instant::now());
                 }
                 #[cfg(desktop_host)]
                 web::DesktopControlCall::SmallDisconnected(profile) => {
@@ -8314,8 +8318,13 @@ fn start_desktop_audio(
 
 /// Install the bundled package using the same manifest as the controller catalog.
 fn ensure_bundled_controller(rackforge_root: &Path) {
+    if !cfg!(feature = "bundled-controller") {
+        return;
+    }
     let target = rackforge_controller_package::development_target();
-    let template = rackforge_controller_catalog::BUNDLED_PROCESS_MANIFEST;
+    let &[template] = rackforge_controller_catalog::PROCESS_MANIFESTS else {
+        return;
+    };
     let Ok(package) =
         toml::from_str::<rackforge_controller_package::ControllerPackageManifest>(template)
     else {
@@ -8420,7 +8429,10 @@ fn external_controller_enabled(rackforge_root: &Path) -> bool {
         return false;
     }
     // An unrelated controller must never displace the built-in LITTLE fallback.
-    let fallback = rackforge_controller_catalog::compatibility::package_profile();
+    let Some(adapter) = rackforge_controller_catalog::little_fallback() else {
+        return false;
+    };
+    let fallback = adapter.profile();
     rackforge_controller_package::PackageStore::new(root)
         .list()
         .map(|installed| {
@@ -8953,6 +8965,7 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         }
         startup.advance(rackforge_core::startup::StartupPhase::BackgroundReady)?;
     }
+    app.web_servers.start_controller_displays();
     app.controller_shutdown = Some(controller_shutdown);
     app.controller_supervisor = Some(controller_supervisor);
     Ok(app)

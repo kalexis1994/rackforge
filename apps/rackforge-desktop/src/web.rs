@@ -96,6 +96,7 @@ struct WebState {
     package_scan_revision: Arc<AtomicU64>,
     /// Root of the controller package store (`<root>/controllers`).
     controllers_root: PathBuf,
+    display_sources: small::DisplaySources,
     /// Notes from a surface go straight to the audio thread through this.
     /// Routing them through the GUI thread capped them at one frame each —
     /// about sixty a second — so fast playing on a touch surface queued up
@@ -176,6 +177,8 @@ pub enum DesktopControlCall {
     SmallControls(Arc<crate::small_controls::SurfaceProfile>, Vec<[u8; 3]>),
     #[cfg(desktop_host)]
     SmallDisconnected(Arc<crate::small_controls::SurfaceProfile>),
+    #[cfg(desktop_host)]
+    SmallMidiLearn(rackforge_midi_api::MidiSourceDescriptor, [u8;3]),
     SmallGestures {
         target: SmallTarget,
         viewport: rackforge_surface_runtime::small::Viewport,
@@ -376,6 +379,7 @@ impl Drop for RunningServer {
 
 pub struct DesktopWebServers {
     _local: RunningServer,
+    display_start: Option<tokio::sync::oneshot::Sender<()>>,
     public: Option<RunningServer>,
     state: WebState,
     preferences: Arc<RwLock<WebServerPreferences>>,
@@ -384,6 +388,13 @@ pub struct DesktopWebServers {
 }
 
 impl DesktopWebServers {
+    /// Wait for package installation, MIDI port reservation and engine setup.
+    pub fn start_controller_displays(&mut self) {
+        if let Some(start) = self.display_start.take() {
+            let _ = start.send(());
+        }
+    }
+
     /// Where the framed control protocol listens; handed to controller
     /// drivers as `RACKFORGE_CONTROL_ADDR`.
     pub fn control_bridge_addr(&self) -> SocketAddr {
@@ -531,6 +542,7 @@ pub fn start(
         web_packages_cache: Arc::new(Mutex::new(None)),
         package_scan_revision: Arc::new(AtomicU64::new(0)),
         controllers_root: options.rackforge_root.join("controllers"),
+        display_sources: Default::default(),
         legacy_plugins_root: options.plugins_root.clone(),
         plugin_store_root: options.plugin_store_root.clone(),
         data_root: options.data_root.clone(),
@@ -544,11 +556,12 @@ pub fn start(
     let local_listener =
         std::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))?;
     let local_port = local_listener.local_addr()?.port();
+    let (display_start, display_ready) = tokio::sync::oneshot::channel();
     let local = spawn_server(
         local_listener,
         state.clone(),
         "rackforge-desktop-web-local",
-        true,
+        Some(display_ready),
     )?;
     let public = preferences
         .enabled
@@ -571,6 +584,7 @@ pub fn start(
     }
     Ok(DesktopWebServers {
         _local: local,
+        display_start: Some(display_start),
         public,
         state,
         preferences: shared_preferences,
@@ -780,15 +794,16 @@ fn bind_public_server(state: WebState, port: u16) -> anyhow::Result<RunningServe
     let listener =
         std::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port))
             .with_context(|| format!("opening public HTTP server on port {port}"))?;
-    spawn_server(listener, state, "rackforge-desktop-web-public", false)
+    spawn_server(listener, state, "rackforge-desktop-web-public", None)
 }
 
 fn spawn_server(
     listener: std::net::TcpListener,
     state: WebState,
     thread_name: &str,
-    allow_native_resources: bool,
+    display_ready: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> anyhow::Result<RunningServer> {
+    let allow_native_resources = display_ready.is_some();
     listener.set_nonblocking(true)?;
     let mut state = state;
     state.local_ui = allow_native_resources;
@@ -808,6 +823,18 @@ fn spawn_server(
                         let _ = discover_web_packages(&warm_state);
                     });
                 }
+                // Only the private runtime owns hardware. WebView reloads and
+                // public server restarts cannot create or interrupt a session.
+                let displays = display_ready.map(|ready| {
+                    let local = state.clone();
+                    let (stop, stopped) = tokio::sync::oneshot::channel();
+                    let task = tokio::spawn(async move {
+                        if ready.await.is_ok() {
+                            small::supervise(local, stopped).await;
+                        }
+                    });
+                    (stop, task)
+                });
                 let app = router(state, allow_native_resources);
                 let listener = tokio::net::TcpListener::from_std(listener)
                     .expect("adopt RackForge Desktop Web listener");
@@ -818,6 +845,10 @@ fn spawn_server(
                         }
                     }
                     _ = shutdown_receiver => {}
+                }
+                if let Some((stop, task)) = displays {
+                    let _ = stop.send(());
+                    let _ = tokio::time::timeout(Duration::from_millis(800), task).await;
                 }
             });
         })?;
@@ -869,8 +900,8 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
         let small_cache = small::Cache::default();
         router
             .route(
-                "/api/v1/small/output",
-                get(small::output::read).put(small::output::save),
+                "/api/v1/controllers/{controller_id}/display-source",
+                axum::routing::put(small::change_source),
             )
             .route(
                 "/api/v1/small/destinations",
@@ -2215,6 +2246,7 @@ async fn controller_catalog(State(state): State<WebState>) -> Response {
                 "roles": editor.roles,
                 "actions": editor.actions,
                 "output": controller.output_summary(),
+                "display_source": state.local_ui.then(|| state.display_sources.get(&controller.record.id)).flatten(),
             })
         })
         .collect();
@@ -3250,6 +3282,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3328,6 +3361,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3484,6 +3518,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(Some(audio_sender))),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3547,6 +3582,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3614,6 +3650,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3681,6 +3718,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3748,6 +3786,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3806,6 +3845,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),

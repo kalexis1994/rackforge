@@ -422,7 +422,7 @@ pub(super) fn example(label: &str) -> ComponentGallery {
     let mut gallery = ComponentGallery::default();
     gallery.apply_input(Input::Button4);
     for _ in 0..EXAMPLES.len() {
-        let screen = gallery.screen(Viewport::KEYLAB);
+        let screen = gallery.screen(Viewport::LCD_128X64);
         let super::Body::List {
             rows,
             selected,

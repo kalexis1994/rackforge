@@ -3857,7 +3857,6 @@ dependencies = [
  "rackforge-surface-runtime",
  "rackforge-ui",
  "serde_json",
- "tokio",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -3868,6 +3867,7 @@ dependencies = [
  "rackforge-controller-api",
  "rackforge-controller-arturia-keylab-essential-mk3",
  "rackforge-controller-package",
+ "rackforge-surface-runtime",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -3976,6 +3976,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
  "webbrowser",

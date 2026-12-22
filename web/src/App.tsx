@@ -55,7 +55,6 @@ import {
   
   
   IS_BROWSER_HOST,
-  isDesktopHost,
   isRemoteWebClient,
   isVstHost,
   
@@ -90,7 +89,6 @@ import {
 import { FirstRunScreen } from "./FirstRunScreen";
 import { BootCurtain } from "./components/BootCurtain";
 import { LivePage, type PerformanceGraphWorkspace } from "./LivePage";
-import { useSmallOutput } from "./small/useSmallOutput";
 import { TouchControllerPage } from "./TouchControllerPage";
 import {
   controllerPresentationTransition,
@@ -407,7 +405,6 @@ function RackForgeApp() {
     navigate,
   });
   const vstHost = isVstHost();
-  const smallOutput = useSmallOutput(isDesktopHost() && !vstHost);
   // The web builds open onto whatever the engine and the catalogue say, as
   // they arrive; the desktop shows its own startup before its window has an
   // interface at all, and a plugin host has no start of its own.
@@ -705,7 +702,6 @@ function RackForgeApp() {
               path="/settings"
               element={vstHost ? <Navigate to="/plugins" replace /> : settingsBootstrap ? (
                 <SettingsPage
-                  smallOutput={smallOutput}
                   initial={settingsBootstrap}
                   onConfigChange={(config) => setSettingsBootstrap((current) =>
                     current ? { ...current, config } : current

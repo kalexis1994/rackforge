@@ -6,10 +6,14 @@ pub struct Viewport {
 }
 
 impl Viewport {
-    pub const KEYLAB: Self = Self {
+    /// Default preview geometry when no display has been negotiated.
+    pub const LCD_128X64: Self = Self {
         width: 128,
         height: 64,
     };
+
+    /// Compatibility alias for callers of the original preview API.
+    pub const KEYLAB: Self = Self::LCD_128X64;
 
     pub fn new(width: usize, height: usize) -> Option<Self> {
         ((64..=1024).contains(&width) && (32..=512).contains(&height))

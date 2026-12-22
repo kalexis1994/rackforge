@@ -2,7 +2,7 @@
 pub(super) mod ports;
 mod registry;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub(crate) use rackforge_core::controller_surface::{SurfaceBindings, SurfaceProfile};
 pub(crate) use registry::ActiveSurfaces;
 

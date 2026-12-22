@@ -3,8 +3,8 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.8.0"
-controller_api = "^1.3"
+version = "0.10.1"
+controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
 source_id = "controller.arturia.keylab-essential-mk3.midi"
@@ -550,6 +550,8 @@ quality = "native"
 priority = 1
 
 [surfaces.display]
+emulator = true
+performance_midi = true
 width = 128
 height = 64
 format = "mono_pages"

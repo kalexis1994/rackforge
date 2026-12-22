@@ -11,6 +11,8 @@ fn display(format: DisplayFormat) -> SmallDisplay {
         partial_updates: true,
         rgb_lights: 4,
         parameter_controls: true,
+        emulator: false,
+        performance_midi: false,
         mapping: None,
         dedicated_midi_port: None,
     }
@@ -26,8 +28,15 @@ fn negotiates_a_color_display_without_keylab_geometry() {
         height: 181,
         format: profile.format,
         fps: 30,
+        parameter_controls: None,
     };
     assert_eq!(profile.negotiate(&ready, "test.color"), Ok(30));
+    ready.parameter_controls = Some(false);
+    assert_eq!(profile.negotiate(&ready, "test.color"), Ok(30));
+    profile.parameter_controls = false;
+    ready.parameter_controls = Some(true);
+    assert!(profile.negotiate(&ready, "test.color").is_err());
+    ready.parameter_controls = None;
     assert_eq!(profile.frame_bytes(), 320 * 181 * 2);
     assert_eq!(display(DisplayFormat::Rgb888).frame_bytes(), 320 * 181 * 3);
     assert_eq!(display(DisplayFormat::MonoPages).frame_bytes(), 320 * 23);

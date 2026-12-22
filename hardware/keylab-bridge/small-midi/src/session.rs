@@ -66,6 +66,10 @@ impl Session {
         Ok(reply)
     }
 
+    pub fn notes(&mut self) -> Result<rackforge_controller_api::small::PerformanceBatch> {
+        self.controls.notes(&mut self.device)
+    }
+
     pub fn release(&mut self) {
         if self.linked {
             // HELLO resets the firmware scanner and restores its idle screen.

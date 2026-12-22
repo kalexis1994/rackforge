@@ -1,7 +1,7 @@
 //! Controller display output and offline frame diagnostics.
 //! Only the local router registers these endpoints.
 mod controller;
-pub(super) mod output;
+mod display_sources;
 use super::{DesktopControlCall, SmallTarget, WebState};
 use axum::{
     Extension, Json,
@@ -10,7 +10,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
-pub(super) use controller::{connect, destinations};
+pub(super) use controller::{connect, destinations, supervise};
+pub(super) use display_sources::{DisplaySources, change_source};
 use rackforge_surface_runtime::{
     Input,
     small::{Change, ComponentGallery, PixelFormat, RetainedSurface, SoftKey, Viewport},
@@ -165,13 +166,15 @@ async fn exchange(
 #[derive(Clone, Copy, Deserialize, Serialize, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 enum Transport {
+    // Physical links can only be started by the native supervisor.
     #[default]
+    #[serde(skip_deserializing)]
     Usb,
     Emulator,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, Debug, PartialEq, Eq, Default)]
-enum Source {
+pub(super) enum Source {
     #[default]
     Session,
     Components,

@@ -1,10 +1,13 @@
 //! The host renders SMALL. A controller owns physical transfer, input and feedback.
 mod mapping;
+mod performance;
 pub use mapping::{MappingPolicy, NumberChange, RelativeControls};
+pub use performance::{DriverMessage, PerformanceBatch};
 use serde::{Deserialize, Serialize};
 
 pub const SMALL_V1: &str = "small@1";
 pub const DRIVER_COMMAND: &str = "small-stdio";
+pub const EMULATOR_COMMAND: &str = "small-emulator-stdio";
 pub const MAX_REPLY_BYTES: usize = 4096;
 pub const MAX_GESTURES: usize = 32;
 pub const MAX_CONTROLS: usize = 64;
@@ -24,6 +27,12 @@ pub struct SmallDisplay {
     pub height: u16,
     pub format: DisplayFormat,
     pub max_fps: u8,
+    /// The same driver can open a local emulator through the SMALL frame protocol.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub emulator: bool,
+    /// Ordered live MIDI between frame acknowledgements when the host is polling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub performance_midi: bool,
     pub soft_keys: u8,
     pub encoder: bool,
     #[serde(default)]
@@ -45,6 +54,9 @@ impl SmallDisplay {
         }
         if !(1..=120).contains(&self.max_fps) || self.soft_keys != 4 {
             return Err("small@1 requires four logical keys and 1..120 FPS".into());
+        }
+        if self.performance_midi && !self.parameter_controls {
+            return Err("Live MIDI requires an active control poll".into());
         }
         if let Some(mapping) = &self.mapping {
             if !self.parameter_controls {
@@ -76,6 +88,7 @@ impl SmallDisplay {
         self.validate()?;
         if ready.layout != SMALL_V1
             || ready.driver != expected_driver
+            || (ready.parameter_controls == Some(true) && !self.parameter_controls)
             || ready.fps == 0
             || ready.fps > self.max_fps
             || ready.width != self.width
@@ -97,6 +110,9 @@ pub struct DisplayReady {
     pub height: u16,
     pub format: DisplayFormat,
     pub fps: u8,
+    /// A specific connection can decline a feature advertised by its package.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parameter_controls: Option<bool>,
 }
 
 /// Binary header followed by exactly one negotiated framebuffer.

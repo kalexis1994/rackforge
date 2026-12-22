@@ -9,7 +9,6 @@ pub struct KeyLabDisplay {
     connection: MidiOutputConnection,
     switched_to_daw: bool,
     connected: bool,
-    pub failed: bool,
 }
 
 impl KeyLabDisplay {
@@ -30,7 +29,6 @@ impl KeyLabDisplay {
             connection,
             switched_to_daw: false,
             connected: false,
-            failed: false,
         };
         display.switched_to_daw = true;
         display.connected = true;
@@ -65,11 +63,7 @@ impl KeyLabDisplay {
     pub fn render(&mut self, update: &ScreenUpdate) -> Result<()> {
         let messages =
             keylab_protocol::render_update_messages(update).map_err(anyhow::Error::msg)?;
-        if let Err(error) = self.send_messages(messages) {
-            self.failed = true;
-            return Err(error);
-        }
-        Ok(())
+        self.send_messages(messages)
     }
 
     pub fn restore_best_effort(&mut self) {
@@ -80,5 +74,44 @@ impl KeyLabDisplay {
             self.connected = false;
             self.switched_to_daw = false;
         }
+    }
+}
+
+use rackforge_surface_runtime::little_adapter::{InputPhase, LittleAdapter, TextDisplay};
+
+pub struct StockAdapter;
+
+impl LittleAdapter for StockAdapter {
+    fn profile(&self) -> &'static rackforge_controller_api::ControllerProfile {
+        crate::controller::package_profile()
+    }
+
+    fn owns_endpoint(&self, name: &str) -> bool {
+        crate::controller::is_keylab_endpoint(name)
+    }
+
+    fn is_display_port(&self, name: &str) -> bool {
+        crate::controller::little_driver(name).is_some()
+    }
+
+    fn decode(&self, message: &[u8]) -> Option<(rackforge_surface_runtime::Input, InputPhase)> {
+        let keylab_protocol::ControllerEvent::Surface { input, phase } =
+            keylab_protocol::parse_input(message)?;
+        Some((input, phase))
+    }
+
+    fn open(&self, port: &str) -> Result<Box<dyn TextDisplay>, String> {
+        let display = KeyLabDisplay::open(port).map_err(|error| error.to_string())?;
+        Ok(Box::new(display))
+    }
+}
+
+impl TextDisplay for KeyLabDisplay {
+    fn render(&mut self, update: &ScreenUpdate) -> Result<(), String> {
+        self.render(update).map_err(|error| error.to_string())
+    }
+
+    fn restore_best_effort(&mut self) {
+        KeyLabDisplay::restore_best_effort(self);
     }
 }

@@ -1,6 +1,9 @@
-//! The local Desktop workspace owns the connection lifetime. Only status travels
-//! over its WebSocket. Rust handles frames and inputs directly.
+//! Desktop owns physical sessions. Local diagnostics may attach an emulator.
+mod automatic;
+pub(in crate::web) use automatic::supervise;
 mod package;
+#[cfg(desktop_host)]
+mod performance;
 #[cfg(test)]
 mod tests;
 
@@ -15,30 +18,16 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use rackforge_controller_catalog::compatibility::Terminal;
-use std::{
-    net::Ipv4Addr,
-    time::{Duration, Instant},
-};
-use tokio::{
-    net::TcpStream,
-    time::{self, timeout},
-};
+use std::time::{Duration, Instant};
+use tokio::time::{self, timeout};
 
-const PORT: u16 = 47861;
 const DEADLINE: Duration = Duration::from_secs(1);
 
 #[derive(serde::Deserialize)]
 pub(in crate::web) struct LinkRequest {
     source: Source,
-    #[serde(default)]
     transport: Transport,
     controller: Option<String>,
-}
-
-enum Connection {
-    Emulator(Terminal),
-    Package(package::Driver),
 }
 
 pub(in crate::web) async fn destinations(
@@ -66,7 +55,7 @@ pub(in crate::web) async fn connect(
     if !state.local_ui || !same_origin(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    upgrade.on_upgrade(move |socket| run(socket, state, cache, query))
+    upgrade.on_upgrade(move |socket| run_emulator(socket, state, cache, query))
 }
 
 pub(super) fn same_origin(headers: &HeaderMap) -> bool {
@@ -80,29 +69,17 @@ pub(super) fn same_origin(headers: &HeaderMap) -> bool {
             .is_some_and(|origin| origin.as_bytes() == format!("http://{host}").as_bytes())
 }
 
-async fn run(mut socket: WebSocket, state: WebState, cache: Cache, query: LinkRequest) {
+async fn run_emulator(mut socket: WebSocket, state: WebState, cache: Cache, query: LinkRequest) {
     let mut retry_ms = 700;
     loop {
         if socket.send(Message::Text("waiting".into())).await.is_err() {
             return;
         }
-        let acquire = async {
-            match query.transport {
-                Transport::Emulator => {
-                    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, PORT)).await?;
-                    Terminal::acquire(stream).await.map(Connection::Emulator)
-                }
-                #[cfg(desktop_host)]
-                Transport::Usb => package::Driver::open(
-                    state.controllers_root.clone(),
-                    query.controller.as_deref(),
-                )
-                .await
-                .map(Connection::Package),
-                #[cfg(not(desktop_host))]
-                Transport::Usb => Err(anyhow!("USB requires Desktop")),
-            }
-        };
+        let acquire = package::Driver::open(
+            state.controllers_root.clone(),
+            query.controller.as_deref(),
+            query.transport,
+        );
         let result = tokio::select! {
             biased;
             _=socket.recv()=>return,
@@ -148,54 +125,51 @@ impl Drop for ControlSession {
 }
 
 async fn drive(
-    terminal: &mut Connection,
+    terminal: &mut package::Driver,
     state: &WebState,
     cache: &Cache,
     source: Source,
 ) -> Result<()> {
-    let (viewport, fps) = match &*terminal {
-        Connection::Emulator(link) => (link.viewport, link.fps),
-        Connection::Package(link) => (link.viewport, link.fps),
-    };
+    let (viewport, fps) = (terminal.viewport, terminal.fps);
     let mut interval = time::interval(Duration::from_secs_f64(1.0 / f64::from(fps)));
     interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
-    let poll = !matches!(source, Source::Components);
+    let poll = terminal.is_physical();
+    let mut current = source;
     #[cfg(desktop_host)]
-    let session = match &*terminal {
-        Connection::Package(link) if poll && link.controls => Some(link.profile.clone()),
-        Connection::Emulator(link) if poll && link.controls => Some(link.profile()),
-        _ => None,
-    }
-    .map(crate::small_controls::resolve_surface)
-    .transpose()?
-    .map(|profile| ControlSession {
-        profile: std::sync::Arc::new(profile),
-        channel: state.control.clone(),
-    });
+    let session = (poll && terminal.controls)
+        .then(|| terminal.profile.clone())
+        .map(crate::small_controls::resolve_surface)
+        .transpose()?
+        .map(|profile| ControlSession {
+            profile: std::sync::Arc::new(profile),
+            channel: state.control.clone(),
+        });
     #[cfg(desktop_host)]
     let mut registered = false;
+    #[cfg(desktop_host)]
+    if let Some(session) = &session {
+        terminal.start_performance(state, session.profile.clone())?;
+    }
     let mut inputs = Vec::new();
     loop {
         interval.tick().await;
+        if poll {
+            let selected = state
+                .display_sources
+                .get(&terminal.profile.driver_id)
+                .unwrap_or_default();
+            if selected != current {
+                // Gestures belong to the screen that produced their legends.
+                inputs.clear();
+                current = selected;
+            }
+        }
         inputs = timeout(DEADLINE, async {
-            let mut screen = resolve_batch(state, cache, source, viewport, &inputs)
+            let mut screen = resolve_batch(state, cache, current, viewport, &inputs)
                 .await
                 .map_err(|status| anyhow!("{status}"))?;
             screen.set_animation_time(cache.animation_start.get_or_init(Instant::now).elapsed());
-            let (gestures, messages) = match &mut *terminal {
-                Connection::Package(link) => link.sync(screen, poll).await?,
-                Connection::Emulator(link) => {
-                    let gestures = link.sync(screen).await?;
-                    #[cfg(desktop_host)]
-                    if session.is_some() {
-                        (gestures, link.read_controls().await?)
-                    } else {
-                        (gestures, Vec::new())
-                    }
-                    #[cfg(not(desktop_host))]
-                    (gestures, Vec::new())
-                }
-            };
+            let (gestures, messages) = terminal.sync(screen, poll).await?;
             #[cfg(desktop_host)]
             if let Some(session) = &session
                 && (!registered || !messages.is_empty())

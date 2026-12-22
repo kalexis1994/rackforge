@@ -18,21 +18,26 @@ use rackforge_controller_package::{
 use std::fs;
 use std::path::Path;
 
-/// The bundled process driver and its optional legacy host adapters.
-/// Installed SMALL drivers are discovered through their manifests.
-pub const BUNDLED_PROCESS_MANIFEST: &str = include_str!(
-    "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
-);
+/// Uninstalled package templates offered by this build. Installed packages
+/// are always discovered independently, including in a host-only build.
+pub const PROCESS_MANIFESTS: &[&str] = &[
+    #[cfg(feature = "bundled-controller")]
+    include_str!(
+        "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
+    ),
+];
 
-#[cfg(feature = "desktop-compat")]
-pub mod compatibility {
-    pub use bundled_driver::{
-        controller::{is_keylab_endpoint as is_surface_endpoint, little_driver, package_profile},
-        decode_changes,
-        emulator::Terminal,
-        little_display::KeyLabDisplay as TextDisplay,
-        protocol::{ControllerEvent, InputPhase, parse_input},
-    };
+#[cfg(feature = "desktop-host")]
+pub fn little_fallback()
+-> Option<&'static dyn rackforge_surface_runtime::little_adapter::LittleAdapter> {
+    #[cfg(feature = "desktop-compat")]
+    {
+        Some(&bundled_driver::little_display::StockAdapter)
+    }
+    #[cfg(not(feature = "desktop-compat"))]
+    {
+        None
+    }
 }
 
 /// One shipped package: where it lives in the catalog, and its manifest.

@@ -7,29 +7,29 @@ controller can change the running session.
 
 ## Send SMALL to a controller
 
-Open **Settings → Screen** in local Desktop, select a **Display source**
-and enable **SMALL output**. The default source is **Session**. Output is
-off by default. Desktop stores these preferences in `data/settings/small-output.json`
-through the local-only `/api/v1/small/output` endpoint. Navigating to PLAY, MIDI Learn or another page
-keeps the link open. Changing the source acquires a new session. Switching
-off or closing Desktop ends the connection.
+Start Desktop and connect a compatible controller. The native host starts
+one physical session per enabled, trusted SMALL package after installing
+the bundled controller and reserving its dedicated ports. Each session
+starts in **Session** and retries independently when hardware is absent.
+Opening, navigating or reloading the web workspace leaves the link intact.
+Desktop ignores the former `data/settings/small-output.json` file, including
+saved off states and emulator selections.
 
-For a physical display open **rackforge.exe** and leave **Destination**
-on **Automatic (controller)**. The host selects a single eligible package.
-If several are installed, choose one by name. An explicit selection stays
-bound to its package ID even while that package is unavailable. Settings
-from before API 1.2 default to automatic selection. **Waiting for controller**
-means the handshake is pending. **Connected** confirms the link.
+Open **Controllers → Package → Display source** to change the view for
+one controller. The selection lasts for this Desktop run and survives a
+USB reconnect. Changing the view discards pending gestures from the
+previous view. The Components gallery isolates display gestures and
+example data. Musical inputs and parameter controls remain live.
 
 The Arturia package supports SMALL over the dedicated RackForge SMALL
 MIDI pair with firmware 0.0.14 through 0.0.17. The stock profile keeps
-LITTLE on its original ports. Switch SMALL off before using standalone
-MIDI diagnostics. Optional panel.txt, surface.txt and pedal.txt overrides
-can be placed beside the Desktop executable.
+LITTLE on its original ports. Close Desktop before using standalone MIDI
+diagnostics. Optional panel.txt, surface.txt and pedal.txt overrides can
+be placed beside the Desktop executable.
 
-For emulation, select **Local emulator** and run the lab in **Custom Rust**
-link mode. Only this option uses TCP on loopback port 47861. Switching
-destinations closes the previous session and starts a full redraw.
+The optional local emulator has its own session. Its driver can connect
+to the Arturia lab in **Custom Rust** link mode on loopback port 47861.
+Other drivers choose their own emulator transport.
 
 | Controller gesture | Function |
 | --- | --- |
@@ -40,14 +40,21 @@ destinations closes the previous session and starts a full redraw.
 | Press the fourth key | Go back, clear live peaks or undo an edit |
 | Hold the fourth key | Return to the active mode through the host |
 
-## Controller API 1.3
+## Controller API 1.5
 
-The local UI discovers enabled, executable drivers from
-/api/v1/small/destinations. The same-origin WebSocket /api/v1/small/controller
-owns the display session and only reports connection status. The web client
-chooses a package ID. The host resolves the executable from the installed
-package store, reusing the controller supervisor's trust and platform checks.
-Community drivers remain disabled under the default Desktop policy.
+Desktop tracks active package records. It resolves each executable from
+the installed package store, reusing the supervisor's trust, integrity and
+platform checks. Community drivers remain disabled under the default policy.
+A package can declare a dedicated MIDI input so Desktop can wait for it
+without repeatedly launching an absent driver. The driver opens the port.
+
+The local catalog returns `display_source` for eligible packages. A same-origin
+PUT to `/api/v1/controllers/{controller_id}/display-source` selects one
+view by JSON string. This endpoint cannot open or close a driver.
+Local diagnostics can enumerate `/api/v1/small/destinations`. The same-origin
+WebSocket `/api/v1/small/controller?transport=emulator&source=Session`
+accepts an optional `controller` package ID. It only opens emulator sessions.
+Closing it releases the emulator.
 
 A process-v1 package can declare a small@1 entry alongside little@1. Its
 surfaces.display table gives the width, height, format, maximum frame rate,
@@ -58,11 +65,17 @@ The existing text viewport belongs to LITTLE. See the [Rust contract](../../crat
 
 ### Private pipe protocol
 
-1. Desktop launches the package with the single argument small-stdio,
-   without opening a console. Each direction uses a dedicated pipe.
+1. Desktop launches the package without opening a console. The single
+   argument is small-stdio for hardware or small-emulator-stdio for a
+   driver declaring emulator = true in its surfaces.display table.
+   Both modes use the same trust policy, profile and private pipes.
+   A driver without the flag remains eligible for hardware only.
    The driver's first stdout line is a JSON DisplayReady. The host checks
    the ID, layout, dimensions and format against the manifest. The refresh
-   rate may be lower than the manifest limit.
+   rate may be lower than the manifest limit. A driver may set
+   parameter_controls to false in DisplayReady to disable polling and
+   mapping for a display-only peer. Omitting the field inherits the
+   manifest value. A reply cannot enable undeclared controls.
 2. Each request starts with a little-endian u32 sequence beginning at 1,
    a one-byte control poll flag, and four RGB888 key colors. Exactly one
    full framebuffer follows in mono_pages, rgb565_be or rgb888. The driver
@@ -70,9 +83,9 @@ The existing text viewport belongs to LITTLE. See the [Rust contract](../../crat
 3. One newline-terminated JSON FrameReply confirms the sequence and returns
    up to 32 gestures and 64 unique parameter changes. The host checks the
    entire batch before dispatch. Only CC 0–119 and pitch bend are accepted.
-   Components always disables auxiliary controls. Each reply including
+   Only physical sessions poll auxiliary controls. Each reply including
    its delimiter is bounded to 4096 bytes. Log output belongs on stderr.
-4. EOF releases the display. Cancelling the WebSocket closes the pipe.
+4. EOF releases the display. Desktop closes physical pipes at shutdown.
    A stalled driver is reaped. A new session starts with sequence 1 and a
    fresh frame. The first handshake has five seconds and a frame has one.
 
@@ -82,9 +95,41 @@ repository. The bundled [driver snapshot](../../hardware/keylab-bridge) and
 let RackForge build without that checkout. Run python snapshot.py in the
 driver repository to verify the snapshot before updating it.
 
+### Playing a MIDI instrument
+
+A driver supporting live performance opts in with `performance_midi = true`
+and `parameter_controls = true` in its SMALL display table. The physical
+connection polls while attached, across all display views.
+The emulator cannot play the instrument. A controller package
+can keep its standard musical MIDI port instead by leaving this flag off.
+Use one delivery path for each physical note.
+
+The live driver's stdout carries one bounded JSON object per line. A frame
+acknowledgement has the usual sequence. Between replies the driver can send
+an ordered batch independent of the frame rate.
+
+```json
+{"performance":[[144,60,88],[153,36,109],[128,60,0],[137,36,0]],"discontinuity":false}
+```
+
+A batch holds up to 128 three-byte messages. Note on, note off, pitch bend,
+modulation (CC1) and sustain (CC64) are accepted on all 16 channels. The
+whole batch is checked before dispatch. Repeated notes retain their order.
+The audio queue receives each event once, with the package source identity.
+A discontinuity releases held notes, pedal and wheels before processing new
+events. An empty batch is legal only to signal a discontinuity. Disconnect
+also releases this session's state.
+
+The KeyLab package preserves keyboard notes on channel 1 and pads on
+channel 10. The two wheels retain their MIDI resolutions. A calibrated
+pedal.txt next to Desktop enables sustain. Raw mode leaves the jack inactive.
+Faders and encoders continue to use the parameter path. The USB driver
+reads pending chords in batches of four and requests note edges while
+waiting for more display frames.
+
 ### Connecting plugin parameters
 
-Choose **Session** and enable **SMALL output**. The driver identifies its
+When Desktop connects, the driver identifies its
 controller package and returns normalized MIDI changes. Desktop resolves
 the map by package ID for each instrument and Rack slot. Two controllers
 can use the same CC with different meanings. Their source IDs isolate
@@ -127,14 +172,39 @@ these controls. Detaching the driver releases its active bindings.
 The Arturia package retains `rackforge.small.keylab` for existing sessions.
 Its SMALL program uses CC 96–104 for relative knobs and 105–113 for faders.
 Its dedicated port, stock port aliases and legacy CC translations live
-in the package. The old TCP emulator and stock LITTLE fallback are supplied
-by the driver's optional `desktop-compat` feature.
+in the package. The emulator runs inside the installed driver. Only the
+optional in-process LITTLE fallback uses the driver’s `desktop-compat` feature.
+
+### Desktop build options
+
+Use `dist/windows-x86_64/rackforge.exe` for local Windows testing.
+Close Desktop before publishing the next build. Keep the same path and
+the adjacent panel, surface, keybed and pedal profiles. The Windows build
+script `tools/build-windows-desktop.ps1` already targets that directory
+and builds the web assets and embedded driver first. When building with
+Cargo directly after a clean checkout, run `pnpm --dir web build` first.
+A standalone driver export is only needed for independent distribution.
+
+The default build offers the bundled process package and a stock LITTLE
+fallback for installations without a running supervisor. The two Cargo
+features are independent.
+
+| Desktop feature | Purpose |
+| --- | --- |
+| bundled-controller | Include the package template, factory slots and optional embedded executable |
+| legacy-little | Link the in-process text adapter for the stock controller |
+
+To build Desktop with only installed process drivers and the declarative
+catalog, use the normal platform build environment and run
+`cargo build -p rackforge-desktop --no-default-features`. Both SMALL
+destinations remain available through installed packages. This build
+ignores RACKFORGE_BUNDLED_CONTROLLER_DRIVER.
 
 ## Components
 
 Select **Components** as the display source to try a private instrument defined in
 [gallery.json](../../crates/rackforge-surface-runtime/src/small/gallery.json).
-The gallery uses private example values and keeps the live session unchanged. **Pulse** steps through sample output
+The gallery uses private example values for the dial and soft keys. **Pulse** steps through sample output
 levels. Press **Back** in Studio to open the example browser. Turn the encoder
 to choose a demonstration and press it to enter. The fourth key cancels an
 edit. **Reset** in the browser or holding the fourth key anywhere in the

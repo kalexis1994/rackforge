@@ -2,8 +2,8 @@
 use super::*;
 use anyhow::{Context, ensure};
 use rackforge_controller_api::small::{
-    DRIVER_COMMAND, DisplayFormat, DisplayReady, FrameHeader, FrameReply, Gesture, MAX_REPLY_BYTES,
-    SMALL_V1, SmallDisplay,
+    DRIVER_COMMAND, DisplayFormat, DisplayReady, EMULATOR_COMMAND, FrameHeader, FrameReply,
+    Gesture, MAX_REPLY_BYTES, SMALL_V1, SmallDisplay,
 };
 use rackforge_controller_package::{InstalledController, PackageStore, supervise};
 use rackforge_surface_runtime::{
@@ -16,7 +16,7 @@ use tokio::{
     process::{Child, ChildStdin, ChildStdout, Command},
 };
 
-fn display(controller: &InstalledController) -> Option<&SmallDisplay> {
+pub(super) fn display(controller: &InstalledController) -> Option<&SmallDisplay> {
     supervise::ensure_executable(controller, false).ok()?;
     controller
         .package
@@ -40,28 +40,65 @@ pub(super) async fn available(root: PathBuf) -> Result<Vec<InstalledController>>
 pub(super) struct Driver {
     child: Option<Child>,
     input: Option<ChildStdin>,
-    output: BufReader<ChildStdout>,
+    output: Option<BufReader<ChildStdout>>,
+    #[cfg(desktop_host)]
+    performance: Option<super::performance::PerformanceReader>,
+    #[cfg(desktop_host)]
+    supports_performance: bool,
     pub profile: rackforge_controller_api::ControllerProfile,
     pub viewport: Viewport,
     pub fps: u8,
     pub controls: bool,
+    transport: Transport,
     format: PixelFormat,
     previous: Option<RetainedSurface>,
     sequence: u32,
 }
 
 impl Driver {
-    pub async fn open(root: PathBuf, selected: Option<&str>) -> Result<Self> {
-        let mut packages = available(root).await?;
-        packages.retain(|p| selected.is_none_or(|id| id == p.record.id));
+    pub fn is_physical(&self) -> bool {
+        self.transport == Transport::Usb
+    }
+
+    pub async fn open(root: PathBuf, selected: Option<&str>, transport: Transport) -> Result<Self> {
+        Self::launch(root, selected, transport, &[]).await
+    }
+
+    pub(super) async fn launch(
+        root: PathBuf,
+        selected: Option<&str>,
+        transport: Transport,
+        env: &[(String, String)],
+    ) -> Result<Self> {
+        let mut packages = match selected {
+            Some(id) => {
+                let id = id.to_owned();
+                let installed =
+                    tokio::task::spawn_blocking(move || PackageStore::new(root).resolve(&id))
+                        .await??;
+                ensure!(
+                    display(&installed).is_some(),
+                    "Unavailable SMALL controller"
+                );
+                vec![installed]
+            }
+            None => available(root).await?,
+        };
+        packages.retain(|p| {
+            selected.is_none_or(|id| id == p.record.id)
+                && (transport == Transport::Usb || display(p).is_some_and(|d| d.emulator))
+        });
         let [installed] = packages.as_slice() else {
             anyhow::bail!("Select one enabled SMALL controller")
         };
         let profile = display(installed).context("Missing SMALL surface")?;
         let id = installed.record.id.clone();
-        let mut command =
-            supervise::controller_command(installed, &[DRIVER_COMMAND.to_owned()], &[])
-                .map_err(anyhow::Error::msg)?;
+        let mode = match transport {
+            Transport::Usb => DRIVER_COMMAND,
+            Transport::Emulator => EMULATOR_COMMAND,
+        };
+        let mut command = supervise::controller_command(installed, &[mode.to_owned()], env)
+            .map_err(anyhow::Error::msg)?;
         let exe = std::env::current_exe()?;
         command.env(
             "RACKFORGE_SURFACE_PROFILES",
@@ -87,15 +124,39 @@ impl Driver {
         Ok(Self {
             child: Some(child),
             input: Some(input),
-            output,
+            output: Some(output),
+            #[cfg(desktop_host)]
+            performance: None,
+            #[cfg(desktop_host)]
+            supports_performance: transport == Transport::Usb && profile.performance_midi,
             profile: installed.package.manifest().profile(),
             viewport,
             fps,
-            controls: profile.parameter_controls,
+            controls: ready
+                .parameter_controls
+                .unwrap_or(profile.parameter_controls),
             format,
+            transport,
             previous: None,
             sequence: 0,
         })
+    }
+
+    #[cfg(desktop_host)]
+    pub(super) fn start_performance(
+        &mut self,
+        state: &WebState,
+        surface: std::sync::Arc<crate::small_controls::SurfaceProfile>,
+    ) -> Result<()> {
+        if self.supports_performance && self.controls {
+            let output = self.output.take().context("Performance already active")?;
+            self.performance = Some(super::performance::PerformanceReader::start(
+                output,
+                state.clone(),
+                surface,
+            ));
+        }
+        Ok(())
     }
 
     pub async fn sync(
@@ -124,7 +185,21 @@ impl Driver {
                 .insert(RetainedSurface::new(screen, self.format))
         };
         let input = self.input.as_mut().context("Driver closed")?;
-        let reply = exchange_frame(input, &mut self.output, &header, frame.pixels()).await?;
+        write_frame(input, &header, frame.pixels()).await?;
+        let reply: FrameReply = match self.output.as_mut() {
+            Some(output) => read_reply(output).await?,
+            #[cfg(desktop_host)]
+            None => {
+                self.performance
+                    .as_mut()
+                    .context("Missing performance reader")?
+                    .next_frame()
+                    .await?
+            }
+            #[cfg(not(desktop_host))]
+            None => anyhow::bail!("Missing controller output"),
+        };
+        reply.validate(&header).map_err(anyhow::Error::msg)?;
         Ok((
             reply.gestures.into_iter().map(gesture).collect(),
             reply.controls,
@@ -132,18 +207,25 @@ impl Driver {
     }
 }
 
-async fn exchange_frame(
+async fn write_frame(
     input: &mut (impl tokio::io::AsyncWrite + Unpin),
-    output: &mut (impl tokio::io::AsyncBufRead + Unpin),
     header: &FrameHeader,
     pixels: &[u8],
-) -> Result<FrameReply> {
+) -> Result<()> {
     input.write_all(&header.encode()).await?;
     input.write_all(pixels).await?;
     input.flush().await?;
-    let reply: FrameReply = read_reply(output).await?;
-    reply.validate(header).map_err(anyhow::Error::msg)?;
-    Ok(reply)
+    Ok(())
+}
+
+impl Driver {
+    pub(super) async fn close(mut self) -> Result<()> {
+        self.input.take();
+        if let Some(mut child) = self.child.take() {
+            timeout(Duration::from_secs(2), child.wait()).await??;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Driver {
@@ -163,7 +245,7 @@ impl Drop for Driver {
     }
 }
 
-async fn read_reply<T: serde::de::DeserializeOwned>(
+pub(super) async fn read_reply<T: serde::de::DeserializeOwned>(
     stream: &mut (impl tokio::io::AsyncBufRead + Unpin),
 ) -> Result<T> {
     let mut line = Vec::new();
@@ -227,6 +309,8 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
             partial_updates: false,
             rgb_lights: 4,
             parameter_controls: true,
+            emulator: false,
+            performance_midi: false,
             mapping: None,
             dedicated_midi_port: None,
         };
@@ -237,6 +321,7 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
             height: 180,
             format,
             fps: 45,
+            parameter_controls: None,
         };
         assert_eq!(display.negotiate(&ready, "example.color"), Ok(45));
         let viewport = Viewport::new(display.width.into(), display.height.into()).unwrap();
@@ -261,10 +346,12 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
             assert_eq!(pixels, expected);
             device.write_all(b"{\"sequence\":1,\"gestures\":[\"press\",\"right\"],\"controls\":[[176,20,75]]}\n").await.unwrap();
         });
-        let reply = timeout(
-            DEADLINE,
-            exchange_frame(&mut write, &mut read, &header, frame.pixels()),
-        )
+        let reply = timeout(DEADLINE, async {
+            write_frame(&mut write, &header, frame.pixels()).await?;
+            let reply: FrameReply = read_reply(&mut read).await?;
+            reply.validate(&header).map_err(anyhow::Error::msg)?;
+            Ok::<_, anyhow::Error>(reply)
+        })
         .await??;
         assert_eq!(
             reply.gestures.into_iter().map(gesture).collect::<Vec<_>>(),

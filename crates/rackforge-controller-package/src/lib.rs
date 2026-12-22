@@ -31,7 +31,7 @@ pub const CONTROLLER_PACKAGE_SCHEMA_VERSION: u32 = 1;
 /// The layered schema: identity, the controller's inputs, the meanings given
 /// to them, and optionally a driver (docs/architecture/controller-packages-v2.md).
 pub const CONTROLLER_PACKAGE_SCHEMA_VERSION_2: u32 = 2;
-pub const CONTROLLER_DRIVER_API_VERSION: &str = "1.3.0";
+pub const CONTROLLER_DRIVER_API_VERSION: &str = "1.5.0";
 pub const CONTROLLER_MANIFEST_FILE: &str = "rackforge-controller.toml";
 pub const INSTALL_RECORD_SCHEMA_VERSION: u32 = 1;
 pub const PROCESS_DRIVER_PROTOCOL_VERSION: u32 = 1;
@@ -1372,7 +1372,11 @@ impl PackageStore {
     }
 
     pub fn resolve(&self, id: &str) -> Result<InstalledController, PackageError> {
-        let record = self.read_active_record(id)?;
+        self.resolve_record(self.read_active_record(id)?)
+    }
+
+    fn resolve_record(&self, record: InstallRecord) -> Result<InstalledController, PackageError> {
+        let id = &record.id;
         let package =
             ControllerPackage::open(self.root.join("packages").join(id).join(&record.version))?;
         if package.manifest.id != record.id || package.manifest.version != record.version {
@@ -1420,6 +1424,15 @@ impl PackageStore {
     }
 
     pub fn list(&self) -> Result<Vec<InstalledController>, PackageError> {
+        self.active_records()?
+            .into_iter()
+            .map(|record| self.resolve_record(record))
+            .collect()
+    }
+
+    /// Cheap inventory for change detection. Always resolve the package and
+    /// check execution policy before launching a driver.
+    pub fn active_records(&self) -> Result<Vec<InstallRecord>, PackageError> {
         let active = self.root.join("active");
         if !active.exists() {
             return Ok(Vec::new());
@@ -1437,9 +1450,9 @@ impl PackageStore {
             let Some(id) = path.file_stem().and_then(|value| value.to_str()) else {
                 continue;
             };
-            controllers.push(self.resolve(id)?);
+            controllers.push(self.read_active_record(id)?);
         }
-        controllers.sort_by(|left, right| left.record.id.cmp(&right.record.id));
+        controllers.sort_by(|left, right| left.id.cmp(&right.id));
         Ok(controllers)
     }
 

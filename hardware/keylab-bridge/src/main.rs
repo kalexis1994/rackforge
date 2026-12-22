@@ -209,17 +209,21 @@ fn main() {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    if env::args()
-        .skip(1)
-        .eq([rackforge_controller_api::small::DRIVER_COMMAND])
-    {
+    use rackforge_controller_api::small::{DRIVER_COMMAND, EMULATOR_COMMAND};
+    let emulator = env::args().skip(1).eq([EMULATOR_COMMAND]);
+    if emulator || env::args().skip(1).eq([DRIVER_COMMAND]) {
         let profile = controller::package_profile();
         let display = profile
             .surfaces
             .iter()
             .find_map(|s| s.display.as_ref())
             .ok_or("Missing SMALL display")?;
-        return rackforge_small_midi::serve(&profile.driver_id, display).map_err(Into::into);
+        let serve = if emulator {
+            rackforge_small_midi::serve_emulator
+        } else {
+            rackforge_small_midi::serve
+        };
+        return serve(&profile.driver_id, display).map_err(Into::into);
     }
     let cli = parse_args(env::args().skip(1))?;
     match &cli.command {

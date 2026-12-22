@@ -6,7 +6,7 @@ use cpal::{BufferSize, FromSample, Sample, SampleFormat, SizedSample, SupportedB
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput};
 use rackforge_audio_api::{InputMeter, OutputMeter, OutputMeterSnapshot};
 use rackforge_control_api::PluginParameterValue;
-use rackforge_controller_catalog::compatibility::{self, TextDisplay};
+use rackforge_controller_catalog::little_fallback;
 use rackforge_core::parallel_render::{
     self, ParallelUnits, RenderPool, RenderTelemetry, ScheduledSlot, UnitJob,
     process_slots_sequential, spawn_telemetry_publisher,
@@ -34,6 +34,7 @@ use rackforge_session_api::{
     rackforge_parameter_input, semantic_control_input,
 };
 use rackforge_surface_api::{SurfaceActivationRequest, SurfaceActivationResponse};
+use rackforge_surface_runtime::little_adapter::{InputPhase, TextDisplay};
 use rackforge_surface_runtime::{
     Input as SurfaceInput, Screen, ScreenMailbox, SurfaceUpdatePriority,
 };
@@ -2024,7 +2025,7 @@ pub enum DesktopControllerEvent {
     Disconnected,
     Surface {
         input: SurfaceInput,
-        phase: compatibility::InputPhase,
+        phase: InputPhase,
     },
     RackForgeParameter(RackForgeParameterInput),
     SemanticControl(SemanticControlInput),
@@ -3946,7 +3947,7 @@ impl MidiSupervisor {
             .spawn(move || {
                 let mut connections = BTreeMap::new();
                 let mut ump = UmpInputs::new();
-                let mut display = None;
+                let mut display: Option<Box<dyn TextDisplay>> = None;
                 // Read afresh at every reconcile: the settings page may have
                 // ticked a keyboard since the last one.
                 let wanted = || {
@@ -3996,15 +3997,13 @@ impl MidiSupervisor {
                     // The mailbox owns coalescing: while SysEx is settling,
                     // producers replace the pending semantic screen and the
                     // next tick takes only the newest revision.
-                    if let Some(display) = display.as_mut()
+                    if let Some(opened) = display.as_mut()
                         && let Some(update) = display_mailbox.take()
-                        && let Err(error) = display.render(&update)
+                        && let Err(error) = opened.render(&update)
                     {
                         eprintln!("DESKTOP_LITTLE_DISPLAY_FAILED error={error:#}");
                         display_mailbox.invalidate_delivery();
-                        display.restore_best_effort();
-                    }
-                    if display.as_ref().is_some_and(|display| display.failed) {
+                        opened.restore_best_effort();
                         display = None;
                     }
                     // A selection the player just changed does not wait out
@@ -4096,19 +4095,24 @@ impl MidiSupervisor {
     }
 }
 
-/// The ports this host may open, given who owns the surface.
-///
-/// When an installed controller package is enabled, ITS driver owns the
-/// surface: the built-in KeyLab handling stands down and the surface endpoint
-/// (Windows MIDI ports are exclusive-open) is left for the driver. Note
-/// endpoints (ALV and friends) stay captured.
+fn is_display_port(name: &str) -> bool {
+    little_fallback().is_some_and(|adapter| adapter.is_display_port(name))
+}
+
+fn is_surface_endpoint(name: &str) -> bool {
+    little_fallback().is_some_and(|adapter| adapter.owns_endpoint(name))
+}
+
+/// Leave dedicated protocol ports and externally managed display ports to their drivers.
 fn openable_midi_ports(selected: Vec<String>, yield_text_surface: bool) -> BTreeSet<String> {
     selected
         .into_iter()
         .filter(|name| {
             let port = crate::ump_input::endpoint_name(name).unwrap_or(name);
-            if super::small_controls::ports::reserved(port) {return false;}
-            let yielded = yield_text_surface && compatibility::little_driver(port).is_some();
+            if super::small_controls::ports::reserved(port) {
+                return false;
+            }
+            let yielded = yield_text_surface && is_display_port(port);
             if yielded {
                 println!(
                     "DESKTOP_MIDI_SOURCE_YIELDED name={name:?} reason=\"an installed controller package owns this port\""
@@ -4225,7 +4229,7 @@ impl GroupRoutes {
             }
             let route = Some((
                 stable_midi_source_key(&name),
-                compatibility::is_surface_endpoint(&source.port_name),
+                is_surface_endpoint(&source.port_name),
             ));
             match source.group {
                 Some(group) => routes.by_group[usize::from(group & 0xf)] = route,
@@ -4266,11 +4270,7 @@ fn reconcile_ump_inputs(
         if let Some((_, names)) = ump.connections.remove(&endpoint) {
             for name in names {
                 eprintln!("DESKTOP_MIDI_SOURCE_LOST name={name:?}");
-                if compatibility::little_driver(
-                    crate::ump_input::endpoint_name(&name).unwrap_or(&name),
-                )
-                .is_some()
-                {
+                if is_display_port(crate::ump_input::endpoint_name(&name).unwrap_or(&name)) {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Disconnected);
                 }
             }
@@ -4382,7 +4382,7 @@ fn reconcile_midi_inputs(
     for name in lost {
         connections.remove(&name);
         eprintln!("DESKTOP_MIDI_SOURCE_LOST name={name:?}");
-        if compatibility::little_driver(&name).is_some() {
+        if is_display_port(&name) {
             let _ = controller_sender.try_send(DesktopControllerEvent::Disconnected);
         }
         let _ = controller_sender.try_send(DesktopControllerEvent::MidiInputLost { name });
@@ -4401,7 +4401,7 @@ fn reconcile_midi_inputs(
             Ok(connection) => {
                 connections.insert(name.clone(), connection);
                 println!("DESKTOP_MIDI_SOURCE_CONNECTED name={name:?}");
-                if compatibility::little_driver(name).is_some() {
+                if is_display_port(name) {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Connected);
                 } else {
                     let _ =
@@ -4429,16 +4429,9 @@ fn desired_midi_inputs(
     yield_text_surface: bool,
 ) -> BTreeSet<String> {
     let mut desired = selected.clone();
-    // The built-in surface handling force-captures the text surface's surface
-    // port -- unless an installed controller package owns the hardware,
-    // in which case that port belongs to ITS driver.
+    // Only the optional LITTLE fallback requests an unselected port.
     if !yield_text_surface {
-        desired.extend(
-            present
-                .iter()
-                .filter(|name| compatibility::little_driver(name).is_some())
-                .cloned(),
-        );
+        desired.extend(present.iter().filter(|name| is_display_port(name)).cloned());
     }
     // A port whose packet twin is selected is heard through the packets:
     // the same device on both transports would play every note twice.
@@ -4489,31 +4482,21 @@ fn deliver_midi_message(
             observed_at: Instant::now(),
         });
     }
-    if surface_input && let Some(event) = compatibility::parse_input(message) {
-        let event = match event {
-            compatibility::ControllerEvent::Surface { input, phase } => {
-                DesktopControllerEvent::Surface { input, phase }
+    if surface_input && let Some(adapter) = little_fallback() {
+        if let Some((input, phase)) = adapter.decode(message) {
+            let _ = controller_sender.try_send(DesktopControllerEvent::Surface { input, phase });
+            return;
+        }
+        if let Some(profile) = adapter.profile().semantic_profile.as_ref() {
+            if let Some(input) = rackforge_parameter_input(profile, message) {
+                let _ =
+                    controller_sender.try_send(DesktopControllerEvent::RackForgeParameter(input));
+                return;
             }
-        };
-        let _ = controller_sender.try_send(event);
-        return;
-    }
-    if surface_input
-        && let Some(input) = compatibility::package_profile()
-            .semantic_profile
-            .as_ref()
-            .and_then(|profile| rackforge_parameter_input(profile, message))
-    {
-        let _ = controller_sender.try_send(DesktopControllerEvent::RackForgeParameter(input));
-        return;
-    }
-    if surface_input
-        && let Some(input) = compatibility::package_profile()
-            .semantic_profile
-            .as_ref()
-            .and_then(|profile| semantic_control_input(profile, message))
-    {
-        let _ = controller_sender.try_send(DesktopControllerEvent::SemanticControl(input));
+            if let Some(input) = semantic_control_input(profile, message) {
+                let _ = controller_sender.try_send(DesktopControllerEvent::SemanticControl(input));
+            }
+        }
     }
     if message.is_empty() || message.len() > 3 {
         return;
@@ -4589,7 +4572,7 @@ fn connect_midi_input(
         .into_iter()
         .find(|port| midi.port_name(port).as_deref() == Ok(name))
         .with_context(|| format!("Windows MIDI input {name:?} disappeared before connection"))?;
-    let surface_input = compatibility::is_surface_endpoint(name);
+    let surface_input = is_surface_endpoint(name);
     let source = stable_midi_source_key(name);
     let mut arrival = MidiArrivalClock::default();
     // Taken just before the port starts, so arrivals and the driver's
@@ -4883,12 +4866,15 @@ impl MidiLateLog {
 }
 
 fn reconcile_text_display(
-    display: &mut Option<TextDisplay>,
+    display: &mut Option<Box<dyn TextDisplay>>,
     display_mailbox: &ScreenMailbox,
 ) -> bool {
     if display.is_some() {
         return false;
     }
+    let Some(adapter) = little_fallback() else {
+        return false;
+    };
     let outputs = match discover_midi_outputs() {
         Ok(outputs) => outputs.into_iter().collect::<BTreeSet<_>>(),
         Err(error) => {
@@ -4896,13 +4882,10 @@ fn reconcile_text_display(
             return false;
         }
     };
-    let Some(name) = outputs
-        .iter()
-        .find(|name| compatibility::little_driver(name).is_some())
-    else {
+    let Some(name) = outputs.iter().find(|name| is_display_port(name)) else {
         return false;
     };
-    match TextDisplay::open(name) {
+    match adapter.open(name) {
         Ok(mut opened) => {
             // The hardware may have been unplugged or switched back to its
             // factory preset. Never trust an earlier delivery marker after
@@ -4936,7 +4919,7 @@ fn reconnect_surface_inputs(
 ) {
     let names = connections
         .keys()
-        .filter(|name| compatibility::is_surface_endpoint(name))
+        .filter(|name| is_surface_endpoint(name))
         .cloned()
         .collect::<Vec<_>>();
     for name in names {
@@ -5313,7 +5296,10 @@ mod tests {
         assert!(!desired.contains("KL Essential 61 mk3 MIDI"));
         assert!(desired.contains("UMP: KL Essential 61 mk3 MIDI"));
         let desired = super::desired_midi_inputs(&BTreeSet::new(), &present, false);
-        assert!(desired.contains("KL Essential 61 mk3 MIDI"));
+        assert_eq!(
+            desired.contains("KL Essential 61 mk3 MIDI"),
+            super::is_display_port("KL Essential 61 mk3 MIDI")
+        );
     }
 
     /// One delivery for every transport: a surface press on the KeyLab's
@@ -5339,11 +5325,16 @@ mod tests {
             events.try_recv(),
             Ok(DesktopControllerEvent::MidiObserved { .. })
         ));
-        assert!(matches!(
-            events.try_recv(),
-            Ok(DesktopControllerEvent::Surface { .. })
-        ));
-        assert!(packets.try_recv().is_err());
+        if super::little_fallback().is_some() {
+            assert!(matches!(
+                events.try_recv(),
+                Ok(DesktopControllerEvent::Surface { .. })
+            ));
+            assert!(packets.try_recv().is_err());
+        } else {
+            assert!(events.try_recv().is_err());
+            assert_eq!(packets.try_recv().unwrap().data, [0xb0, 44, 127]);
+        }
         super::deliver_midi_message(
             &[0x90, 60, 127],
             Some(0xffff),
@@ -5593,6 +5584,7 @@ midi_inputs = []
     }
 
     #[test]
+    #[cfg(feature = "legacy-little")]
     fn certified_keylab_surface_is_auto_connected_without_a_saved_selection() {
         let selected = BTreeSet::from(["Other keyboard".to_owned()]);
         let present = BTreeSet::from([

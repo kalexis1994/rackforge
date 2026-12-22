@@ -6,6 +6,7 @@ use std::{sync::mpsc, time::Duration};
 mod control_protocol;
 mod display;
 mod display_transfer;
+mod emulator;
 mod frame_patch;
 mod frame_route;
 mod mapping;
@@ -21,7 +22,7 @@ mod surface;
 mod wire;
 pub use parameters::decode_changes;
 
-pub use display::serve;
+pub use display::{serve, serve_emulator};
 use panel_settings::PanelSettings;
 
 pub fn is_controller_port(name: &str) -> bool {

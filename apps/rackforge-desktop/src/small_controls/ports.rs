@@ -12,6 +12,10 @@ pub(crate) fn refresh(root: &Path) {
             return;
         }
     };
+    update(&installed);
+}
+
+pub(crate) fn update(installed: &[rackforge_controller_package::InstalledController]) {
     let names = installed
         .iter()
         .filter(|p| supervise::ensure_executable(p, false).is_ok())

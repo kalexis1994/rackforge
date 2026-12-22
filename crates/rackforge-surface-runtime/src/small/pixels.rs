@@ -2,6 +2,7 @@ use super::{Artwork, Body, Role, SmallScreen, Viewport, font, viewport::Layout};
 
 mod clips;
 mod composer;
+mod drawbars;
 mod editor;
 mod effects;
 mod footer;

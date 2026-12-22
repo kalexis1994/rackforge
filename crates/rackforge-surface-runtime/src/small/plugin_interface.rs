@@ -4,6 +4,10 @@ use rackforge_plugin_api::{ParameterDescriptor, ParameterKind};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
+mod drawbars;
+mod illustrations;
+pub(super) use drawbars::{Cap, Drawbars};
+
 #[cfg(test)]
 mod tests;
 
@@ -22,6 +26,7 @@ pub(super) struct PluginPage {
     accent: Role,
     illustration: PlaySymbol,
     controls: BTreeMap<String, Presentation>,
+    drawbar_banks: Vec<drawbars::Bank>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +40,8 @@ pub(super) struct Portrait {
 struct Document {
     schema_version: u32,
     plugin_id: String,
+    #[serde(default)]
+    symbols: Vec<illustrations::SymbolSpec>,
     pages: Vec<PageSpec>,
 }
 
@@ -83,6 +90,7 @@ impl Accent {
 struct ControlSpec {
     parameter: String,
     label: Option<String>,
+    drawbar: Option<drawbars::Stop>,
     widget: Option<Style>,
     format: Option<Format>,
     decimals: Option<u8>,
@@ -116,10 +124,6 @@ fn valid(text: &str) -> bool {
     !text.trim().is_empty() && text.len() <= 96 && !text.chars().any(char::is_control)
 }
 
-fn drawing(svg: &str) -> Result<PlaySymbol, String> {
-    PlaySymbol::from_svg(Some(svg), None, None).map_err(|_| "Invalid SMALL illustration".into())
-}
-
 impl PluginInterface {
     pub fn parse(source: &str, plugin_id: &str, symbol: &PlaySymbol) -> Result<Self, String> {
         if source.len() > MAX_INTERFACE_BYTES {
@@ -133,7 +137,7 @@ impl PluginInterface {
             return Err("Unsupported SMALL version, plugin ID or page count".into());
         }
         let mut pages = BTreeMap::new();
-        let mut artwork_count = 0;
+        let mut artwork = illustrations::Catalog::compile(doc.symbols)?;
         for spec in doc.pages {
             if !valid(&spec.page)
                 || !valid(&spec.title)
@@ -142,18 +146,14 @@ impl PluginInterface {
             {
                 return Err("Invalid or duplicate SMALL page".into());
             }
-            artwork_count += usize::from(spec.illustration.is_some())
-                + spec.controls.iter().map(|c| c.frames.len()).sum::<usize>();
-            if artwork_count > 48 {
-                return Err("Too many SMALL illustrations".into());
-            }
             let illustration = spec
                 .illustration
                 .as_deref()
-                .map(drawing)
+                .map(|source| artwork.resolve(source))
                 .transpose()?
                 .unwrap_or_else(|| symbol.clone());
             let mut controls = BTreeMap::new();
+            let drawbar_banks = drawbars::banks(&spec.controls)?;
             for control in spec.controls {
                 if control
                     .decimals
@@ -175,7 +175,7 @@ impl PluginInterface {
                         frames: control
                             .frames
                             .iter()
-                            .map(|svg| drawing(svg))
+                            .map(|source| artwork.resolve(source))
                             .collect::<Result<_, _>>()?,
                     },
                 );
@@ -188,6 +188,7 @@ impl PluginInterface {
                     accent: spec.accent.role(),
                     illustration,
                     controls,
+                    drawbar_banks,
                 },
             );
         }
@@ -262,6 +263,8 @@ impl PluginPage {
             Widget::Knob { position, .. } | Widget::Fader { position, .. } => {
                 position.at(frames.len().saturating_sub(1))
             }
+            Widget::Selector { selected, count } if count == frames.len() => selected,
+            Widget::Toggle { on } if frames.len() == 2 => usize::from(on),
             _ => 0,
         };
         Some(Portrait {

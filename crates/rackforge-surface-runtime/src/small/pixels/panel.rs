@@ -14,6 +14,14 @@ impl Canvas {
         let body = self.grid.body;
         let width = self.grid.width;
         let top = self.grid.top;
+        if let Some(bank) = &panel.drawbars
+            && width >= 96
+            && body >= 30
+        {
+            self.header(title, if panel.editing { "EDIT" } else { "" });
+            self.drawbar_bank(bank, control, panel.editing);
+            return;
+        }
         if panel.visible.len() == 1
             && matches!(control.widget, Widget::KeyRange { .. } | Widget::Pan { .. })
         {
@@ -27,8 +35,11 @@ impl Canvas {
             return;
         }
         self.header(title, &counter);
-        if let Some(portrait) = &panel.portrait && width >= 98 && body >= 32 {
-            self.plugin_portrait(portrait,control,panel.editing);
+        if let Some(portrait) = &panel.portrait
+            && width >= 98
+            && body >= 32
+        {
+            self.plugin_portrait(portrait, control, panel.editing);
             return;
         }
         if panel.visible.len() == 1 {

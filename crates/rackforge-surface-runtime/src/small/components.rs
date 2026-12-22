@@ -67,6 +67,7 @@ pub struct Control {
 /// Only this window of the bank participates in paint invalidation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlPanel {
+    pub(super) drawbars: Option<super::plugin_interface::Drawbars>,
     pub(super) portrait: Option<super::plugin_interface::Portrait>,
     pub(super) visible: Vec<Control>,
     pub(super) columns: usize,
@@ -102,6 +103,7 @@ impl Viewport {
             title: title.into(),
             keys,
             body: Body::Controls(ControlPanel {
+                drawbars: None,
                 portrait: None,
                 visible: vec![control],
                 columns: 1,
@@ -139,6 +141,7 @@ impl ControlPanel {
         let row_count = count.div_ceil(columns);
         let visible = (first..first + count).map(control).collect();
         Some(Self {
+            drawbars: None,
             portrait: None,
             visible,
             columns: count.div_ceil(row_count),

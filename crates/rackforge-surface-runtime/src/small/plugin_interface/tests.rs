@@ -15,6 +15,180 @@ fn parse(text: &str) -> Result<PluginInterface, String> {
     PluginInterface::parse(text, "org.example.test", &PlaySymbol::default())
 }
 
+#[test]
+fn shared_symbols_choose_their_drawing_in_physical_pixels() {
+    use rackforge_ui::symbols::OpticalSize::{Large, Medium, Small};
+    let svg = |side| format!("<svg viewBox='0 0 10 10'><path d='M0 0H{side}V10H0Z'/></svg>");
+    let mut doc: serde_json::Value = serde_json::from_str(SPEC).unwrap();
+    doc["symbols"] = serde_json::json!([{
+        "id":"tube", "small":svg(2), "medium":svg(5), "large":svg(9)
+    }]);
+    doc["pages"][0]["illustration"] = "@tube".into();
+    doc["pages"][0]["controls"][0]["frames"] = serde_json::json!(["@tube"]);
+    let ui = parse(&doc.to_string()).unwrap();
+    let icon = ui.page_symbol("level");
+    assert_eq!(icon, ui.page("level").unwrap().controls["gain"].frames[0]);
+    for (size, variant) in [(22, Small), (30, Medium), (58, Large)] {
+        assert_eq!(icon.drawing().rasterize(size).unwrap().variant, variant);
+    }
+    let duplicate = doc["symbols"][0].clone();
+    doc["symbols"].as_array_mut().unwrap().push(duplicate);
+    assert!(parse(&doc.to_string()).is_err());
+    doc["symbols"] = serde_json::json!([{"id":"tube"}]);
+    assert!(parse(&doc.to_string()).is_err());
+    doc["symbols"] = serde_json::json!([]);
+    assert!(parse(&doc.to_string()).is_err());
+}
+
+#[test]
+fn discrete_frames_follow_choice_order_and_require_matching_counts() {
+    let ui = parse(SPEC).unwrap();
+    let page = ui.page("level").unwrap();
+    let portrait = |widget| page.portrait("gain", widget).unwrap();
+    let first = portrait(Widget::Toggle { on: false });
+    let second = portrait(Widget::Toggle { on: true });
+    assert_ne!(first, second);
+    assert_eq!(
+        portrait(Widget::Selector {
+            selected: 1,
+            count: 2
+        }),
+        second
+    );
+    assert_eq!(
+        portrait(Widget::Selector {
+            selected: 1,
+            count: 3
+        }),
+        first
+    );
+}
+
+const STOPS: &str = r#"{"schema_version":1,"plugin_id":"org.example.test","pages":[
+{"page":"level","title":"Stops","layout":"portrait","controls":[
+{"parameter":"bass","label":"16'","drawbar":{"bank":"Upper B","cap":"brown"}},
+{"parameter":"flute","label":"8'","drawbar":{"bank":"Upper B","cap":"white"}}
+]}]}"#;
+
+fn stop_manual() -> Menu {
+    let mut menu = instrument();
+    let mut schema = test_live_parameter_schema();
+    schema.parameters.truncate(2);
+    for (i, parameter) in schema.parameters.iter_mut().enumerate() {
+        parameter.page = "level".into();
+        parameter.id = ["bass", "flute"][i].into();
+        parameter.order = i as i32;
+        parameter.kind = ParameterKind::Integer {
+            minimum: 0,
+            maximum: 8,
+            default: 0,
+            step: 1,
+            unit: None,
+        };
+    }
+    menu.sync_plugin_parameters(schema, [(0, 8.), (1, 3.)]);
+    menu.page = Page::PluginParameters;
+    menu
+}
+
+#[test]
+fn drawbar_bank_shows_siblings_and_edits_only_the_focused_stop() {
+    let ui = parse(STOPS).unwrap();
+    let mut menu = stop_manual();
+    menu.apply_input(Input::EncoderRight);
+    let render = |menu: &Menu| menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
+    let screen = render(&menu);
+    assert_eq!(screen.title, "Upper B");
+    assert_eq!(screen.keys, menu.render_small().keys);
+    let Body::Controls(panel) = &screen.body else {
+        panic!()
+    };
+    assert_eq!(panel.focused().name, "8'");
+    let bank = panel.drawbars.as_ref().unwrap();
+    assert_eq!(bank.focus, 1);
+    assert_eq!(bank.stops, [(8, Cap::Brown), (3, Cap::White)]);
+    menu.complete_plugin_parameter_set(0, 0.);
+    assert_ne!(
+        screen.artwork().encode(PixelFormat::MonoPages),
+        render(&menu).artwork().encode(PixelFormat::MonoPages)
+    );
+    menu.apply_input(Input::EncoderPress);
+    menu.apply_input(Input::EncoderRight);
+    assert!(matches!(
+        menu.take_command(),
+        Some(MenuCommand::SetPluginParameter {
+            parameter_index: 1,
+            value: 4.,
+            ..
+        })
+    ));
+    menu.complete_plugin_parameter_set(1, 4.);
+    for (w, h) in [
+        (64, 32),
+        (96, 40),
+        (96, 50),
+        (98, 56),
+        (128, 64),
+        (240, 128),
+        (1024, 512),
+    ] {
+        let vp = Viewport::new(w, h).unwrap();
+        let screen = menu.render_small_with_interface(vp, |_| Some(&ui));
+        assert_eq!(screen.keys, menu.render_small_for(vp).keys);
+        for format in [PixelFormat::MonoPages, PixelFormat::Rgb888] {
+            assert_eq!(
+                screen.artwork().encode(format).len(),
+                format.frame_bytes(vp)
+            );
+        }
+    }
+    menu.apply_input(Input::Button4);
+    assert!(matches!(
+        menu.take_command(),
+        Some(MenuCommand::SetPluginParameter {
+            parameter_index: 1,
+            value: 3.,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn drawbars_fail_locally_when_the_host_schema_differs() {
+    let menu = stop_manual();
+    for source in [
+        STOPS.replace("flute", "missing"),
+        STOPS
+            .replace("flute", "first")
+            .replace("bass", "flute")
+            .replace("first", "bass"),
+    ] {
+        let ui = parse(&source).unwrap();
+        let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
+        assert_eq!(screen.title, "Stops");
+        let Body::Controls(panel) = screen.body else {
+            panic!()
+        };
+        assert!(panel.drawbars.is_none());
+        assert!(panel.portrait.is_some());
+    }
+    let ui = parse(STOPS).unwrap();
+    let schema = test_live_parameter_schema();
+    let mut incompatible = schema.parameters[0].clone();
+    incompatible.id = "bass".into();
+    let mut stops = menu.current_plugin_parameters();
+    stops[0] = &incompatible;
+    assert!(
+        ui.page("level")
+            .unwrap()
+            .drawbars(&stops, 0, |_| 0.)
+            .is_none()
+    );
+    assert!(parse(&STOPS.replacen("Upper B", "Solo", 1)).is_err());
+    assert!(parse(&STOPS.replace("white", "purple")).is_err());
+    assert!(parse(&STOPS.replace("\"drawbar\"", "\"format\":\"percent\",\"drawbar\"")).is_err());
+}
+
 fn instrument() -> Menu {
     let mut menu = Menu::default();
     menu.set_play_plugins(

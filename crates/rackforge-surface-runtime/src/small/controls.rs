@@ -82,11 +82,15 @@ impl Menu {
         };
         if let Some(page) = design {
             let focused = control(index);
-            if let Some(portrait) = page.portrait(&selected.id, focused.widget) {
+            let bank = page.drawbars(&parameters, index, |p| self.plugin_parameter_value(p));
+            let portrait = page.portrait(&selected.id, focused.widget);
+            if bank.is_some() || portrait.is_some() {
+                let heading = bank.as_ref().map_or(title.as_str(), |(name, _)| *name);
                 let mut screen =
-                    viewport.spotlight(title, focused, index, parameters.len(), editing);
+                    viewport.spotlight(heading, focused, index, parameters.len(), editing);
                 if let Body::Controls(panel) = &mut screen.body {
-                    panel.portrait = Some(portrait);
+                    panel.drawbars = bank.map(|(_, stops)| stops);
+                    panel.portrait = portrait;
                 }
                 if editing {
                     screen.keys = keys;

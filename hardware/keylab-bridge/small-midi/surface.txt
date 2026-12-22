@@ -1,9 +1,7 @@
 # 0.0.11 live profile. Save edits while linked to Desktop.
 # Remove a light line to restore the automatic color or turn an unused lamp off.
 # RRGGBB colors, periods in milliseconds. The built-in SMALL keys stay automatic.
-light play = pressed 002A12 00FF66
-light stop = pressed 181820 FFFFFF
-light record = pressed 300008 FF0020
+# Stop, Play and Record stay dark until assigned.
 light bank = pressed 180C00 FF9800
 # light pad1 = pulse 0066FF 1800
 # light pad2 = fade 6000BB 00CCFF 2400

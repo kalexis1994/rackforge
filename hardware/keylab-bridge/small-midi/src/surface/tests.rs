@@ -4,9 +4,13 @@ use crate::panel_protocol::*;
 #[test]
 fn light_patterns_follow_device_time_and_keep_soft_keys_automatic() -> Result<()> {
     let shipped = Profile::parse(include_str!("../../surface.txt"))?;
-    let colors = shipped.colors(0, 1 << 21);
-    assert_eq!(colors[21], [0, 63, 25]);
-    assert_eq!(colors[24], INHERIT);
+    for down in [0, 1 << 20, 1 << 21, 1 << 22] {
+        let colors = shipped.colors(0, down);
+        assert_eq!(colors[20..23], [INHERIT; 3]);
+        assert_eq!(colors[24], INHERIT);
+    }
+    let assigned = Profile::parse("light play = pressed 002A12 00FF66")?;
+    assert_eq!(assigned.colors(0, 1 << 21)[21], [0, 63, 25]);
     let profile = Profile::parse(
         "light pad1 = blink FF0000 400\nlight pad2 = pulse 00FF00 1000\nlight pad3 = fade 0000FF FF0000 600",
     )?;

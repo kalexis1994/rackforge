@@ -206,6 +206,43 @@ mod tests {
     }
 
     #[test]
+    fn repeated_percussion_changes_only_update_pad_five() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            active: 0xe8,
+            focus: 5,
+            ..Default::default()
+        };
+        lights.colors[..4].fill(ActionColor::Cyan);
+        lights.colors[4..8].fill(ActionColor::Amber);
+        lights.colors[8..10].fill(ActionColor::Violet);
+        let mut previous = None;
+        for tick in 0..64 {
+            actions.present(lights);
+            let mut colors = profile.colors(tick, 0);
+            actions.illuminate(&profile, &mut colors);
+            // The transport stays dark and the LCD buttons inherit SMALL.
+            assert_eq!(colors[20..28], [INHERIT; 8]);
+            if let Some(before) = previous {
+                let changed: Vec<_> = colors
+                    .iter()
+                    .zip(before)
+                    .enumerate()
+                    .filter_map(|(i, (now, old))| (*now != old).then_some(i))
+                    .collect();
+                assert_eq!(changed, [32]);
+            }
+            previous = Some(colors);
+            lights.active ^= 1 << 4;
+        }
+    }
+
+    #[test]
     fn switch_edges_are_distinct_and_personal_chords_win() {
         let mut actions = setup();
         let profile = Profile::parse("tap bank+play = previous").unwrap();

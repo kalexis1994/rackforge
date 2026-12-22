@@ -1,12 +1,13 @@
 use super::{Destination, Menu, PluginInterface};
 use crate::small::PlaySymbol;
-use crate::small::plugin_interface::{Component, Drawbars};
+use crate::small::plugin_interface::{Component, Drawbars, IllustrationRow};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginHome {
     pub(crate) memory: Option<crate::small::program_card::ProgramMemory>,
     pub(crate) selected: usize,
     pub(crate) symbol: PlaySymbol,
+    pub(crate) illustration_rows: Vec<Option<PlaySymbol>>,
     pub(crate) tiles: Vec<Tile>,
 }
 
@@ -89,15 +90,43 @@ impl Menu {
         ui.page(&parameter.page)?.control_frame(id, widget)
     }
 
+    fn program_rows(
+        &self,
+        ui: &PluginInterface,
+        rows: &[IllustrationRow],
+    ) -> Option<Vec<Option<PlaySymbol>>> {
+        let schema = self.plugin_parameter_schema.as_ref()?;
+        let mut frames = Vec::with_capacity(rows.len());
+        for row in rows {
+            let frame = self.live_program_symbol(ui, &row.parameter)?;
+            let enabled = if let Some(id) = &row.enabled_by {
+                let parameter = schema.parameters.iter().find(|p| &p.id == id)?;
+                if !matches!(parameter.kind, crate::ParameterKind::Boolean { .. }) {
+                    return None;
+                }
+                self.plugin_parameter_value(parameter) >= 0.5
+            } else {
+                true
+            };
+            frames.push(enabled.then(|| frame.clone()));
+        }
+        Some(frames)
+    }
+
     pub(super) fn plugin_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
         let mut symbol = ui.symbol.clone();
+        let mut rows = Vec::new();
         let mut memory = None;
         let mut tiles = Vec::with_capacity(ui.home.len());
         for component in &ui.home {
             let tile = match component {
                 Component::Program {
                     illustration_parameter,
+                    illustration_rows,
                 } => {
+                    if !illustration_rows.is_empty() {
+                        rows = self.program_rows(ui, illustration_rows).unwrap_or_default();
+                    }
                     let programs = self
                         .plugin_library_entries()
                         .iter()
@@ -190,6 +219,7 @@ impl Menu {
             return None;
         }
         Some(PluginHome {
+            illustration_rows: rows,
             memory,
             selected: self.small_plugin.home_index.min(tiles.len() - 1),
             symbol,

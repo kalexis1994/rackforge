@@ -25,6 +25,9 @@ impl Viewport {
     pub fn height(self) -> usize {
         self.height
     }
+    pub(super) fn spacious(self) -> bool {
+        self.width >= 192 && self.height >= 104
+    }
     pub(super) fn layout(self) -> Layout {
         // Increase type size only when the larger display can keep at least
         // 24 columns and five rows. Odd pixel margins stay outside the grid.
@@ -32,6 +35,10 @@ impl Viewport {
         let width = self.width / scale;
         let height = self.height / scale;
         let (header, footer, row_height) = match height {
+            _ if self.spacious() => {
+                let bar = (height / 7).clamp(14, 22);
+                (bar, bar, (height / 10 + 1).clamp(12, 21))
+            }
             32..=39 => (9, 9, 10),
             40..=55 => (10, 10, 10),
             56..=61 => (11, 12, 11),

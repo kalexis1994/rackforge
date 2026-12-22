@@ -22,7 +22,7 @@ impl Section {
 
 impl Canvas {
     pub(super) fn header(&mut self, title: &str, counter: &str) {
-        if self.context_width < self.grid.width {
+        if self.context_width < self.grid.width || self.viewport.spacious() {
             self.section_context(title, counter);
             return;
         }
@@ -87,6 +87,28 @@ impl Canvas {
 
     pub(super) fn control_header(&mut self, feedback: &ControlFeedback) {
         let width = self.context_width;
+        if self.viewport.spacious() {
+            let mut name = feedback
+                .name
+                .strip_prefix("MASTER ")
+                .unwrap_or(&feedback.name)
+                .to_owned();
+            if feedback.fn_layer {
+                name.insert_str(0, "FN ");
+            }
+            let mut value = feedback.value.clone();
+            if let Some((_, goal)) = &feedback.pickup {
+                let pair = format!("{value} > {goal}");
+                let size = (self.grid.top - 7) * self.grid.scale;
+                if super::typography::Face::Label.width(&pair, size) <= width * self.grid.scale / 2
+                {
+                    value = pair;
+                }
+            }
+            self.context_line(&name, &value, 4);
+            self.travel_bar(feedback, width - 2, false);
+            return;
+        }
         if width < 64 {
             let name = feedback
                 .name

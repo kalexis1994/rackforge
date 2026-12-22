@@ -1,3 +1,4 @@
+use super::typography::{Align, Face};
 use super::{Area, Canvas, Role};
 use crate::small::SoftKey;
 
@@ -6,7 +7,13 @@ impl Canvas {
         let top = self.grid.top + self.grid.body;
         let height = self.grid.height - top;
         let top_gap = usize::from(height > 9);
-        let gutter = if self.grid.width >= 192 { 2 } else { 1 };
+        let gutter = if self.viewport.spacious() {
+            (self.grid.width / 85).max(2)
+        } else if self.grid.width >= 192 {
+            2
+        } else {
+            1
+        };
         for (index, key) in keys.into_iter().enumerate() {
             if hide_inactive && key == SoftKey::Unavailable {
                 continue;
@@ -34,7 +41,13 @@ impl Canvas {
             width,
             height,
         } = area;
-        let radius: usize = if height >= 10 { 2 } else { 1 };
+        let radius: usize = if self.viewport.spacious() {
+            height / 5
+        } else if height >= 10 {
+            2
+        } else {
+            1
+        };
         let accent = key.accent();
         let disabled = accent == Role::Disabled;
         let edge = if disabled {
@@ -116,6 +129,12 @@ impl Canvas {
         } else {
             (compact_width, true)
         };
+        let detailed = self.viewport.spacious() && !icon_only;
+        let used = if detailed {
+            (label.len() * 6 + 13).min(width - 8)
+        } else {
+            used
+        };
         let left = x + (width - used) / 2;
         let top = y + (height - 7) / 2;
         self.ink = if primary { Role::OnFocus } else { accent };
@@ -138,7 +157,21 @@ impl Canvas {
         } else {
             Role::Label
         };
-        if compact {
+        if detailed {
+            let inset = if label_only { 0 } else { 10 };
+            self.typeset(
+                Area {
+                    x: left + inset,
+                    y: y + 2,
+                    width: used - inset,
+                    height: height - 4,
+                },
+                label,
+                Face::Label,
+                self.ink,
+                Align::Center,
+            );
+        } else if compact {
             self.condensed_text(if label_only { left } else { left + 9 }, top + 1, label);
         } else {
             self.text(left + 10, top, label, label.len(), 1);

@@ -10,10 +10,29 @@ pub(super) enum HomeSpec {
 }
 
 #[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct IllustrationRow {
+    pub parameter: String,
+    pub enabled_by: Option<String>,
+}
+
+fn valid_rows(rows: &[IllustrationRow]) -> bool {
+    let mut seen = BTreeSet::new();
+    (2..=4).contains(&rows.len())
+        && rows.iter().all(|row| {
+            valid(&row.parameter)
+                && seen.insert(&row.parameter)
+                && row.enabled_by.as_deref().is_none_or(valid)
+        })
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum Component {
     Program {
         illustration_parameter: Option<String>,
+        #[serde(default)]
+        illustration_rows: Vec<IllustrationRow>,
     },
     Drawbars {
         page: String,
@@ -39,7 +58,15 @@ pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, Strin
         let supported = match component {
             Component::Program {
                 illustration_parameter,
-            } => i == 0 && illustration_parameter.as_deref().is_none_or(valid),
+                illustration_rows,
+            } => {
+                i == 0
+                    && if illustration_rows.is_empty() {
+                        illustration_parameter.as_deref().is_none_or(valid)
+                    } else {
+                        illustration_parameter.is_none() && valid_rows(illustration_rows)
+                    }
+            }
             Component::Drawbars { page, bank } => i == 0 && valid(page) && valid(bank),
             Component::SwitchBank { page, label } => {
                 matches!(components.first(), Some(Component::Program { .. }))

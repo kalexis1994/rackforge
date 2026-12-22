@@ -130,7 +130,8 @@ impl ControlPanel {
         let grid = viewport.layout();
         // Keep two lines of type and at least 15 pixels of instrument height.
         let columns = (grid.width / 58).clamp(1, 4);
-        let rows = (grid.body / 49).clamp(1, 2);
+        let row_height = if viewport.spacious() { 46 } else { 49 };
+        let rows = (grid.body / row_height).clamp(1, 2);
         let capacity = if editing || grid.body < 36 {
             1
         } else {

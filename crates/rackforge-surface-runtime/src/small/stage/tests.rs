@@ -149,6 +149,59 @@ fn header_pixels_survive_page_changes_overlays_and_parameter_feedback() {
 }
 
 #[test]
+fn large_status_text_is_antialiased_and_stays_inside_its_window() {
+    use std::time::Duration;
+    for (width, height) in [
+        (192, 104),
+        (241, 129),
+        (288, 176),
+        (480, 272),
+        (800, 480),
+        (1024, 512),
+    ] {
+        let viewport = Viewport::new(width, height).unwrap();
+        let grid = viewport.layout();
+        let left = (context_width(grid.width) + 5) * grid.scale;
+        let right = (grid.width - grid.top - 2) * grid.scale;
+        let bottom = grid.top * grid.scale;
+        let status = StageHeader::Live {
+            name: Some(
+                "Órgano del teatro · Instrumental / Second movement / Final reprise · Largo".into(),
+            ),
+        };
+        let render = |ms| {
+            let mut screen = Menu::default().render_small_for(viewport);
+            screen.stage = Some(status.clone().sample(viewport, Duration::from_millis(ms)));
+            screen.artwork()
+        };
+        let first = render(0);
+        let next = render(2500);
+        assert!(first.edges.iter().any(
+            |edge| edge.index < width * bottom && (left..right).contains(&(edge.index % width))
+        ));
+        assert_ne!(
+            first.encode(PixelFormat::MonoPages),
+            next.encode(PixelFormat::MonoPages)
+        );
+        for (format, channels) in [(PixelFormat::Rgb888, 3), (PixelFormat::Rgb565Be, 2)] {
+            let a = first.encode(format);
+            let b = next.encode(format);
+            assert_ne!(a, b);
+            let stride = width * channels;
+            assert!(a[bottom * stride..] == b[bottom * stride..]);
+            for (a, b) in a
+                .chunks_exact(stride)
+                .zip(b.chunks_exact(stride))
+                .take(bottom)
+            {
+                assert_eq!(&a[..left * channels], &b[..left * channels]);
+                assert_eq!(&a[right * channels..], &b[right * channels..]);
+            }
+        }
+    }
+}
+
+#[test]
 fn long_status_moves_only_between_the_context_and_the_mode_badge() {
     use std::time::Duration;
     let viewport = Viewport::new(128, 64).unwrap();

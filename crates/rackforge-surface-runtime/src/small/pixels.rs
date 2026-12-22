@@ -8,6 +8,7 @@ mod effects;
 mod footer;
 mod header;
 mod home;
+mod list;
 mod loading;
 mod mixer;
 mod modal;
@@ -18,8 +19,10 @@ mod plugin_home;
 mod portrait;
 mod program_card;
 mod program_memory;
+mod program_rows;
 mod stage;
 mod symbol;
+mod typography;
 mod widgets;
 
 #[derive(Clone, Copy)]
@@ -79,6 +82,10 @@ impl SmallScreen {
                 for (offset, row) in rows.iter().enumerate() {
                     let y = start + offset * height;
                     let focused = offset + first == *selected;
+                    if lcd.viewport.spacious() {
+                        lcd.list_row(row, left, y, focused);
+                        continue;
+                    }
                     if focused {
                         lcd.ink = Role::Focus;
                         lcd.fill(left, y, lcd.grid.width - left - 3, height - 1);

@@ -5,6 +5,12 @@ schema. Include the file when packaging the plugin. It applies to the
 **Play → instrument** browser and to effect parameter pages on Desktop.
 The existing controller protocol, LITTLE and web UI are unchanged.
 
+At 192 × 104 pixels and above, SMALL uses proportional type and wider
+spacing for program titles, menus, header status and soft keys. The host
+measures the text at the display's physical resolution. Keep names readable
+on the compact layout too. Color is negotiated separately. Active rows use
+distinct accents on color panels and retain their numbers on one-bit panels.
+
 The following minimal example assumes that page `sound` contains a unitless
 floating-point parameter named `brightness` in the range 0 to 1.
 
@@ -96,6 +102,22 @@ displays the current frame of that control beside the active sound. The
 dashboard follows parameter edits, including controller changes. Missing
 controls or incompatible frame sets fall back to the program artwork.
 The browser always shows each program's own illustration.
+
+For two to four live controls, use `illustration_rows` instead of
+`illustration_parameter`. Each row names a distinct control and optionally a
+boolean `enabled_by` parameter. A disabled row keeps its number and displays
+a dashed line. Small viewports with fewer than six logical pixels per row
+and incompatible schemas use the program artwork.
+
+```json
+{
+  "type": "program",
+  "illustration_rows": [
+    { "parameter": "osc1_wave", "enabled_by": "osc1_enabled" },
+    { "parameter": "osc2_wave", "enabled_by": "osc2_enabled" }
+  ]
+}
+```
 
 A program dashboard can use `{"type":"switch_bank","page":"operators","label":"Ops"}`
 in either indicator slot. The page must contain two to eight boolean controls.

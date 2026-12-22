@@ -110,7 +110,8 @@ fn the_large_output_ring_covers_the_blue_leg_in_both_color_formats() {
                     .hypot(y as f32 + 0.5 - 4.875 * scale as f32)
                     < 0.75 * scale as f32;
                 if alpha == 255 || inside_ring {
-                    let start = ((y + 2 * scale) * width + x + 2 * scale) * channels;
+                    let top = (viewport.layout().top - 10) / 2;
+                    let start = ((y + top * scale) * width + x + 4 * scale) * channels;
                     assert!(
                         frame[start..start + channels]
                             .iter()

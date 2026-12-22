@@ -1,3 +1,4 @@
+use super::typography::{Align, Face};
 use super::{Area, Canvas, Role};
 use crate::small::PlayCarousel;
 
@@ -12,12 +13,18 @@ impl Canvas {
         let top = self.grid.top;
         let horizontal = height < 28;
         let scale = (width / 118).min(height / 44).clamp(1, 3);
-        let caption = 7 * scale;
+        let spacious = self.viewport.spacious();
+        let caption = if spacious {
+            (height / 4).clamp(14, 27)
+        } else {
+            7 * scale
+        };
         let gap = (height / 16).clamp(2, 7);
         let size = if horizontal {
             height - 2
         } else {
-            (height - caption - gap - 2).min(width / 2)
+            let padding = if spacious { height / 6 } else { 2 };
+            (height - caption - gap - padding).min(width / 2)
         };
         let x = if horizontal { 2 } else { (width - size) / 2 };
         let y = if horizontal {
@@ -59,7 +66,31 @@ impl Canvas {
             if carousel.total > 1 {
                 self.play_neighbors(carousel, x, y + size / 2, size);
             }
-            self.play_caption(carousel, 0, width, y + size + gap, scale);
+            if spacious {
+                let mut label = carousel.label.clone();
+                if let Some(count) = carousel.count {
+                    label.push_str(&format!("  ·  {count}"));
+                }
+                let color = if carousel.active {
+                    Role::Active
+                } else {
+                    Role::Label
+                };
+                self.typeset(
+                    Area {
+                        x: 6,
+                        y: y + size + gap,
+                        width: width - 12,
+                        height: caption,
+                    },
+                    &label,
+                    Face::Title,
+                    color,
+                    Align::Center,
+                );
+            } else {
+                self.play_caption(carousel, 0, width, y + size + gap, scale);
+            }
         }
     }
 

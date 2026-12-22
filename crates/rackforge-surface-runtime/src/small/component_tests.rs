@@ -227,7 +227,11 @@ fn soft_keys_are_open_tabs_with_rounded_tops_and_straight_sides() {
             };
             let top = grid.top + grid.body + usize::from(grid.height > grid.top + grid.body + 9);
             let bottom = grid.height - 1;
-            let gutter = if grid.width >= 192 { 2 } else { 1 };
+            let gutter = if viewport.spacious() || grid.width >= 192 {
+                2
+            } else {
+                1
+            };
             for (i, key) in keys.iter().enumerate() {
                 let left = i * grid.width / 4 + gutter;
                 let right = (i + 1) * grid.width / 4 - gutter - 1;

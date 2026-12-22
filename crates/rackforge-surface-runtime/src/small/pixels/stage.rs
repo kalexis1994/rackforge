@@ -1,3 +1,4 @@
+use super::typography::{Align, Face};
 use super::{Area, Canvas, Role, clipped, font, footer::condensed_width};
 use crate::small::{StageHeader, StageStrip, stage::STATUS_PADDING, symbols};
 
@@ -22,7 +23,7 @@ impl Canvas {
                 (13, 6)
             };
             let mark = Area {
-                x: 1,
+                x: if self.viewport.spacious() { 4 } else { 1 },
                 y: (height - h) / 2,
                 width: w,
                 height: h,
@@ -30,9 +31,49 @@ impl Canvas {
             self.symbol(&symbols::LEG, mark, Role::Brand);
             self.symbol(&symbols::BOWL, mark, Role::Peak);
             self.symbol(&symbols::ARM, mark, Role::Value);
-            left = w + 3;
+            left = mark.x + w + 2;
         }
         let available = width - left - 2;
+        if self.viewport.spacious() {
+            let h = height - reserved_bottom - 3;
+            let right = if counter.is_empty() {
+                0
+            } else {
+                (Face::Label
+                    .width(counter, h * self.grid.scale)
+                    .div_ceil(self.grid.scale)
+                    + 3)
+                .min(width / 2)
+            };
+            let start = left + 4;
+            self.typeset(
+                Area {
+                    x: start,
+                    y: 1,
+                    width: width.saturating_sub(start + right + 6),
+                    height: h,
+                },
+                &title.to_uppercase(),
+                Face::Label,
+                Role::Label,
+                Align::Left,
+            );
+            if right > 0 {
+                self.typeset(
+                    Area {
+                        x: width - right - 5,
+                        y: 1,
+                        width: right,
+                        height: h,
+                    },
+                    counter,
+                    Face::Label,
+                    Role::Brand,
+                    Align::Right,
+                );
+            }
+            return;
+        }
         let right = if counter.is_empty() {
             width - 2
         } else {
@@ -62,6 +103,39 @@ impl Canvas {
         self.fill(split, 0, width - split, height - 1);
         self.ink = Role::Rule;
         self.fill(split, height - 1, width - split, 1);
+        if self.viewport.spacious() {
+            let side = height - 5;
+            let x = width - side - 3;
+            self.ink = Role::OnFocus;
+            self.fill(x, 2, side, side);
+            self.typeset(
+                Area {
+                    x,
+                    y: 2,
+                    width: side,
+                    height: side,
+                },
+                &char::from(badge).to_string(),
+                Face::Title,
+                accent,
+                Align::Center,
+            );
+            let travel = (strip.label.chars().count() * 6)
+                .saturating_sub(1 + width - split - STATUS_PADDING);
+            self.scrolling_label(
+                Area {
+                    x: split + 5,
+                    y: 1,
+                    width: x - split - 9,
+                    height: height - 3,
+                },
+                &strip.label.replace('|', " · "),
+                Role::OnFocus,
+                strip.offset,
+                travel,
+            );
+            return;
+        }
         self.ink = Role::OnFocus;
         self.fill(width - 10, y.saturating_sub(1), 9, 9.min(height - 1));
         self.ink = accent;

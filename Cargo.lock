@@ -4240,6 +4240,7 @@ dependencies = [
 name = "rackforge-surface-runtime"
 version = "0.1.44"
 dependencies = [
+ "ab_glyph",
  "rackforge-audio-api",
  "rackforge-controller-api",
  "rackforge-dsp",

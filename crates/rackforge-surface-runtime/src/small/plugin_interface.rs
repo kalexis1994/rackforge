@@ -9,7 +9,7 @@ mod illustrations;
 mod navigation;
 mod programs;
 pub(super) use drawbars::{Cap, DrawbarDirection, Drawbars};
-pub(super) use navigation::{Component, MenuItem};
+pub(super) use navigation::{Component, IllustrationRow, MenuItem};
 pub(super) use programs::{BankMarker, ProgramAddress};
 
 #[cfg(test)]
@@ -286,6 +286,10 @@ impl PluginPage {
         }
         *text = text
             .replace('\u{b0}', "deg")
+            .replace('¢', "ct")
+            .replace('Ω', "Ohm")
+            .replace('′', "'")
+            .replace('–', "-")
             .replace('\u{b2}', "2")
             .replace('\u{b3}', "3")
             .replace('\u{d7}', "x");

@@ -1,4 +1,5 @@
 //! The three destinations share the same focus treatment in color and mono.
+use super::typography::{Align, Face};
 use super::{Area, Canvas, Role, footer::condensed_width};
 use crate::small::{HomeItem, symbols};
 use rackforge_ui::symbols::VectorSymbol;
@@ -32,7 +33,11 @@ impl Canvas {
         } else {
             (width, height)
         };
-        let gap = (length / 60).clamp(1, 6);
+        let gap = if self.viewport.spacious() {
+            (length / 30).clamp(4, 10)
+        } else {
+            (length / 60).clamp(1, 6)
+        };
         let span = (length - gap) / count - gap;
         let margin = (length - count * span - (count - 1) * gap) / 2;
         let inset = (across / 18).clamp(1, 6);
@@ -89,17 +94,21 @@ impl Canvas {
         let condensed = width < 54;
         let label_height = if !captions {
             0
+        } else if self.viewport.spacious() {
+            (height / 5).clamp(10, 20)
         } else if condensed {
             5
         } else {
             7 * scale
         };
-        let gap = if captions {
+        let gap = if captions && self.viewport.spacious() {
+            (height / 13).clamp(2, 8)
+        } else if captions {
             (height / 10).clamp(2, 8)
         } else {
             0
         };
-        let padding = (height / 11).clamp(1, 8);
+        let padding = (height / if self.viewport.spacious() { 13 } else { 11 }).clamp(1, 8);
         let size = (height - label_height - gap - 2 * padding).min(width - 4);
         let top = y + (height - size - label_height - gap) / 2;
         let icon = Area {
@@ -120,7 +129,20 @@ impl Canvas {
         if captions {
             self.ink = if focused { Role::OnFocus } else { Role::Label };
             let baseline = top + size + gap;
-            if condensed {
+            if self.viewport.spacious() {
+                self.typeset(
+                    Area {
+                        x: x + 3,
+                        y: baseline,
+                        width: width - 6,
+                        height: label_height,
+                    },
+                    item.label(),
+                    Face::Label,
+                    self.ink,
+                    Align::Center,
+                );
+            } else if condensed {
                 self.condensed_text(
                     x + (width - condensed_width(item.label())) / 2,
                     baseline,
@@ -133,7 +155,7 @@ impl Canvas {
     }
 
     fn home_header(&mut self, label: &str, selected: HomeItem) {
-        if self.context_width < self.grid.width {
+        if self.context_width < self.grid.width || self.viewport.spacious() {
             self.section_context(label, "");
             return;
         }

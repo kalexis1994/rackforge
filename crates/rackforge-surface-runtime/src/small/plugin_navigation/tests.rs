@@ -154,6 +154,57 @@ const PROGRAMS: &str = r#"{
 }"#;
 
 #[test]
+fn live_rows_keep_their_order_and_fall_back_together() {
+    let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
+    spec["home"]["components"][0]["illustration_rows"] = serde_json::json!([
+        {"parameter":"shape","enabled_by":"enabled"}, {"parameter":"gain"}
+    ]);
+    let frames = serde_json::json!([
+        "<svg viewBox='0 0 24 8'><path d='M0 0H12V8H0Z'/></svg>",
+        "<svg viewBox='0 0 24 8'><path d='M12 0H24V8H12Z'/></svg>"
+    ]);
+    spec["pages"] = serde_json::json!([
+        {"page":"mode","title":"Mode","layout":"portrait","controls":[{"parameter":"shape","frames":frames}]},
+        {"page":"level","title":"Level","layout":"portrait","controls":[{"parameter":"gain","frames":frames}]}
+    ]);
+    let ui = parse(&spec.to_string()).unwrap();
+    let mut menu = instrument();
+    let render = |menu: &Menu, w, h| {
+        menu.render_small_with_interface(Viewport::new(w, h).unwrap(), |_| Some(&ui))
+            .artwork()
+            .encode(PixelFormat::MonoPages)
+    };
+    enter(&mut menu, &ui, &[EncoderPress]);
+    let initial = render(&menu, 128, 64);
+    menu.sync_instance_parameter("one", 2, 20.);
+    let changed = render(&menu, 128, 64);
+    assert_ne!(initial, changed);
+    menu.sync_instance_parameter("one", 1, 0.);
+    let muted = render(&menu, 128, 64);
+    assert_ne!(changed, muted);
+    menu.sync_instance_parameter("one", 2, 10.);
+    assert_eq!(muted, render(&menu, 128, 64));
+    let rows = menu.plugin_dashboard(&ui).unwrap().illustration_rows;
+    assert!(matches!(&rows[..], [None, Some(_)]));
+    for (width, height) in [(64, 32), (64, 512), (96, 40), (128, 64), (240, 128)] {
+        render(&menu, width, height);
+    }
+    spec["home"]["components"][0]["illustration_rows"][0]["enabled_by"] = "gain".into();
+    let invalid = parse(&spec.to_string()).unwrap();
+    assert!(
+        menu.plugin_dashboard(&invalid)
+            .unwrap()
+            .illustration_rows
+            .is_empty()
+    );
+    spec["home"]["components"][0]["illustration_parameter"] = "shape".into();
+    assert!(parse(&spec.to_string()).is_err());
+    spec["home"]["components"][0]["illustration_parameter"] = serde_json::Value::Null;
+    spec["home"]["components"][0]["illustration_rows"][0]["parameter"] = "gain".into();
+    assert!(parse(&spec.to_string()).is_err());
+}
+
+#[test]
 fn switch_banks_follow_page_order_and_open_the_first_boolean() {
     let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
     spec["home"]["components"][1] =

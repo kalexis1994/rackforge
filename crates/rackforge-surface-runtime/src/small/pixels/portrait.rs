@@ -1,21 +1,23 @@
 //! A plugin illustration, a readable value and the live host control share a row.
+use super::typography::{Align, Face};
 use super::{Area, Canvas, Role, footer::condensed_width};
 use crate::small::{Control, Widget, plugin_interface::Portrait};
 
 impl Canvas {
     pub(super) fn list_illustration(&mut self, symbol: &crate::small::PlaySymbol) -> usize {
-        let size = (self.grid.width / 4).min(self.grid.body - 4).min(88);
+        let pad = if self.viewport.spacious() { 7 } else { 2 };
+        let size = (self.grid.width / 4).min(self.grid.body - 2 * pad).min(88);
         self.symbol(
             symbol.drawing(),
             Area {
-                x: 2,
+                x: pad,
                 y: self.grid.top + (self.grid.body - size) / 2,
                 width: size,
                 height: size,
             },
             Role::Value,
         );
-        size + 6
+        size + 3 * pad
     }
 
     pub(super) fn plugin_portrait(
@@ -27,6 +29,10 @@ impl Canvas {
         let width = self.grid.width;
         let top = self.grid.top;
         let height = self.grid.body;
+        if self.viewport.spacious() {
+            self.display_control(portrait, control, editing);
+            return;
+        }
         let side = (width / 4).min(height - 4).min(88);
         let y = top + (height - side) / 2;
         let accent = portrait.accent;
@@ -77,6 +83,72 @@ impl Canvas {
         self.fill(side + 1, value_y - 2, center_width - 2, 7 * value_scale + 4);
         self.ink = if editing { Role::OnFocus } else { accent };
         self.portrait_text(side, center_width, value_y, &control.value, value_scale);
+    }
+
+    fn display_control(&mut self, portrait: &Portrait, control: &Control, editing: bool) {
+        let width = self.grid.width;
+        let height = self.grid.body;
+        let pad = width / 24;
+        let side = (width / 5).min(height - 12);
+        let top = self.grid.top + (height - side) / 2;
+        let accent = if editing { Role::Edit } else { portrait.accent };
+        self.symbol(
+            portrait.illustration.drawing(),
+            Area {
+                x: pad,
+                y: top,
+                width: side,
+                height: side,
+            },
+            accent,
+        );
+        self.widget(
+            Area {
+                x: width - side - pad,
+                y: top,
+                width: side,
+                height: side,
+            },
+            control.widget,
+        );
+        let x = side + pad + pad / 2;
+        let middle = width - 2 * x;
+        let caption = (height / 4).min(21);
+        let value = (height / 3).min(36);
+        let gap = (height / 14).clamp(3, 10);
+        let y = self.grid.top + (height - caption - value - gap) / 2;
+        self.typeset(
+            Area {
+                x,
+                y,
+                width: middle,
+                height: caption,
+            },
+            &control.name.to_uppercase(),
+            Face::Label,
+            Role::Secondary,
+            Align::Center,
+        );
+        let area = Area {
+            x,
+            y: y + caption + gap,
+            width: middle,
+            height: value,
+        };
+        if editing {
+            self.symbol_tile(area, accent);
+        }
+        self.typeset(
+            Area {
+                x: x + 2,
+                width: middle - 4,
+                ..area
+            },
+            &control.value.replace(" %", "%"),
+            Face::Title,
+            if editing { Role::OnFocus } else { Role::Label },
+            Align::Center,
+        );
     }
 
     // Use the selector's space for long program names. Keep the illustration

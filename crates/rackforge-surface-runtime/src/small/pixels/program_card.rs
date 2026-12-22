@@ -1,4 +1,5 @@
 //! The browser and the dashboard share the same title and instrument portrait.
+use super::typography::{Align, Face};
 use super::{Area, Canvas, Role, font, stage::compact};
 use crate::small::program_card::ProgramMemory;
 use crate::small::{PlaySymbol, PluginHome, ProgramCard};
@@ -22,6 +23,7 @@ impl Canvas {
         self.program_portrait(
             &card.name,
             &card.symbol,
+            &[],
             self.grid.body,
             card.memory.as_ref(),
         );
@@ -48,35 +50,48 @@ impl Canvas {
             self.program_portrait(
                 &home.tiles[0].value,
                 &home.symbol,
+                &home.illustration_rows,
                 height,
                 home.memory.as_ref(),
             );
             return;
         }
         let scale = (height / 42).min(width / 116).clamp(1, 3);
-        let band = 10 * scale + usize::from(home.memory.is_none());
+        let spacious = self.viewport.spacious();
+        let band = if spacious {
+            (height / 3).clamp(20, 34)
+        } else {
+            10 * scale + usize::from(home.memory.is_none())
+        };
         self.program_portrait(
             &home.tiles[0].value,
             &home.symbol,
+            &home.illustration_rows,
             height - band,
             home.memory.as_ref(),
         );
         let top = self.grid.top + height - band;
         let span = width / indicators.len();
         for (index, tile) in indicators.iter().enumerate() {
-            let x = index * span;
+            let pad = if spacious {
+                (width / 40).clamp(3, 8)
+            } else {
+                0
+            };
+            let x = index * span + pad;
+            let area = Area {
+                x,
+                y: top,
+                width: span - 1 - 2 * pad,
+                height: band - 1 - pad,
+            };
             let focused = index + 1 == home.selected;
             if let Some(switches) = &tile.switches {
-                self.switch_bank(
-                    Area {
-                        x,
-                        y: top,
-                        width: span - 1,
-                        height: band - 1,
-                    },
-                    switches,
-                    focused,
-                );
+                self.switch_bank(area, switches, focused);
+                continue;
+            }
+            if spacious {
+                self.program_indicator(area, &tile.label, &tile.value, focused);
                 continue;
             }
             self.ink = if focused { Role::Focus } else { Role::Strip };
@@ -92,6 +107,48 @@ impl Canvas {
             let inset = (span.saturating_sub(title_width(&caption, size)) / 2).max(2);
             self.program_line(x + inset, y, span - inset - 1, &caption, size);
         }
+    }
+
+    fn program_indicator(&mut self, area: Area, label: &str, value: &str, focused: bool) {
+        let Area {
+            x,
+            y,
+            width,
+            height,
+        } = area;
+        self.symbol_tile(area, if focused { Role::Focus } else { Role::Strip });
+        let pad = (width / 15).clamp(3, 8);
+        let label_width = (width / 3).min(40);
+        let color = if focused {
+            Role::OnFocus
+        } else {
+            Role::Secondary
+        };
+        self.typeset(
+            Area {
+                x: x + pad,
+                y: y + 2,
+                width: label_width,
+                height: height - 4,
+            },
+            &label.to_uppercase(),
+            Face::Label,
+            color,
+            Align::Left,
+        );
+        let color = if focused { Role::OnFocus } else { Role::Brand };
+        self.typeset(
+            Area {
+                x: x + label_width + pad + 2,
+                y: y + 1,
+                width: width - label_width - 2 * pad - 2,
+                height: height - 2,
+            },
+            &value.replace(" %", "%").replace(" deg", "°"),
+            Face::Title,
+            color,
+            Align::Right,
+        );
     }
 
     fn switch_bank(&mut self, area: Area, switches: &[bool], focused: bool) {
@@ -134,13 +191,25 @@ impl Canvas {
         &mut self,
         title: &str,
         symbol: &PlaySymbol,
+        rows: &[Option<PlaySymbol>],
         height: usize,
         memory: Option<&ProgramMemory>,
     ) {
         let width = self.grid.width;
-        let top = self.grid.top;
+        let spacious = self.viewport.spacious();
+        let padding = if spacious {
+            (height / 10).clamp(4, 12)
+        } else {
+            0
+        };
+        let top = self.grid.top + padding;
+        let height = height - 2 * padding;
         let mut side = (height - 1).min(width / 3);
-        let margin = (width / 36).clamp(2, 10);
+        let margin = if spacious {
+            (width / 20).clamp(7, 18)
+        } else {
+            (width / 36).clamp(2, 10)
+        };
         let title = title.trim();
         if !title.contains(' ') && height >= 16 {
             let remaining = width.saturating_sub(3 * margin + title_width(title, 2));
@@ -148,17 +217,33 @@ impl Canvas {
                 side = side.min(remaining);
             }
         }
+        let show_rows = !rows.is_empty() && height / rows.len() >= 6;
+        if show_rows {
+            side = (height / rows.len() * 4).min(width / 3);
+        }
         let x = width - margin - side;
-        self.symbol(
-            symbol.drawing(),
-            Area {
-                x,
-                y: top + (height - side) / 2,
-                width: side,
-                height: side,
-            },
-            Role::Value,
-        );
+        if show_rows {
+            self.program_rows(
+                Area {
+                    x,
+                    y: top,
+                    width: side,
+                    height,
+                },
+                rows,
+            );
+        } else {
+            self.symbol(
+                symbol.drawing(),
+                Area {
+                    x,
+                    y: top + (height - side) / 2,
+                    width: side,
+                    height: side,
+                },
+                Role::Value,
+            );
+        }
         let available = x - 2 * margin;
         if let Some(memory) = memory {
             self.program_memory(
@@ -184,6 +269,18 @@ impl Canvas {
         available: usize,
         height: usize,
     ) {
+        if self.viewport.spacious() {
+            self.display_title(
+                Area {
+                    x: margin,
+                    y: top,
+                    width: available,
+                    height,
+                },
+                title,
+            );
+            return;
+        }
         let split = title
             .match_indices(' ')
             .min_by_key(|(at, _)| at.abs_diff(title.len() / 2));

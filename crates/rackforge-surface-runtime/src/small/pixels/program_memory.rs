@@ -60,6 +60,10 @@ impl Canvas {
         }
 
         let room = height - ribbon;
+        if self.viewport.spacious() {
+            self.program_title(name, x, y + ribbon, width, room);
+            return;
+        }
         let size = title_scale(name, width, room / 7);
         if size >= 2 * scale || !name.contains(' ') || room < 16 {
             self.ink = Role::Label;

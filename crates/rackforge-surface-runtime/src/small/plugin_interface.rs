@@ -6,7 +6,9 @@ use std::collections::BTreeMap;
 
 mod drawbars;
 mod illustrations;
+mod navigation;
 pub(super) use drawbars::{Cap, Drawbars};
+pub(super) use navigation::{Component, MenuItem};
 
 #[cfg(test)]
 mod tests;
@@ -16,7 +18,9 @@ pub const MAX_INTERFACE_BYTES: usize = 64 * 1024;
 #[derive(Debug)]
 pub struct PluginInterface {
     pages: BTreeMap<String, PluginPage>,
-    symbol: PlaySymbol,
+    pub(super) symbol: PlaySymbol,
+    pub(super) home: Vec<Component>,
+    pub(super) menu: Vec<MenuItem>,
 }
 
 #[derive(Debug)]
@@ -42,6 +46,9 @@ struct Document {
     plugin_id: String,
     #[serde(default)]
     symbols: Vec<illustrations::SymbolSpec>,
+    home: Option<navigation::HomeSpec>,
+    menu: Option<navigation::MenuSpec>,
+    #[serde(default)]
     pages: Vec<PageSpec>,
 }
 
@@ -130,14 +137,18 @@ impl PluginInterface {
             return Err("SMALL interface exceeds 64 KiB".into());
         }
         let doc: Document = serde_json::from_str(source).map_err(|e| e.to_string())?;
-        if doc.schema_version != 1
+        if !matches!(doc.schema_version, 1 | 2)
             || doc.plugin_id != plugin_id
-            || !(1..=32).contains(&doc.pages.len())
+            || doc.pages.len() > 32
+            || (doc.schema_version == 1 && (doc.home.is_some() || doc.menu.is_some()))
+            || (doc.pages.is_empty() && doc.home.is_none() && doc.menu.is_none())
         {
             return Err("Unsupported SMALL version, plugin ID or page count".into());
         }
         let mut pages = BTreeMap::new();
         let mut artwork = illustrations::Catalog::compile(doc.symbols)?;
+        let home = navigation::components(doc.home)?;
+        let menu = navigation::items(doc.menu, &mut artwork)?;
         for spec in doc.pages {
             if !valid(&spec.page)
                 || !valid(&spec.title)
@@ -194,6 +205,8 @@ impl PluginInterface {
         }
         Ok(Self {
             pages,
+            home,
+            menu,
             symbol: symbol.clone(),
         })
     }

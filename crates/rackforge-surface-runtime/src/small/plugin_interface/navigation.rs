@@ -1,0 +1,105 @@
+//! Navigation declarations can only reference existing host destinations.
+use super::{PlaySymbol, illustrations::Catalog, valid};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+
+#[derive(Deserialize)]
+#[serde(tag = "layout", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum HomeSpec {
+    Dashboard { components: Vec<Component> },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum Component {
+    Drawbars { page: String, bank: String },
+    Indicator { parameter: String, label: String },
+}
+
+pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, String> {
+    let Some(HomeSpec::Dashboard { components }) = home else {
+        return Ok(Vec::new());
+    };
+    let mut indicators = BTreeSet::new();
+    for (i, component) in components.iter().enumerate() {
+        let supported = match component {
+            Component::Drawbars { page, bank } => i == 0 && valid(page) && valid(bank),
+            Component::Indicator { parameter, label } => {
+                valid(parameter)
+                    && valid(label)
+                    && indicators.insert(parameter)
+                    && indicators.len() <= 2
+            }
+        };
+        if !supported {
+            return Err("Invalid SMALL dashboard component".into());
+        }
+    }
+    if components.is_empty() {
+        return Err("Empty SMALL dashboard".into());
+    }
+    Ok(components)
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "layout", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum MenuSpec {
+    Carousel { items: Vec<ItemSpec> },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ItemSpec {
+    target: String,
+    label: Option<String>,
+    parameter: Option<String>,
+    illustration: Option<String>,
+}
+
+#[derive(Debug)]
+pub(crate) struct MenuItem {
+    pub target: String,
+    pub label: Option<String>,
+    pub parameter: Option<String>,
+    pub illustration: Option<PlaySymbol>,
+}
+
+pub(super) fn items(
+    spec: Option<MenuSpec>,
+    artwork: &mut Catalog,
+) -> Result<Vec<MenuItem>, String> {
+    let Some(MenuSpec::Carousel { items }) = spec else {
+        return Ok(Vec::new());
+    };
+    if items.len() > 32 {
+        return Err("Too many SMALL menu entries".into());
+    }
+    let mut seen = BTreeSet::new();
+    let mut compiled = Vec::new();
+    for item in items {
+        let destination = match item.target.as_str() {
+            "programs" | "presets" | "controls" => item.parameter.is_none(),
+            target => {
+                target.strip_prefix("page:").is_some_and(valid)
+                    && item.parameter.as_deref().is_none_or(valid)
+            }
+        };
+        if !destination
+            || item.label.as_deref().is_some_and(|label| !valid(label))
+            || !seen.insert((item.target.clone(), item.parameter.clone()))
+        {
+            return Err("Invalid or duplicate SMALL menu destination".into());
+        }
+        compiled.push(MenuItem {
+            target: item.target,
+            label: item.label,
+            parameter: item.parameter,
+            illustration: item
+                .illustration
+                .as_deref()
+                .map(|source| artwork.resolve(source))
+                .transpose()?,
+        });
+    }
+    Ok(compiled)
+}

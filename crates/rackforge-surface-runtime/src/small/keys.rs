@@ -33,6 +33,7 @@ impl ListNavigation {
 /// Physical input still goes through the host's normal Menu::apply_input path.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SoftKey {
+    Menu,
     Confirm,
     Apply,
     AddNote,
@@ -146,6 +147,7 @@ impl SoftKey {
 
     pub fn label(self) -> &'static str {
         match self {
+            Self::Menu => "MENU",
             Self::Confirm => "OK",
             Self::Apply => "APPLY",
             Self::AddNote => "ADD",
@@ -202,7 +204,7 @@ impl SoftKey {
             Self::AddNote | Self::Play | Self::Launch => Role::Active,
             Self::RemoveNote => Role::Cancel,
             Self::Tools => Role::Secondary,
-            Self::View => Role::Brand,
+            Self::Menu | Self::View => Role::Brand,
             Self::Point => Role::Edit,
             Self::Pause | Self::Quantize(_) => Role::Value,
             Self::Stop => Role::Cancel,
@@ -239,6 +241,7 @@ impl SoftKey {
     /// Seven columns per row, with the most significant used bit at the left.
     pub(super) fn icon(self) -> [u8; 7] {
         match self {
+            Self::Menu => [0, 127, 0, 127, 0, 127, 0],
             Self::Tools => [18, 127, 18, 0, 36, 127, 36],
             Self::View => [0, 119, 85, 119, 85, 119, 0],
             Self::Point => [0, 1, 2, 28, 28, 60, 64],

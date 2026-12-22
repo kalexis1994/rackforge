@@ -26,6 +26,9 @@ mod pickup_example;
 mod pixels;
 mod play;
 mod plugin_interface;
+mod plugin_navigation;
+pub use plugin_navigation::PluginHome;
+pub(crate) use plugin_navigation::PluginNavigation;
 mod program;
 mod projection;
 mod rack;
@@ -82,6 +85,7 @@ pub struct SmallScreen {
 pub enum Body {
     Home(HomeItem),
     Play(Box<PlayCarousel>),
+    PluginHome(Box<PluginHome>),
     List {
         rows: Vec<Row>,
         first: usize,
@@ -197,6 +201,7 @@ impl SmallScreen {
     fn page_description(&self) -> String {
         let body = match &self.body {
             Body::Play(carousel) => carousel.description(),
+            Body::PluginHome(home) => home.description(),
             Body::Home(item) => format!(
                 "{} of {}  {}",
                 *item as usize + 1,

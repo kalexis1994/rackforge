@@ -63,6 +63,14 @@ pub(super) fn banks(controls: &[ControlSpec]) -> Result<Vec<Bank>, String> {
 }
 
 impl PluginPage {
+    pub fn first_stop(&self, bank: &str) -> Option<&str> {
+        let bank = self
+            .drawbar_banks
+            .iter()
+            .find(|candidate| candidate.title == bank)?;
+        bank.stops.first().map(|(id, _)| id.as_str())
+    }
+
     pub fn drawbars(
         &self,
         parameters: &[&ParameterDescriptor],

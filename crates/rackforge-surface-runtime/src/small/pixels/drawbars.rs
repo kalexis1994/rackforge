@@ -43,7 +43,7 @@ impl Canvas {
         self.label_in(x, space, name_y + band, &control.value, scale);
     }
 
-    fn drawbar(&mut self, slot: Area, level: u8, color: Cap, focus: Option<Role>) {
+    pub(super) fn drawbar(&mut self, slot: Area, level: u8, color: Cap, focus: Option<Role>) {
         let Area {
             x,
             y,

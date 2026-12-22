@@ -1,0 +1,187 @@
+//! SMALL-only navigation inside the instrument library. The host still owns
+//! loading, preset operations, parameter editing, undo and the LITTLE menu.
+use super::{Body, PlayCarousel, PlaySymbol, PluginInterface, SmallScreen, SoftKey, Viewport};
+use crate::{Action, Input, Menu, Page, PluginPlayContext};
+
+mod carousel;
+mod dashboard;
+pub use dashboard::PluginHome;
+#[cfg(test)]
+mod tests;
+
+#[derive(Debug, Default)]
+pub(crate) struct PluginNavigation {
+    menu_open: bool,
+    home_index: usize,
+    menu_index: Option<usize>,
+    direct_page: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Destination {
+    Library(usize),
+    Parameter { page: usize, index: usize },
+}
+
+impl Menu {
+    /// Accept values from mapped controls and other views only for the displayed instance.
+    pub fn sync_instance_parameter(&mut self, instance: &str, index: u32, value: f64) {
+        let target = self
+            .parameter_target
+            .as_deref()
+            .or(self.active_plugin_instance_id.as_deref());
+        if target == Some(instance) && !self.is_plugin_loading() {
+            self.complete_plugin_parameter_set(index, value);
+        }
+    }
+
+    /// Use the same instance lookup for every gesture and for the rendered frame.
+    pub fn apply_small_input<'a>(
+        &mut self,
+        input: Input,
+        lookup: impl FnOnce(&str) -> Option<&'a PluginInterface>,
+    ) {
+        if self.plugin_play_context != PluginPlayContext::Standalone
+            || self.parameter_target.is_some()
+            || self.is_plugin_loading()
+        {
+            return self.apply_input(input);
+        }
+        let Some(action) = input.default_navigation() else {
+            return self.apply_input(input);
+        };
+        if self.page == Page::PluginParameters
+            && self.small_plugin.direct_page
+            && action == Action::Back
+        {
+            self.small_plugin.direct_page = false;
+            self.page = Page::PluginLibrary;
+            return;
+        }
+        if self.page != Page::PluginLibrary {
+            return self.apply_input(input);
+        }
+        let ui = self.active_plugin_instance_id.as_deref().and_then(lookup);
+        let home = ui.and_then(|ui| self.plugin_dashboard(ui));
+        if !self.small_plugin.menu_open
+            && let Some(home) = &home
+        {
+            match input {
+                Input::Button1 => self.small_plugin.menu_open = true,
+                Input::EncoderPress => self.open_destination(home.destination()),
+                Input::Button4 => self.apply_input(input),
+                _ => self.small_plugin.home_index = turn(action, home.selected, home.len()),
+            }
+            return;
+        }
+        let (items, selected) = self.plugin_carousel(ui);
+        match action {
+            Action::Previous | Action::Next => {
+                let next = turn(action, selected, items.len());
+                self.small_plugin.menu_index = Some(next);
+                if let Destination::Library(index) = items[next].destination {
+                    self.plugin_library_index = index;
+                }
+            }
+            Action::Select => {
+                self.small_plugin.menu_index = Some(selected);
+                self.open_destination(items[selected].destination);
+            }
+            Action::Back if home.is_some() => self.small_plugin.menu_open = false,
+            Action::Back => self.apply_input(input),
+        }
+    }
+
+    fn open_destination(&mut self, destination: Destination) {
+        match destination {
+            Destination::Library(index) => {
+                self.small_plugin.direct_page = false;
+                self.plugin_library_index = index;
+                self.apply_input(Input::Button1);
+            }
+            Destination::Parameter { page, index } => {
+                self.small_plugin.direct_page = true;
+                self.plugin_parameter_page_index = page;
+                self.plugin_parameter_index = index;
+                self.page = Page::PluginParameters;
+            }
+        }
+    }
+
+    fn parameter_destination(&self, page: &str, parameter: Option<&str>) -> Option<Destination> {
+        let page_index = self
+            .plugin_parameter_pages()
+            .iter()
+            .position(|p| p.id == page)?;
+        let index = match parameter {
+            Some(id) => self
+                .parameters_on_page(page)
+                .iter()
+                .position(|p| p.id == id)?,
+            None => 0,
+        };
+        Some(Destination::Parameter {
+            page: page_index,
+            index,
+        })
+    }
+
+    pub(super) fn small_plugin_library(
+        &self,
+        viewport: Viewport,
+        ui: Option<&PluginInterface>,
+    ) -> SmallScreen {
+        let (title, body, keys) = if !self.small_plugin.menu_open
+            && let Some(home) = ui.and_then(|ui| self.plugin_dashboard(ui))
+        {
+            let mut keys = SoftKey::browse(home.len());
+            keys[0] = SoftKey::Menu;
+            (
+                home.tiles[home.selected].label.clone(),
+                Body::PluginHome(Box::new(home)),
+                keys,
+            )
+        } else {
+            let (items, selected) = self.plugin_carousel(ui);
+            let total = items.len();
+            let focused = &items[selected];
+            let carousel = PlayCarousel {
+                selected,
+                total,
+                label: focused.label.clone(),
+                short_label: focused.label.clone(),
+                active: false,
+                symbol: focused.symbol.clone(),
+                count: focused.count,
+                neighbors: (total > 2).then(|| {
+                    [
+                        items[(selected + total - 1) % total].symbol.clone(),
+                        items[(selected + 1) % total].symbol.clone(),
+                    ]
+                }),
+            };
+            (
+                "MENU".into(),
+                Body::Play(Box::new(carousel)),
+                SoftKey::browse(total),
+            )
+        };
+        SmallScreen {
+            viewport,
+            title,
+            section: Default::default(),
+            stage: None,
+            feedback: None,
+            body,
+            keys,
+        }
+    }
+}
+
+fn turn(action: Action, selected: usize, total: usize) -> usize {
+    match action {
+        Action::Next => (selected + 1) % total,
+        Action::Previous => (selected + total - 1) % total,
+        _ => selected,
+    }
+}

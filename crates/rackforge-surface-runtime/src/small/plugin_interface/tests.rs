@@ -214,7 +214,7 @@ fn instrument() -> Menu {
 fn rejects_unknown_commands_mismatched_identity_duplicates_and_invalid_art() {
     for invalid in [
         SPEC.replace("org.example.test", "other"),
-        SPEC.replace("version\":1", "version\":2"),
+        SPEC.replace("version\":1", "version\":3"),
         SPEC.replace("\"layout\"", "\"command\":\"delete\",\"layout\""),
         SPEC.replace("portrait", "webview"),
         SPEC.replace("<path", "<script"),

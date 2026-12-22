@@ -120,7 +120,12 @@ impl Canvas {
             &carousel.short_label
         };
         let length = label.chars().take(columns).count() * 6 * scale;
-        let x = left + (width - length - marker) / 2;
+        let count = carousel
+            .count
+            .map(|n| n.to_string())
+            .filter(|s| length + (s.len() + 1) * 6 * scale <= width - marker);
+        let extra = count.as_ref().map_or(0, |s| (s.len() + 1) * 6 * scale);
+        let x = left + (width - length - marker - extra) / 2;
         if carousel.active {
             self.ink = Role::Active;
             for row in 0usize..7 {
@@ -129,5 +134,15 @@ impl Canvas {
         }
         self.ink = Role::Label;
         self.text(x + marker, y, label, columns, scale);
+        if let Some(count) = count {
+            self.ink = Role::Value;
+            self.text(
+                x + marker + length + 6 * scale,
+                y,
+                &count,
+                count.len(),
+                scale,
+            );
+        }
     }
 }

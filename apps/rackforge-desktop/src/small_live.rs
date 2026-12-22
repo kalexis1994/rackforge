@@ -37,6 +37,17 @@ impl DesktopApp {
         self.show_controller_host_value(header, feedback);
     }
 
+    fn apply_small_session_input(&mut self, input: Input) {
+        let target = self.menu.parameter_target_instance_id().map(str::to_owned);
+        self.menu.apply_small_input(input, |id| {
+            self.plugins
+                .iter()
+                .find(|p| p.instance_id == id)
+                .and_then(|p| p.small_interface.as_ref())
+        });
+        self.finish_menu_input(target);
+    }
+
     pub(super) fn apply_small_gestures(
         &mut self,
         target: SmallTarget,
@@ -48,7 +59,7 @@ impl DesktopApp {
         };
         for &input in previous {
             if target == SmallTarget::Session {
-                self.apply_input(input);
+                self.apply_small_session_input(input);
             } else {
                 self.small_live_screen(target, viewport, Some(input));
             }
@@ -96,7 +107,7 @@ impl DesktopApp {
         let mut screen = match target {
             SmallTarget::Session => {
                 if let Some(input) = input {
-                    self.apply_input(input);
+                    self.apply_small_session_input(input);
                 }
                 let mut screen = self.menu.render_small_with_interface(viewport, |target| {
                     self.plugins

@@ -126,6 +126,12 @@ impl Menu {
                     },
                 )
             }
+            Page::PluginLibrary
+                if self.plugin_play_context == crate::PluginPlayContext::Standalone =>
+            {
+                let interface = self.active_plugin_instance_id.as_deref().and_then(lookup);
+                Some(self.small_plugin_library(viewport, interface))
+            }
             Page::PluginLibrary => {
                 let entries = self.plugin_library_entries();
                 viewport.list(

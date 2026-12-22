@@ -1,8 +1,8 @@
 # SMALL interfaces for plugins
 
 Place an optional `metadata/small.json` next to the package parameter
-schema. Include the file when packaging the plugin. It applies to
-**Play → instrument → Controls** and to effect parameter pages on Desktop.
+schema. Include the file when packaging the plugin. It applies to the
+**Play → instrument** browser and to effect parameter pages on Desktop.
 The existing controller protocol, LITTLE and web UI are unchanged.
 
 The following minimal example assumes that page `sound` contains a unitless
@@ -30,6 +30,59 @@ floating-point parameter named `brightness` in the range 0 to 1.
   ]
 }
 ```
+
+## Opening an instrument
+
+The host always builds a carousel for standalone Play instruments. Without
+a Home it opens immediately, including for version 1 packages and plugins
+without a SMALL file. The host supplies Presets, Programs and, when the
+instrument has editable pages, Controls. Presets includes Save Current even
+before the first preset exists. Rack slots and effects retain their own menus.
+
+Version 2 adds optional `home` and `menu` declarations. The following example
+assumes the instrument has a `rotary` parameter page with `speed` and `mix`.
+
+```json
+{
+  "schema_version": 2,
+  "plugin_id": "org.example.instrument",
+  "home": {
+    "layout": "dashboard",
+    "components": [
+      { "type": "indicator", "parameter": "speed", "label": "Speed" },
+      { "type": "indicator", "parameter": "mix", "label": "Mix" }
+    ]
+  },
+  "menu": {
+    "layout": "carousel",
+    "items": [
+      { "target": "programs" },
+      { "target": "presets" },
+      { "target": "page:rotary", "parameter": "speed", "label": "Rotor" },
+      { "target": "controls" }
+    ]
+  }
+}
+```
+
+* A dashboard includes up to two indicators. An optional drawbar bank
+  comes first, for example
+  `{ "type": "drawbars", "page": "organ", "bank": "Upper B" }`.
+  Declare at least one component. If the current schema cannot resolve
+  the full dashboard, the controller opens the carousel.
+* MENU (button 1) opens the carousel. Turning the encoder or using buttons
+  2 and 3 moves focus. Clicking the encoder opens the focused component.
+  On narrow displays only that component's name and value are shown.
+* Carousel entries accept a label and an illustration. The host appends
+  omitted standard destinations and skips unavailable shortcuts. Page
+  shortcuts can focus a parameter belonging to that page. The package
+  cannot send commands or change the host's parameter order.
+* BACK returns from a shortcut to the originating view. From the carousel
+  it returns to the dashboard if available, otherwise to Play. From the
+  dashboard it returns to Play. In the value editor button 4 remains Undo.
+* Controller integrations use `Menu::apply_small_input` for every gesture,
+  including batches, and `render_small_with_interface` with the same lookup.
+  Native LITTLE input continues to use `apply_input`.
 
 ## Rendering
 

@@ -63,6 +63,7 @@ static EFFECTS: LazyLock<PlaySymbol> = LazyLock::new(|| {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlayCarousel {
+    pub count: Option<usize>,
     pub selected: usize,
     pub total: usize,
     pub label: String,
@@ -75,8 +76,9 @@ pub struct PlayCarousel {
 impl PlayCarousel {
     pub(super) fn description(&self) -> String {
         let status = if self.active { "  active" } else { "" };
+        let count = self.count.map(|n| format!("  {n}")).unwrap_or_default();
         format!(
-            "{} of {}  {}{status}",
+            "{} of {}  {}{status}{count}",
             self.selected + 1,
             self.total,
             self.label
@@ -97,6 +99,7 @@ impl Menu {
         };
         let neighbors = super::keys::ListNavigation::Circular.neighbors(selected, total);
         let carousel = PlayCarousel {
+            count: None,
             selected,
             total,
             label: plugin.map_or_else(

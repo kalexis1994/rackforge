@@ -944,6 +944,7 @@ pub struct Menu {
     audio_spinner: Spinner,
     audio_result: Option<(bool, String)>,
     plugin_library_index: usize,
+    small_plugin: small::PluginNavigation,
     plugin_preset_index: usize,
     plugin_program_bank_index: usize,
     plugin_parameter_page_index: usize,
@@ -1204,6 +1205,7 @@ impl Default for Menu {
             audio_spinner: Spinner::ascii("audio-loader", "APPLYING", "PLEASE WAIT"),
             audio_result: None,
             plugin_library_index: 0,
+            small_plugin: Default::default(),
             plugin_preset_index: 0,
             plugin_program_bank_index: 0,
             plugin_parameter_page_index: 0,
@@ -1424,6 +1426,9 @@ impl Menu {
             return false;
         }
         let plugin_id = plugin_id.into();
+        if self.active_plugin_instance_id.as_deref() != Some(instance_id.as_str()) {
+            self.small_plugin = Default::default();
+        }
         if self.active_plugin_id != plugin_id {
             self.plugin_presets.clear();
             self.plugin_active_preset_id = None;
@@ -4164,6 +4169,7 @@ impl Menu {
                         Page::PlayEffects
                     }
                     Page::Play if !self.play_plugins.is_empty() => {
+                        self.small_plugin = Default::default();
                         if let Some(plugin) = self.play_plugins.get(self.play_index).cloned()
                             && self.active_plugin_instance_id.as_deref()
                                 != Some(plugin.instance_id.as_str())
@@ -7526,13 +7532,17 @@ impl Menu {
         else {
             return Vec::new();
         };
+        self.parameters_on_page(&page.id)
+    }
+
+    fn parameters_on_page(&self, page: &str) -> Vec<&ParameterDescriptor> {
         let Some(schema) = &self.plugin_parameter_schema else {
             return Vec::new();
         };
         let mut parameters = schema
             .parameters
             .iter()
-            .filter(|parameter| parameter.page == page.id)
+            .filter(|parameter| parameter.page == page)
             .collect::<Vec<_>>();
         parameters.sort_by(|left, right| {
             left.order

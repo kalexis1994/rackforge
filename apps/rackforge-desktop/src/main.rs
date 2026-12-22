@@ -2472,6 +2472,10 @@ impl DesktopApp {
     fn apply_input(&mut self, input: Input) {
         let target_before = self.menu.parameter_target_instance_id().map(str::to_owned);
         self.menu.apply_input(input);
+        self.finish_menu_input(target_before);
+    }
+
+    fn finish_menu_input(&mut self, target_before: Option<String>) {
         self.password_visible_until = self
             .menu
             .editing_password()
@@ -2546,6 +2550,7 @@ impl DesktopApp {
             .latest(&mut self.parameter_touch_seen)
             && let Some(report) = self.parameter_touch_report(&touch)
         {
+            self.menu.sync_instance_parameter(&report.instance_id, report.parameter.index, report.value);
             let pickup = report.control.map(|_| (touch.value, f64::from(touch.parameter_position)));
             let feedback = ControlFeedback::parameter(
                 &report.parameter,
@@ -5794,6 +5799,7 @@ impl DesktopApp {
         match result {
             Ok(value) => {
                 self.live_state_dirty = Some(Instant::now());
+                self.menu.sync_instance_parameter(instance_id.as_str(), parameter_index, value);
                 #[cfg(desktop_host)]
                 self.show_small_parameter(instance_id.as_str(), parameter_index, value);
                 ControlResponse::PluginParameterSet {

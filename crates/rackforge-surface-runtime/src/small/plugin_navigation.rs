@@ -47,6 +47,16 @@ impl Menu {
         {
             return self.apply_input(input);
         }
+        if self.page == Page::PluginPlay && matches!(input, Input::Button2Long | Input::Button3Long)
+        {
+            if let Some(ui) = self.active_plugin_instance_id.as_deref().and_then(lookup)
+                && let Some(index) = self.adjacent_patch_bank(ui, input == Input::Button3Long)
+            {
+                self.plugin_play_index = index;
+                return;
+            }
+            return self.apply_input(input);
+        }
         let Some(action) = input.default_navigation() else {
             return self.apply_input(input);
         };

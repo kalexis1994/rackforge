@@ -122,6 +122,31 @@ address with the host bank name when space permits. An identical numeric
 prefix such as `1-1 ` is omitted from the drawn title. The stored name and
 program ID stay intact. Opening the current bank focuses its active sound.
 
+For grouped memories set `patch_buttons` to an integer from 2 through 9
+on the vertical browser. An address then contains one uppercase group
+letter, one bank digit and a patch number from 1 through the button count.
+For example, `A18` selects the eighth button on bank 1 in group A.
+The Home and browser show the group and two digits. Wider displays also
+show the button row. A matching address prefix is omitted from the title.
+
+```json
+{
+  "programs": {
+    "layout": "vertical",
+    "patch_buttons": 8,
+    "items": [
+      { "program": "brass", "address": "A11", "illustration": "@horn" },
+      { "program": "strings", "address": "B11", "illustration": "@strings" }
+    ]
+  }
+}
+```
+
+Hold Up or Down to find the preceding or following memory with the same
+patch number, wrapping in catalog order within the current host bank.
+Short presses still visit every sound. Unnumbered sounds retain ordinary
+navigation. Only confirmation loads a program.
+
 ## Rendering
 
 The plugin ID must match its manifest. Page and parameter IDs refer to
@@ -135,7 +160,7 @@ Extra parameter IDs have no effect when a version lacks that parameter.
 | `page`, `title`, `layout` | Required page ID, caption and layout. |
 | `layout: "portrait"` | One parameter at a time. Place an illustration beside the label, value and live control. Small screens keep the host detail editor. |
 | `layout: "bank"` | Keep responsive host banks and apply labels, widget hints and value formatting. |
-| `accent` | Portrait illustration and value role, either `gold` (default), `cyan` or `green`. Edit state retains host contrast on monochrome displays. |
+| `accent` | Portrait illustration and value role, one of `gold` (default), `cyan`, `red` or `green`. Edit state retains host contrast on monochrome displays. |
 | `illustration` | Optional inline SVG string or local symbol reference. Defaults to the plugin's optical symbol. |
 | `controls` | Optional list of hints, each with a required `parameter` ID. |
 | `label` | Short control caption. |

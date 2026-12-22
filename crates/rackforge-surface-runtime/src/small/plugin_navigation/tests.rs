@@ -226,6 +226,66 @@ fn program_addresses_keep_the_bank_marker_and_the_catalog_selection() {
 }
 
 #[test]
+fn grouped_programs_follow_the_patch_column_without_changing_sound() {
+    let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
+    let icon = spec["programs"]["items"][0]["illustration"].clone();
+    spec["programs"]["patch_buttons"] = 8.into();
+    let codes = ["A11", "A12", "A21", "A22", "B11", "B12"];
+    spec["programs"]["items"] = codes
+        .iter()
+        .map(|id| serde_json::json!({"program":id,"address":id,"illustration":icon}))
+        .collect();
+    let ui = parse(&spec.to_string()).unwrap();
+    let mut menu = instrument();
+    let mut sounds: Vec<_> = codes
+        .iter()
+        .map(|id| PlaySound::new(*id, format!("{id} Brass"), "Factory", ""))
+        .collect();
+    sounds.insert(2, PlaySound::new("extra", "Custom", "Factory", ""));
+    sounds.push(PlaySound::new("external", "Other", "User", ""));
+    menu.set_play_sounds(sounds, Some("A12"));
+    let home = enter(&mut menu, &ui, &[EncoderPress]);
+    assert!(home.description().contains("A12 Brass"));
+    let active = enter(&mut menu, &ui, &[EncoderPress, EncoderPress]);
+    for (input, expected) in [
+        (Button3Long, "A22"),
+        (Button3Long, "B12"),
+        (Button3Long, "A12"),
+        (Button2Long, "B12"),
+        (Button2, "B11"),
+    ] {
+        let preview = enter(&mut menu, &ui, &[input]);
+        assert!(preview.description().contains(expected));
+        assert_eq!(menu.take_command(), None);
+    }
+    enter(&mut menu, &ui, &[Button1]);
+    assert_eq!(
+        menu.take_command(),
+        Some(crate::MenuCommand::SelectSound { id: "B11".into() })
+    );
+    assert_eq!(active, enter(&mut menu, &ui, &[Button4, EncoderPress]));
+    let custom = enter(&mut menu, &ui, &[Button3]);
+    assert!(matches!(&custom.body,Body::Program(card) if card.memory.is_none()));
+    assert_eq!(custom, enter(&mut menu, &ui, &[Button3Long]));
+
+    for invalid in ["A10", "A19", "a11", "A1.", "A111", "11"] {
+        spec["programs"]["items"][0]["address"] = invalid.into();
+        assert!(parse(&spec.to_string()).is_err());
+    }
+    spec["programs"]["items"][0]["address"] = "A11".into();
+    for invalid in [0, 1, 10, 255] {
+        spec["programs"]["patch_buttons"] = invalid.into();
+        assert!(parse(&spec.to_string()).is_err());
+    }
+    spec["programs"]["patch_buttons"] = 8.into();
+    spec["programs"]["items"][0]["program"] = "init".into();
+    check_plugin_views(
+        &spec.to_string(),
+        &[Button1, EncoderPress, Button4, Button3],
+    );
+}
+
+#[test]
 fn program_art_is_optional_and_cannot_replace_the_catalog() {
     let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
     let item = spec["programs"]["items"][0].clone();

@@ -5,11 +5,13 @@ use crate::small::{PlaySymbol, PluginHome, ProgramCard};
 
 impl Canvas {
     pub(super) fn program_card(&mut self, card: &ProgramCard) {
-        let count = if self.context_width < 36 {
-            (card.selected + 1).to_string()
-        } else {
-            format!("{}/{}", card.selected + 1, card.total)
-        };
+        let mut count = format!("{}/{}", card.selected + 1, card.total);
+        if self.context_width < count.len() * 4 + 19 {
+            count = (card.selected + 1).to_string();
+        }
+        if self.context_width < count.len() * 4 + 19 {
+            count.clear();
+        }
         let label = match (card.active, self.context_width >= 60) {
             (true, true) => "Playing",
             (true, false) => "On",

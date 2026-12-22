@@ -1,4 +1,4 @@
-use super::plugin_interface::ProgramAddress;
+use super::plugin_interface::{BankMarker, ProgramAddress};
 use super::{
     Body, PlaySymbol, PluginInterface, SmallScreen, SoftKey, Viewport, keys::ListNavigation,
 };
@@ -11,6 +11,32 @@ pub(crate) struct ProgramMemory {
 }
 
 impl Menu {
+    /// A held arrow follows a patch column in catalog order. Imported and
+    /// user sounds do not need to be contiguous or provide any addresses.
+    pub(super) fn adjacent_patch_bank(&self, ui: &PluginInterface, forward: bool) -> Option<usize> {
+        let sounds = self.filtered_sounds();
+        let selected = self.plugin_play_index;
+        let current = ui.program_address(&sounds.get(selected)?.id)?;
+        if !matches!(current.marker, BankMarker::Group { .. }) {
+            return None;
+        }
+        (1..sounds.len())
+            .map(|offset| {
+                let step = if forward {
+                    offset
+                } else {
+                    sounds.len() - offset
+                };
+                (selected + step) % sounds.len()
+            })
+            .find(|&index| {
+                ui.program_address(&sounds[index].id)
+                    .is_some_and(|candidate| {
+                        candidate.digits[1] == current.digits[1] && candidate != current
+                    })
+            })
+    }
+
     pub(super) fn program_bank_label<'a>(&self, bank: &'a str) -> &'a str {
         bank.strip_prefix(&self.active_plugin_short_name)
             .and_then(|name| name.strip_prefix(' '))

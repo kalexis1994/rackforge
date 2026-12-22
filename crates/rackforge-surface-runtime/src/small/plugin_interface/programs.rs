@@ -1,4 +1,4 @@
-//! The runtime catalog owns names, order and selection. The plugin only supplies art.
+//! The runtime catalog owns names, order and selection. Plugins supply art and memory labels.
 use super::{PlaySymbol, PluginInterface, illustrations::Catalog, valid};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 #[serde(tag = "layout", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum ProgramSpec {
     Vertical {
+        patch_buttons: Option<u8>,
         #[serde(default)]
         items: Vec<ProgramArt>,
     },
@@ -29,34 +30,58 @@ struct ProgramStyle {
     address: Option<ProgramAddress>,
 }
 
-/// Two seven-segment digits with an optional bank marker after either digit.
+/// Two seven-segment digits and the physical bank indication.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ProgramAddress {
     pub digits: [u8; 2],
-    pub point_after: Option<usize>,
+    pub marker: BankMarker,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BankMarker {
+    Numeric,
+    PointAfter(usize),
+    Group { letter: u8, buttons: u8 },
 }
 
 impl ProgramAddress {
-    fn parse(value: &str) -> Result<Self, String> {
-        let (digits, point_after) = match *value.as_bytes() {
-            [a, b] => ([a, b], None),
-            [a, b'.', b] => ([a, b], Some(0)),
-            [a, b, b'.'] => ([a, b], Some(1)),
-            _ => return Err("Expected two program digits and at most one decimal point".into()),
+    fn parse(value: &str, patch_buttons: Option<u8>) -> Result<Self, String> {
+        let (digits, marker) = match (value.as_bytes(), patch_buttons) {
+            ([a, b], None) => ([*a, *b], BankMarker::Numeric),
+            ([a, b'.', b], None) => ([*a, *b], BankMarker::PointAfter(0)),
+            ([a, b, b'.'], None) => ([*a, *b], BankMarker::PointAfter(1)),
+            ([letter, bank, patch], Some(buttons))
+                if letter.is_ascii_uppercase() && (b'1'..=b'0' + buttons).contains(patch) =>
+            {
+                (
+                    [*bank, *patch],
+                    BankMarker::Group {
+                        letter: *letter,
+                        buttons,
+                    },
+                )
+            }
+            _ => return Err("Invalid program address for this memory layout".into()),
         };
         if !digits.iter().all(u8::is_ascii_digit) {
             return Err("Invalid program address".into());
         }
         Ok(Self {
             digits: digits.map(|d| d - b'0'),
-            point_after,
+            marker,
         })
     }
 }
 
 impl ProgramSpec {
     pub fn compile(self, artwork: &mut Catalog) -> Result<ProgramBrowser, String> {
-        let Self::Vertical { items } = self;
+        let Self::Vertical {
+            items,
+            patch_buttons,
+        } = self;
+        if patch_buttons.is_some_and(|n| !(2..=9).contains(&n)) {
+            return Err("Expected two to nine patch buttons".into());
+        }
         let mut drawings = BTreeMap::new();
         for item in items {
             if !valid(&item.program) || drawings.contains_key(&item.program) {
@@ -67,7 +92,7 @@ impl ProgramSpec {
                 address: item
                     .address
                     .as_deref()
-                    .map(ProgramAddress::parse)
+                    .map(|address| ProgramAddress::parse(address, patch_buttons))
                     .transpose()?,
             };
             drawings.insert(item.program, style);

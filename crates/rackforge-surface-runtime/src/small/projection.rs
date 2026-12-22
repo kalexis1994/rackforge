@@ -1,7 +1,7 @@
 use super::{Body, Row, SmallScreen, Viewport};
 use crate::{
-    AUDIO_ITEMS, CONFIG_DETAILS, CONFIG_ITEMS, HOME_ITEMS, LIVE_DETAILS, LIVE_ITEMS, MIDI_DETAILS,
-    MIDI_ITEMS, Menu, Page,
+    AUDIO_ITEMS, CONFIG_DETAILS, CONFIG_ITEMS, LIVE_DETAILS, LIVE_ITEMS, MIDI_DETAILS, MIDI_ITEMS,
+    Menu, Page,
 };
 
 impl Menu {
@@ -49,7 +49,7 @@ impl Menu {
             | Page::ProgramEditorSection
             | Page::ProgramEditorField
             | Page::ProgramEditorSound => self.small_program(viewport),
-            Page::Home => viewport.labels("RACKFORGE", self.home_index, &HOME_ITEMS),
+            Page::Home => viewport.home(self.home_index),
             Page::Live => {
                 viewport.menu_with_details("LIVE", self.live_index, &LIVE_ITEMS, &LIVE_DETAILS)
             }

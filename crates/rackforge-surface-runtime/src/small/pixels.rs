@@ -6,6 +6,7 @@ mod editor;
 mod effects;
 mod footer;
 mod header;
+mod home;
 mod loading;
 mod mixer;
 mod modal;
@@ -39,6 +40,7 @@ impl SmallScreen {
             ink: Role::Label,
         };
         match &self.body {
+            Body::Home(item) => lcd.home(&self.title, *item),
             Body::List {
                 rows,
                 first,

@@ -95,9 +95,8 @@ impl Canvas {
                 | SoftKey::Unavailable
         );
         let full_width = label.len() * 6 + 9;
-        let compact_width =
-            label.len() * 4 + 8 + label.bytes().filter(|c| matches!(c, b'N' | b'M')).count();
-        let text_width = compact_width - 9;
+        let text_width = condensed_width(label);
+        let compact_width = text_width + 9;
         let label_only = matches!(
             key,
             SoftKey::Delete
@@ -140,22 +139,29 @@ impl Canvas {
             Role::Label
         };
         if compact {
-            let mut pen = if label_only { left } else { left + 9 };
-            for letter in label.bytes() {
-                let columns = if matches!(letter, b'N' | b'M') { 4 } else { 3 };
-                for (row, bits) in condensed(letter).iter().enumerate() {
-                    for column in 0..columns {
-                        if bits & (1 << (columns - column - 1)) != 0 {
-                            self.fill(pen + column, top + 1 + row, 1, 1);
-                        }
-                    }
-                }
-                pen += columns + 1;
-            }
+            self.condensed_text(if label_only { left } else { left + 9 }, top + 1, label);
         } else {
             self.text(left + 10, top, label, label.len(), 1);
         }
     }
+
+    pub(super) fn condensed_text(&mut self, mut pen: usize, y: usize, label: &str) {
+        for letter in label.bytes() {
+            let columns = if matches!(letter, b'N' | b'M') { 4 } else { 3 };
+            for (row, bits) in condensed(letter).iter().enumerate() {
+                for column in 0..columns {
+                    if bits & (1 << (columns - column - 1)) != 0 {
+                        self.fill(pen + column, y + row, 1, 1);
+                    }
+                }
+            }
+            pen += columns + 1;
+        }
+    }
+}
+
+pub(super) fn condensed_width(label: &str) -> usize {
+    (label.len() * 4 + label.bytes().filter(|c| matches!(c, b'N' | b'M')).count()).saturating_sub(1)
 }
 
 /// Five-pixel capitals for the short legends on 128-pixel controllers.

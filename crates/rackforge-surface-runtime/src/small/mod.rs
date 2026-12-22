@@ -10,6 +10,7 @@ mod effects;
 mod font;
 mod gallery;
 mod header;
+mod home;
 #[cfg(test)]
 mod instrument_tests;
 #[cfg(test)]
@@ -46,6 +47,7 @@ pub use editor::TextField;
 pub use effects::{EffectPage, EffectsFrame, EffectsPanel};
 pub use gallery::ComponentGallery;
 pub use header::{ControlFeedback, Section};
+pub use home::HomeItem;
 pub use keys::SoftKey;
 pub use loading::Loading;
 pub use mixer::{Mixer, MixerBank, MixerChannel};
@@ -70,6 +72,7 @@ pub struct SmallScreen {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
+    Home(HomeItem),
     List {
         rows: Vec<Row>,
         first: usize,
@@ -173,6 +176,12 @@ impl Viewport {
 impl SmallScreen {
     pub fn description(&self) -> String {
         let body = match &self.body {
+            Body::Home(item) => format!(
+                "{} of {}  {}",
+                *item as usize + 1,
+                HomeItem::ALL.len(),
+                item.label()
+            ),
             Body::List {
                 rows,
                 first,

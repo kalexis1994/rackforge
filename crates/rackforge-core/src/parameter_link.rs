@@ -439,6 +439,18 @@ impl CompiledParameterLink {
             && normalized_input(self.link.message, ingress.packet).is_some()
     }
 
+    /// An absolute control moved while a different layer owned it.
+    pub fn release_inactive_pickup(&mut self, ingress: IngressMidiEvent) {
+        if self.link.transform.relative.is_none()
+            && !self.link.mode.is_button()
+            && self.hears(ingress)
+        {
+            self.pickup = Pickup::default();
+            self.settled = None;
+            self.last_value = None;
+        }
+    }
+
     /// The layer the link acts in.
     pub fn layer(&self) -> MapLayer {
         self.link.layer
@@ -989,6 +1001,15 @@ pub struct CompiledModifier {
 }
 
 impl CompiledModifier {
+    /// The driver already latches the physical switch and reports both states.
+    pub fn absolute_switch(source_key: MidiSourceKey, controller: u8) -> Self {
+        Self {
+            source_key,
+            channel: ParameterLinkChannel::Omni,
+            message: ParameterLinkMessage::ControlChange { controller },
+            mode: ModifierMode::Hold,
+        }
+    }
     /// The Fn button a map names, on the source its controller plays from.
     pub fn from_map(map: &ControllerMap, source_key: MidiSourceKey) -> Option<Self> {
         let modifier = map.modifier.as_ref()?;

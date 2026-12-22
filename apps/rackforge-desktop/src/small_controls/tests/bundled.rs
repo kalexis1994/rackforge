@@ -116,7 +116,26 @@ fn inspect_small_controller_maps() -> anyhow::Result<()> {
             }
         }
         checked += targets.len();
-        println!("{} {}", plugin.plugin_id, targets.join(" "));
+        let alternate: Vec<_> = compiled
+            .iter()
+            .filter(|l| l.layer() == MapLayer::Fn)
+            .filter_map(|l| {
+                let ParameterLinkMessage::ControlChange { controller } = l.link.message else {
+                    return None;
+                };
+                let parameter = schema
+                    .parameters
+                    .iter()
+                    .find(|p| p.index == l.parameter_index())?;
+                Some(format!("{controller}={}", parameter.id))
+            })
+            .collect();
+        println!(
+            "{} {} | Fn {}",
+            plugin.plugin_id,
+            targets.join(" "),
+            alternate.join(" ")
+        );
     }
     assert!(checked > 0);
     Ok(())
@@ -192,4 +211,123 @@ fn mapped_motion_reaches_the_parameter_and_only_repaints_the_header() {
         assert_eq!(lcd[256..], original[256..]);
         previous = lcd;
     }
+}
+
+#[test]
+fn part_selects_only_the_first_eight_pairs_and_rearms_pickup() {
+    use rackforge_core::parameter_link::ControlLayers;
+    let surface = bundled();
+    let policy = surface.policy.layer.as_ref().unwrap();
+    let plugin = "org.rackforge.organ";
+    let mut schema = level_schema();
+    for (offset, id) in policy.plugins[plugin].iter().enumerate() {
+        let mut parameter = schema.parameters[0].clone();
+        parameter.id = id.clone();
+        parameter.index = offset as u32 + 4;
+        schema.parameters.push(parameter);
+    }
+    let maps = Default::default();
+    let bindings = SurfaceBindings::new(&surface, &maps, &[]);
+    let mut links = bindings.compile(plugin, "desktop.main", &schema);
+    assert_eq!(
+        links.iter().filter(|l| l.layer() == MapLayer::Fn).count(),
+        16
+    );
+    let mut layers = ControlLayers::default();
+    layers.replace(vec![bindings.modifier().unwrap()]);
+    let event = |cc, value| IngressMidiEvent {
+        source: surface.key,
+        packet: MidiPacket::new(0, &[176, cc, value]).unwrap(),
+    };
+    let mut base = link(105, &schema);
+    assert!(base.apply(event(105, 60), |_| Some(60.)).is_some());
+    assert!(layers.observe(event(115, 127), std::time::Instant::now()));
+    for cc in (96..=104).chain(105..=113) {
+        let expected = if matches!(cc, 104 | 113) {
+            MapLayer::Base
+        } else {
+            MapLayer::Fn
+        };
+        assert_eq!(layers.layer_for(event(cc, 12), &links, |_| true), expected);
+    }
+    let knob = links.iter_mut().find(|l| l.hears(event(96, 1))).unwrap();
+    assert_eq!(
+        knob.link.transform.relative,
+        Some(RelativeEncoding::TwosComplement)
+    );
+    base.release_inactive_pickup(event(105, 1));
+    assert!(layers.observe(event(115, 0), std::time::Instant::now()));
+    assert_eq!(
+        layers.layer_for(event(105, 10), &links, |_| true),
+        MapLayer::Base
+    );
+    assert!(base.apply(event(105, 10), |_| Some(60.)).is_none());
+    assert!(base.apply(event(105, 64), |_| Some(60.)).is_some());
+}
+
+#[test]
+#[ignore = "requires installed instruments and their matching SMALL metadata"]
+fn inspect_small_instrument_actions() -> anyhow::Result<()> {
+    use rackforge_controller_api::small::ActionLights;
+    use std::{fs, path::PathBuf};
+    let store =
+        PathBuf::from(std::env::var("RF_SMALL_INSPECT_ROOT")?).join("plugin-store/packages");
+    let surface = bundled();
+    let layout = surface.policy.actions.as_ref().unwrap();
+    assert!(!layout.plugins.is_empty());
+    for (id, actions) in &layout.plugins {
+        let (_, root) = fs::read_dir(store.join(id))?
+            .flatten()
+            .filter_map(|dir| {
+                Some((
+                    semver::Version::parse(dir.file_name().to_str()?).ok()?,
+                    dir.path(),
+                ))
+            })
+            .max()
+            .unwrap();
+        let schema: ParameterSchema =
+            serde_json::from_slice(&fs::read(root.join("metadata/parameters.json"))?)?;
+        let ui =
+            crate::small_symbols::load_interface(&root, id, &crate::small_symbols::load(&root, id))
+                .expect("Missing action metadata");
+        let mut menu = Menu::default();
+        menu.sync_active_plugin("test", id, id, vec![], None);
+        let values: Vec<_> = schema
+            .parameters
+            .iter()
+            .filter_map(|p| match p.kind {
+                ParameterKind::Boolean { default } => {
+                    Some((p.index, if default { 1.0 } else { 0.0 }))
+                }
+                ParameterKind::Enum { default, .. } => Some((p.index, f64::from(default))),
+                _ => None,
+            })
+            .collect();
+        menu.sync_plugin_parameters(schema, values);
+        for slot in 1..=actions.len() as u8 {
+            let guide = menu
+                .plugin_actions("test", &ui, layout)
+                .expect("No assigned actions");
+            let edit = guide.edit(slot).expect("Missing target");
+            menu.sync_instance_parameter("test", edit.index, edit.value);
+            let after = menu.plugin_actions("test", &ui, layout).unwrap();
+            let mut lights = after.lights();
+            lights.focus = slot;
+            assert_eq!(
+                ActionLights::decode(lights.encode(), layout.controls.len()),
+                Some(lights)
+            );
+            let screen = after.screen(Viewport::KEYLAB, slot);
+            println!(
+                "{} {} {:?} {}",
+                id,
+                slot,
+                lights.colors[usize::from(slot - 1)],
+                screen.description()
+            );
+            assert_eq!(screen.artwork().encode(PixelFormat::MonoPages).len(), 1024);
+        }
+    }
+    Ok(())
 }

@@ -424,7 +424,7 @@ fn program_addresses_keep_the_bank_marker_and_the_catalog_selection() {
             &format!(r#""program":"init","address":"{address}""#),
         )
     };
-    for invalid in ["1", ".12", "2..3", "45.6", "1.2.", "U1", "٣"] {
+    for invalid in ["1", ".12", "2..3", "45.6", "1.2.", "U1", "Ù£"] {
         assert!(parse(&numbered(invalid)).is_err());
     }
     let mut pictures = Vec::new();
@@ -580,4 +580,65 @@ fn check_plugin_views(spec: &str, inputs: &[Input]) {
             }
         }
     }
+}
+
+#[test]
+fn instrument_actions_follow_ids_without_renumbering_missing_controls() {
+    use rackforge_controller_api::small::{ActionLayout, ActionLights};
+    let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[
+    {"id":"power","label":"Power","parameter":"enabled"},
+    {"id":"voice","label":"Voice","parameter":"shape","choice":20,"alternate":10}
+    ]}"#;
+    let mut menu = instrument();
+    let ui = parse(spec).unwrap();
+    let mut layout:ActionLayout=serde_json::from_str(r#"{"guide":"bank",
+        "controls":[{"input":"pad1","label":"Pad 1"},{"input":"pad2","label":"Pad 2"},{"input":"pad3","label":"Pad 3"}],
+        "plugins":{"test":["voice","missing","power"]}}"#).unwrap();
+    layout.validate().unwrap();
+    assert!(menu.plugin_actions("two", &ui, &layout).is_none());
+    let guide = menu.plugin_actions("one", &ui, &layout).unwrap();
+    assert_eq!(
+        guide.lights(),
+        ActionLights {
+            enabled: 5,
+            active: 4,
+            ..Default::default()
+        }
+    );
+    assert_eq!(guide.edit(1).unwrap().value, 20.);
+    assert!(guide.edit(2).is_none());
+    assert_eq!(guide.select(1, 1), 3);
+    assert_eq!(guide.edit(3).unwrap().value, 0.);
+    for (w, h) in [(128, 64), (240, 128), (480, 272)] {
+        let screen = guide.screen(Viewport::new(w, h).unwrap(), 1);
+        assert!(screen.description().contains("Pad 1"));
+        assert!(!screen.artwork().encode(PixelFormat::MonoPages).is_empty());
+    }
+    menu.sync_instance_parameter("one", 2, 20.);
+    assert_eq!(
+        menu.plugin_actions("one", &ui, &layout)
+            .unwrap()
+            .edit(1)
+            .unwrap()
+            .value,
+        10.
+    );
+    layout.plugins.clear();
+    assert_eq!(
+        menu.plugin_actions("one", &ui, &layout)
+            .unwrap()
+            .edit(1)
+            .unwrap()
+            .index,
+        1
+    );
+    let ui = parse(&spec.replace("20,", "99,")).unwrap();
+    assert_eq!(
+        menu.plugin_actions("one", &ui, &layout)
+            .unwrap()
+            .lights()
+            .enabled,
+        1
+    );
+    assert!(parse(&spec.replace("voice", "power")).is_err());
 }

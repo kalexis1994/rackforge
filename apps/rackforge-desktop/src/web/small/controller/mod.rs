@@ -150,6 +150,8 @@ async fn drive(
     if let Some(session) = &session {
         terminal.start_performance(state, session.profile.clone())?;
     }
+    #[cfg(desktop_host)]
+    let mut guide = None;
     let mut inputs = Vec::new();
     loop {
         interval.tick().await;
@@ -161,13 +163,49 @@ async fn drive(
             if selected != current {
                 // Gestures belong to the screen that produced their legends.
                 inputs.clear();
+                terminal.actions.clear();
+                #[cfg(desktop_host)]
+                {
+                    guide = None;
+                }
                 current = selected;
             }
         }
         inputs = timeout(DEADLINE, async {
-            let mut screen = resolve_batch(state, cache, current, viewport, &inputs)
-                .await
-                .map_err(|status| anyhow!("{status}"))?;
+            let mut overlay = None;
+            #[cfg(desktop_host)]
+            if let Some(lights) = &mut terminal.action_lights {
+                *lights = Default::default();
+                if current == Source::Session
+                    && let Some(session) = &session
+                    && (guide.is_some() || terminal.actions.contains(&0))
+                {
+                    let (reply, response) = tokio::sync::oneshot::channel();
+                    let request = crate::small_controls::actions::GuideRequest {
+                        profile: session.profile.clone(),
+                        viewport,
+                        previous: guide.take(),
+                        actions: std::mem::take(&mut terminal.actions),
+                        inputs: std::mem::take(&mut inputs),
+                        reply,
+                    };
+                    session
+                        .channel
+                        .send(super::DesktopControlCall::SmallActions(Box::new(request)))
+                        .map_err(|_| anyhow!("Desktop control channel closed"))?;
+                    guide = response.await?;
+                    if let Some(g) = &guide {
+                        *lights = g.lights;
+                        overlay = Some(g.screen.clone());
+                    }
+                }
+            }
+            let mut screen = match overlay {
+                Some(screen) => screen,
+                None => resolve_batch(state, cache, current, viewport, &inputs)
+                    .await
+                    .map_err(|status| anyhow!("{status}"))?,
+            };
             screen.set_animation_time(cache.animation_start.get_or_init(Instant::now).elapsed());
             let (gestures, messages) = terminal.sync(screen, poll).await?;
             #[cfg(desktop_host)]

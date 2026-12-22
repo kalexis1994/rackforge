@@ -29,6 +29,7 @@ fn negotiates_a_color_display_without_keylab_geometry() {
         format: profile.format,
         fps: 30,
         parameter_controls: None,
+        plugin_actions: false,
     };
     assert_eq!(profile.negotiate(&ready, "test.color"), Ok(30));
     ready.parameter_controls = Some(false);
@@ -60,6 +61,7 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     assert_eq!(FrameHeader::decode(header.encode(), 2), None);
     assert_eq!(FrameHeader::decode(header.encode(), 3).unwrap(), header);
     let mut reply = FrameReply {
+        actions: vec![],
         sequence: 3,
         controls: vec![[176, 100, 9]],
         gestures: vec![Gesture::Key1],
@@ -103,5 +105,36 @@ fn small_mapping_rejects_colliding_controls_and_preserves_other_ports() {
     });
     assert!(policy.validate().is_err());
     policy.relative[0].controllers = vec![120];
+    assert!(policy.validate().is_err());
+}
+
+#[test]
+fn guide_masks_cannot_authorize_unknown_inputs() {
+    let lights = ActionLights {
+        enabled: 5,
+        active: 4,
+        ..Default::default()
+    };
+    assert_eq!(ActionLights::decode(lights.encode(), 3), Some(lights));
+    assert!(ActionLights::decode(lights.encode(), 2).is_none());
+    let mut malformed = lights.encode();
+    malformed[1] = 64;
+    assert!(ActionLights::decode(malformed, 3).is_none());
+    malformed[1] = 7;
+    assert!(ActionLights::decode(malformed, 3).is_none());
+    malformed[1] = 129;
+    malformed[2] = 130;
+    assert!(ActionLights::decode(malformed, 3).is_none());
+    assert!(lights.accepts(0) && lights.accepts(1) && lights.accepts(3));
+    assert!(!lights.accepts(2) && !lights.accepts(33));
+    let mut policy = MappingPolicy::default();
+    policy.actions = Some(ActionLayout {
+        guide: "bank".into(),
+        controls: vec![ActionControl {
+            input: "bank".into(),
+            label: "Bank".into(),
+        }],
+        plugins: Default::default(),
+    });
     assert!(policy.validate().is_err());
 }

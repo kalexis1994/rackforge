@@ -19,6 +19,7 @@ pub const MAX_INTERFACE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub struct PluginInterface {
+    pub(super) actions: Vec<super::plugin_actions::ActionSpec>,
     pages: BTreeMap<String, PluginPage>,
     pub(super) symbol: PlaySymbol,
     pub(super) home: Vec<Component>,
@@ -46,6 +47,8 @@ pub(super) struct Portrait {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    #[serde(default)]
+    actions: Vec<super::plugin_actions::ActionSpec>,
     schema_version: u32,
     plugin_id: String,
     #[serde(default)]
@@ -147,7 +150,10 @@ impl PluginInterface {
             return Err("SMALL interface exceeds 64 KiB".into());
         }
         let doc: Document = serde_json::from_str(source).map_err(|e| e.to_string())?;
-        let custom_browser = doc.home.is_some() || doc.menu.is_some() || doc.programs.is_some();
+        let custom_browser = !doc.actions.is_empty()
+            || doc.home.is_some()
+            || doc.menu.is_some()
+            || doc.programs.is_some();
         if !matches!(doc.schema_version, 1 | 2)
             || doc.plugin_id != plugin_id
             || doc.pages.len() > 32
@@ -156,6 +162,7 @@ impl PluginInterface {
         {
             return Err("Unsupported SMALL version, plugin ID or page count".into());
         }
+        super::plugin_actions::validate(&doc.actions)?;
         let mut pages = BTreeMap::new();
         let mut artwork = illustrations::Catalog::compile(doc.symbols)?;
         let home = navigation::components(doc.home)?;
@@ -220,6 +227,7 @@ impl PluginInterface {
             );
         }
         Ok(Self {
+            actions: doc.actions,
             pages,
             home,
             menu,

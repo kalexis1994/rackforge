@@ -2603,8 +2603,12 @@ impl AudioProcessor {
                     link.link.instance_id == voice.instance_id
                 });
                 for link in parameter_links.iter_mut().filter(|link| {
-                    link.layer() == layer && link.link.instance_id == voice.instance_id
+                    link.link.instance_id == voice.instance_id
                 }) {
+                    if link.layer() != layer {
+                        link.release_inactive_pickup(ingress);
+                        continue;
+                    }
                     // Where the parameter stands, asked only when a control
                     // is first touched and the link does not know yet.
                     let Some(mapped) =

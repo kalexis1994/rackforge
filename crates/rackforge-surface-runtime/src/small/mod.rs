@@ -25,6 +25,8 @@ mod pattern;
 mod pickup_example;
 mod pixels;
 mod play;
+mod plugin_actions;
+pub use plugin_actions::{ActionGuide,ActionEdit};
 mod plugin_interface;
 mod plugin_navigation;
 mod program_card;

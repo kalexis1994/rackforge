@@ -1,4 +1,5 @@
 //! Parameter events from the negotiated controller never enter the musical MIDI path.
+pub(crate) mod actions;
 pub(super) mod ports;
 mod registry;
 #[cfg(test)]
@@ -62,7 +63,7 @@ impl DesktopApp {
     pub(super) fn accept_small_controls(
         &mut self,
         profile: Arc<SurfaceProfile>,
-        messages: Vec<[u8; 3]>,
+        mut messages: Vec<[u8; 3]>,
     ) {
         match self.small_surfaces.attach(&profile) {
             Err(error) => {
@@ -82,7 +83,35 @@ impl DesktopApp {
         if messages.is_empty() {
             return;
         }
+        if let Some(layer) = &profile.policy.layer {
+            let custom = self
+                .controller_maps
+                .get(&profile.package.driver_id)
+                .is_some_and(|map| map.modifier.is_some());
+            messages.retain(|&[status, cc, value]| {
+                if status != 0xb0 || cc != layer.switch_cc {
+                    return true;
+                }
+                if custom {
+                    return false;
+                }
+                let alternate = value >= 64;
+                self.show_controller_host_value(
+                    if alternate { "Layer B" } else { "Layer A" }.into(),
+                    super::ControlFeedback::layer(alternate),
+                );
+                true
+            });
+        }
         for &message in &messages {
+            if profile
+                .policy
+                .layer
+                .as_ref()
+                .is_some_and(|layer| message[0] == 0xb0 && message[1] == layer.switch_cc)
+            {
+                continue;
+            }
             self.observe_midi_learn_from_source(profile.source.clone(), 3, message, now);
             self.apply_small_master_control(&profile, message);
         }

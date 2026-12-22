@@ -1,0 +1,177 @@
+//! Resolve the intersection of the instrument's public actions and a physical layout.
+use super::{PluginInterface, Row, SmallScreen, Viewport};
+use crate::{Menu, ParameterKind};
+use rackforge_controller_api::small::{ActionColor, ActionLayout, ActionLights};
+use serde::Deserialize;
+use std::collections::BTreeSet;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ActionSpec {
+    id: String,
+    label: String,
+    parameter: String,
+    #[serde(default)]
+    color: ActionColor,
+    choice: Option<u32>,
+    alternate: Option<u32>,
+}
+
+pub(super) fn validate(actions: &[ActionSpec]) -> Result<(), String> {
+    let mut ids = BTreeSet::new();
+    if actions.len() > 32
+        || actions.iter().any(|a| {
+            [&a.id, &a.parameter, &a.label]
+                .iter()
+                .any(|v| v.trim().is_empty() || v.len() > 96 || v.chars().any(char::is_control))
+                || a.label.len() > 32
+                || !ids.insert(&a.id)
+                || a.alternate.is_some() && (a.choice.is_none() || a.choice == a.alternate)
+        })
+    {
+        return Err("Invalid or duplicate plugin action".into());
+    }
+    Ok(())
+}
+
+#[derive(Debug, Copy, Clone)]
+pub struct ActionEdit {
+    pub index: u32,
+    pub value: f64,
+}
+
+struct Entry {
+    slot: u8,
+    control: String,
+    action: String,
+    active: bool,
+    color: ActionColor,
+    state: String,
+    edit: ActionEdit,
+}
+
+pub struct ActionGuide(Vec<Entry>);
+
+impl Menu {
+    pub fn plugin_actions(
+        &self,
+        instance: &str,
+        ui: &PluginInterface,
+        layout: &ActionLayout,
+    ) -> Option<ActionGuide> {
+        if self.active_plugin_instance_id.as_deref() != Some(instance)
+            || self.parameter_target.is_some()
+            || self.is_plugin_loading()
+        {
+            return None;
+        }
+        let schema = self.plugin_parameter_schema.as_ref()?;
+        let assignments = layout.plugins.get(&self.active_plugin_id);
+        let entries: Vec<_> = layout
+            .controls
+            .iter()
+            .take(32)
+            .enumerate()
+            .filter_map(|(index, control)| {
+                let spec = match assignments {
+                    Some(ids) => {
+                        let id = ids.get(index)?;
+                        ui.actions.iter().find(|a| &a.id == id)?
+                    }
+                    None => ui.actions.get(index)?,
+                };
+                let p = schema
+                    .parameters
+                    .iter()
+                    .find(|p| p.id == spec.parameter && !p.flags.read_only)?;
+                let current = *self.plugin_parameter_values.get(&p.index)?;
+                let (active, value) = match (&p.kind, spec.choice) {
+                    (ParameterKind::Boolean { .. }, None) => {
+                        (current >= 0.5, if current >= 0.5 { 0.0 } else { 1.0 })
+                    }
+                    (ParameterKind::Enum { choices, .. }, Some(choice)) => {
+                        let valid = |v| choices.iter().any(|c| c.value == v);
+                        if !valid(choice) || spec.alternate.is_some_and(|v| !valid(v)) {
+                            return None;
+                        }
+                        let active = current == f64::from(choice);
+                        (
+                            active,
+                            f64::from(if active {
+                                spec.alternate.unwrap_or(choice)
+                            } else {
+                                choice
+                            }),
+                        )
+                    }
+                    _ => return None,
+                };
+                Some(Entry {
+                    slot: index as u8 + 1,
+                    control: control.label.clone(),
+                    action: spec.label.clone(),
+                    active,
+                    color: spec.color,
+                    state: match &p.kind {
+                        ParameterKind::Enum { choices, .. } if spec.alternate.is_some() => choices
+                            .iter()
+                            .find(|c| f64::from(c.value) == current)?
+                            .name
+                            .clone(),
+                        ParameterKind::Enum { .. } => if active { "SET" } else { "" }.into(),
+                        _ => if active { "ON" } else { "OFF" }.into(),
+                    },
+                    edit: ActionEdit {
+                        index: p.index,
+                        value,
+                    },
+                })
+            })
+            .collect();
+        (!entries.is_empty()).then_some(ActionGuide(entries))
+    }
+}
+
+impl ActionGuide {
+    pub fn lights(&self) -> ActionLights {
+        let mut masks = ActionLights::default();
+        for item in &self.0 {
+            let bit = 1 << (item.slot - 1);
+            masks.enabled |= bit;
+            masks.colors[usize::from(item.slot - 1)] = item.color;
+            if item.active {
+                masks.active |= bit;
+            }
+        }
+        masks
+    }
+    pub fn edit(&self, slot: u8) -> Option<ActionEdit> {
+        self.0
+            .iter()
+            .find(|item| item.slot == slot)
+            .map(|item| item.edit)
+    }
+    pub fn select(&self, slot: u8, delta: i32) -> u8 {
+        let index = self
+            .0
+            .iter()
+            .position(|item| item.slot == slot)
+            .unwrap_or(0);
+        self.0[(index as i64 + i64::from(delta)).rem_euclid(self.0.len() as i64) as usize].slot
+    }
+    pub fn screen(&self, viewport: Viewport, slot: u8) -> SmallScreen {
+        let selected = self
+            .0
+            .iter()
+            .position(|item| item.slot == slot)
+            .unwrap_or(0);
+        viewport
+            .list("Actions", selected, self.0.len(), |i| {
+                let entry = &self.0[i];
+                Row::new(format!("{} {}", entry.control, entry.action))
+                    .value(&entry.state)
+                    .active(entry.active)
+            })
+            .expect("Action guides contain at least one entry")
+    }
+}

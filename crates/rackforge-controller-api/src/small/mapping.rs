@@ -12,6 +12,10 @@ pub struct MappingPolicy {
     pub inherit_controller_links: bool,
     pub stock_ports: Vec<String>,
     pub relative: Vec<RelativeControls>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub actions: Option<super::ActionLayout>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layer: Option<super::ControlLayer>,
     pub legacy_cc: Vec<NumberChange>,
 }
 
@@ -43,6 +47,12 @@ impl MappingPolicy {
 
     pub fn validate(&self) -> Result<(), String> {
         self.source_id("default")?;
+        if let Some(actions) = &self.actions {
+            actions.validate()?;
+        }
+        if let Some(layer) = &self.layer {
+            layer.validate()?;
+        }
         let mut names = BTreeSet::new();
         for value in self.source_name.iter().chain(&self.stock_ports) {
             if value.trim().is_empty()

@@ -143,6 +143,12 @@ impl Profile {
         colors
     }
 
+    pub fn reserved(&self, index: usize) -> bool {
+        self.bindings
+            .keys()
+            .any(|&(_, trigger, mask)| trigger == index || mask & (1 << index) != 0)
+    }
+
     pub fn action(&self, hold: bool, index: usize, modifiers: u32) -> Option<u8> {
         self.bindings.get(&(hold, index, modifiers)).copied()
     }

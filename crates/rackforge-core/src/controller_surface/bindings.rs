@@ -1,5 +1,6 @@
 //! Resolve each controller independently. Session overrides win over maps and semantic defaults.
 use super::SurfaceProfile;
+mod layer;
 use crate::{
     CompiledParameterLink, ControllerMapLinkContext, SemanticParameterLinkContext,
     compile_controller_map_links, compile_semantic_parameter_links,
@@ -89,6 +90,7 @@ impl<'a> SurfaceBindings<'a> {
             overrides.extend(mapped.links.iter().map(|link| link.link.clone()));
             compiled.extend(mapped.links);
         }
+        self.append_layer(&mut compiled, &overrides, plugin_id, instance_id, schema);
         let package = &self.surface.package;
         if let Some(profile) = &package.semantic_profile {
             match compile_semantic_parameter_links(SemanticParameterLinkContext {

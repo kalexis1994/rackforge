@@ -1,4 +1,6 @@
 //! The host renders SMALL. A controller owns physical transfer, input and feedback.
+mod actions;
+pub use actions::{ActionColor, ActionControl, ActionLayout, ActionLights, ControlLayer};
 mod mapping;
 mod performance;
 pub use mapping::{MappingPolicy, NumberChange, RelativeControls};
@@ -89,6 +91,9 @@ impl SmallDisplay {
         if ready.layout != SMALL_V1
             || ready.driver != expected_driver
             || (ready.parameter_controls == Some(true) && !self.parameter_controls)
+            || (ready.plugin_actions
+                && (ready.parameter_controls == Some(false)
+                    || self.mapping.as_ref().is_none_or(|p| p.actions.is_none())))
             || ready.fps == 0
             || ready.fps > self.max_fps
             || ready.width != self.width
@@ -113,6 +118,8 @@ pub struct DisplayReady {
     /// A specific connection can decline a feature advertised by its package.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parameter_controls: Option<bool>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub plugin_actions: bool,
 }
 
 /// Binary header followed by exactly one negotiated framebuffer.
@@ -170,6 +177,8 @@ pub struct FrameReply {
     pub sequence: u32,
     pub gestures: Vec<Gesture>,
     pub controls: Vec<[u8; 3]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<u8>,
 }
 
 impl FrameReply {
@@ -177,6 +186,9 @@ impl FrameReply {
     pub fn validate(&self, header: &FrameHeader) -> Result<(), String> {
         if self.sequence != header.sequence
             || self.gestures.len() > MAX_GESTURES
+            || self.actions.len() > MAX_GESTURES
+            || self.actions.iter().any(|&slot| slot > 32)
+            || (!header.poll_controls && !self.actions.is_empty())
             || self.controls.len() > MAX_CONTROLS
             || (!header.poll_controls && !self.controls.is_empty())
         {

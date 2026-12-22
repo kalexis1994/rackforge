@@ -91,7 +91,18 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
         "Unexpected capabilities"
     );
     let controls_available = caps.get(12) == Some(&1);
+    let mut action_count = 0;
+    if controls_available
+        && display.parameter_controls
+        && let Some(mapping) = &display.mapping
+        && let Some(layout) = &mapping.actions
+        && let Some(actions) = endpoint.actions()
+    {
+        actions.configure(layout, mapping.layer.as_ref().map(|l| l.switch_cc))?;
+        action_count = layout.controls.len();
+    }
     let ready = DisplayReady {
+        plugin_actions: action_count != 0,
         driver: driver.into(),
         layout: SMALL_V1.into(),
         width: caps[6].into(),
@@ -104,14 +115,17 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
         .negotiate(&ready, driver)
         .map_err(anyhow::Error::msg)?;
     let mut output = std::io::stdout().lock();
-    let input = FrameReader::spawn()?;
+    let input = FrameReader::spawn(action_count)?;
     writeln!(output, "{}", serde_json::to_string(&ready)?)?;
     output.flush()?;
     let mut panel = Panel::default();
     let mut live = false;
-    while let Some((header, pixels)) =
+    while let Some((header, lights, pixels)) =
         input.next(live, || send_performance(&mut output, endpoint.notes()?))?
     {
+        if let Some(actions) = endpoint.actions() {
+            actions.present(lights);
+        }
         let sequence = header.sequence;
         let packet = panel.present(&header, pixels)?;
         let reply = endpoint.exchange(&packet)?;
@@ -143,7 +157,12 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
             stream::separate_expression(&mut controls, &mut batch);
             send_performance(&mut output, batch)?;
         }
+        let actions = endpoint
+            .actions()
+            .map(|a| a.finish(&mut controls))
+            .unwrap_or_default();
         let response = FrameReply {
+            actions,
             sequence,
             gestures,
             controls,

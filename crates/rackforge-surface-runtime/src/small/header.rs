@@ -79,6 +79,15 @@ pub struct ControlFeedback {
 }
 
 impl ControlFeedback {
+    pub fn layer(alternate: bool) -> Self {
+        Self {
+            name: "Layer".into(),
+            value: if alternate { "B" } else { "A" }.into(),
+            position: Position::from_fraction(if alternate { 1.0 } else { 0.0 }),
+            pickup: None,
+            fn_layer: false,
+        }
+    }
     /// Values are in plugin units. Positions are in the mapped link's travel.
     pub fn parameter(
         parameter: &ParameterDescriptor,

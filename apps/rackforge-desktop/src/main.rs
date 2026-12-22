@@ -330,11 +330,7 @@ fn compile_desktop_parameter_links(
     }
     for surface in surfaces.profiles() {
         let bindings = small_controls::SurfaceBindings::new(surface, controller_maps, links);
-        if let Some(modifier) = controller_maps
-            .get(&surface.package.driver_id)
-            .and_then(|map| {
-                rackforge_core::parameter_link::CompiledModifier::from_map(map, surface.key)
-            })
+        if let Some(modifier) = bindings.modifier()
         {
             modifiers.push(modifier);
         }
@@ -3033,6 +3029,8 @@ impl DesktopApp {
                     }
                     let _ = response.send(self.small_live_screen(target, viewport, input));
                 }
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallActions(request) => self.action_guide(*request),
                 #[cfg(desktop_host)]
                 web::DesktopControlCall::SmallControls(profile, messages) => {
                     self.accept_small_controls(profile, messages);

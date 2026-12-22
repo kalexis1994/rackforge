@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.10.1"
+version = "0.11.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -594,6 +594,34 @@ legacy_cc = [
   { from = 19, to = 102 },
   { from = 16, to = 103 },
   { from = 17, to = 104 },
+]
+
+# The SMALL driver owns the transport of these logical switches.
+[surfaces.display.mapping.actions]
+guide = "bank"
+controls = [
+  { input = "pad1", label = "Pad 1" }, { input = "pad2", label = "Pad 2" },
+  { input = "pad3", label = "Pad 3" }, { input = "pad4", label = "Pad 4" },
+  { input = "pad5", label = "Pad 5" }, { input = "pad6", label = "Pad 6" },
+  { input = "pad7", label = "Pad 7" }, { input = "pad8", label = "Pad 8" },
+  { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
+]
+[surfaces.display.mapping.actions.plugins]
+"org.rackforge.organ" = [
+  "rotary-off", "rotary-brake", "rotary-slow", "rotary-fast",
+  "percussion", "harmonic", "volume", "decay", "upper-scanner", "lower-scanner"
+]
+
+# Part alternates the first eight faders and knobs. Master controls stay fixed.
+[surfaces.display.mapping.layer]
+switch_cc = 115
+controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
+[surfaces.display.mapping.layer.plugins]
+"org.rackforge.organ" = [
+  "leakage", "contact-bounce", "transformer-drive", "rotary-horn-level",
+  "rotary-drum-level", "rotary-horn-mic-distance", "rotary-reflections", "rotary-mic-pattern",
+  "lower-drawbar-16", "lower-drawbar-5-1-3", "lower-drawbar-8", "lower-drawbar-4",
+  "lower-drawbar-2-2-3", "lower-drawbar-2", "lower-drawbar-1-3-5", "lower-drawbar-1-1-3"
 ]
 
 [surfaces.gestures]

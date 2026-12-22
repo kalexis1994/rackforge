@@ -2,8 +2,8 @@
 use super::*;
 use anyhow::{Context, ensure};
 use rackforge_controller_api::small::{
-    DRIVER_COMMAND, DisplayFormat, DisplayReady, EMULATOR_COMMAND, FrameHeader, FrameReply,
-    Gesture, MAX_REPLY_BYTES, SMALL_V1, SmallDisplay,
+    ActionLights, DRIVER_COMMAND, DisplayFormat, DisplayReady, EMULATOR_COMMAND, FrameHeader,
+    FrameReply, Gesture, MAX_REPLY_BYTES, SMALL_V1, SmallDisplay,
 };
 use rackforge_controller_package::{InstalledController, PackageStore, supervise};
 use rackforge_surface_runtime::{
@@ -49,6 +49,8 @@ pub(super) struct Driver {
     pub viewport: Viewport,
     pub fps: u8,
     pub controls: bool,
+    pub action_lights: Option<ActionLights>,
+    pub actions: Vec<u8>,
     transport: Transport,
     format: PixelFormat,
     previous: Option<RetainedSurface>,
@@ -132,6 +134,8 @@ impl Driver {
             profile: installed.package.manifest().profile(),
             viewport,
             fps,
+            action_lights: ready.plugin_actions.then(ActionLights::default),
+            actions: Vec::new(),
             controls: ready
                 .parameter_controls
                 .unwrap_or(profile.parameter_controls),
@@ -185,7 +189,7 @@ impl Driver {
                 .insert(RetainedSurface::new(screen, self.format))
         };
         let input = self.input.as_mut().context("Driver closed")?;
-        write_frame(input, &header, frame.pixels()).await?;
+        write_frame(input, &header, self.action_lights, frame.pixels()).await?;
         let reply: FrameReply = match self.output.as_mut() {
             Some(output) => read_reply(output).await?,
             #[cfg(desktop_host)]
@@ -200,6 +204,13 @@ impl Driver {
             None => anyhow::bail!("Missing controller output"),
         };
         reply.validate(&header).map_err(anyhow::Error::msg)?;
+        ensure!(
+            reply.actions.iter().all(|&slot| self
+                .action_lights
+                .is_some_and(|lights| lights.accepts(slot))),
+            "Unassigned controller action"
+        );
+        self.actions = reply.actions;
         Ok((
             reply.gestures.into_iter().map(gesture).collect(),
             reply.controls,
@@ -210,9 +221,13 @@ impl Driver {
 async fn write_frame(
     input: &mut (impl tokio::io::AsyncWrite + Unpin),
     header: &FrameHeader,
+    lights: Option<ActionLights>,
     pixels: &[u8],
 ) -> Result<()> {
     input.write_all(&header.encode()).await?;
+    if let Some(lights) = lights {
+        input.write_all(&lights.encode()).await?;
+    }
     input.write_all(pixels).await?;
     input.flush().await?;
     Ok(())
@@ -315,6 +330,7 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
             dedicated_midi_port: None,
         };
         let ready = DisplayReady {
+            plugin_actions: false,
             driver: "example.color".into(),
             layout: SMALL_V1.into(),
             width: 320,
@@ -347,7 +363,7 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
             device.write_all(b"{\"sequence\":1,\"gestures\":[\"press\",\"right\"],\"controls\":[[176,20,75]]}\n").await.unwrap();
         });
         let reply = timeout(DEADLINE, async {
-            write_frame(&mut write, &header, frame.pixels()).await?;
+            write_frame(&mut write, &header, None, frame.pixels()).await?;
             let reply: FrameReply = read_reply(&mut read).await?;
             reply.validate(&header).map_err(anyhow::Error::msg)?;
             Ok::<_, anyhow::Error>(reply)

@@ -1,4 +1,5 @@
 //! Host-owned scenes and bindings for the dedicated 0.0.11 USB profile.
+pub(crate) mod actions;
 mod profile;
 mod switches;
 #[cfg(test)]
@@ -115,6 +116,7 @@ impl Bindings {
 
 #[derive(Default)]
 pub(super) struct LiveSurface {
+    pub actions: actions::Actions,
     checked: Option<Instant>,
     previous: Option<String>,
     profile: Profile,
@@ -166,12 +168,14 @@ impl LiveSurface {
         self.reload()?;
         let report = device.switches()?;
         for event in report.events {
+            self.actions.switch(&self.profile, event);
             if let Some(action) = self.bindings.event(&self.profile, event) {
                 ensure!(self.pending.len() < 64, "SMALL action queue full");
                 self.pending.push_back(action);
             }
         }
         let mut colors = self.profile.colors(report.tick, report.down);
+        self.actions.illuminate(&self.profile, &mut colors);
         respect_inactive_keys(&mut colors, soft_keys);
         if self.sent.as_ref() != Some(&colors) {
             device.set_lights(&colors)?;

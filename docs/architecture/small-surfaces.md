@@ -77,7 +77,8 @@ The existing text viewport belongs to LITTLE. See the [Rust contract](../../crat
    mapping for a display-only peer. Omitting the field inherits the
    manifest value. A reply cannot enable undeclared controls.
 2. Each request starts with a little-endian u32 sequence beginning at 1,
-   a one-byte control poll flag, and four RGB888 key colors. Exactly one
+   a one-byte control poll flag, and four RGB888 key colors. Negotiated
+   plugin actions add the 32-byte light table described below. Exactly one
    full framebuffer follows in mono_pages, rgb565_be or rgb888. The driver
    owns the physical delta base, compression and LCD transfer.
 3. One newline-terminated JSON FrameReply confirms the sequence and returns
@@ -94,6 +95,36 @@ repository. The bundled [driver snapshot](../../hardware/keylab-bridge) and
 [package manifest](../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml)
 let RackForge build without that checkout. Run python snapshot.py in the
 driver repository to verify the snapshot before updating it.
+
+### Instrument actions and feedback
+
+An optional `surfaces.display.mapping.actions` table names a guide button,
+up to 32 physical controls with an input ID and short label, and optional
+per-plugin arrays of [action IDs](small-plugin-interfaces.md#instrument-actions).
+Desktop resolves those IDs against the active PLAY instrument. An unknown
+assignment leaves its slot vacant. With no explicit array for an instrument,
+the plugin's action order supplies the defaults.
+
+A driver that advertises `plugin_actions = true` in DisplayReady reads 32
+extra bytes after every header. A zero byte keeps the usual physical route.
+Bits 0–5 select green, cyan, amber, violet, blue or red (1–6). Bit 6 indicates
+an active function and bit 7 identifies the single focused input. Only slots
+declared by the layout may light. The driver owns brightness and calibration.
+The original frame remains unchanged on connections without this negotiation.
+
+The optional FrameReply `actions` array holds up to 32 ordered presses.
+Zero toggles the guide. Slots 1–32 refer to enabled entries on that frame.
+Only physical polls accept them. Desktop owns the guide per connection and
+discards stale actions on changes of source, instrument or mode. A pad's
+release follows the owner of its press, including across guide transitions.
+
+The optional `mapping.layer` table names an absolute latch CC, a list of
+control CCs and matching lists of parameter IDs per instrument. The
+driver sends the latch on the control channel before simultaneous moves.
+Desktop compiles these defaults into vacant Fn slots. The user's modifier
+takes precedence. Unassigned controls retain their base action. After a
+fader moves on another layer the next move follows the configured takeover
+policy again. The audio path keeps relative turns and absolute faders separate.
 
 ### Playing a MIDI instrument
 

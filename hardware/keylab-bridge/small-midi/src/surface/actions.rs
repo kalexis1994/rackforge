@@ -1,0 +1,235 @@
+//! Physical ownership is decided on press and lasts through release.
+use super::{Colors, LAMPS, Profile};
+use crate::performance_protocol::PAD_NOTES;
+use anyhow::{Context, Result, ensure};
+use rackforge_controller_api::small::{ActionColor, ActionLayout, ActionLights, PerformanceBatch};
+
+const PART: usize = 7;
+const FIRST_PAD: usize = 28;
+#[derive(Default)]
+pub(crate) struct Actions {
+    guide: Option<usize>,
+    controls: Vec<usize>,
+    lights: ActionLights,
+    pending: Vec<u8>,
+    captured: u8,
+    musical: u8,
+    layer_cc: Option<u8>,
+    alternate: bool,
+    publish_layer: bool,
+}
+impl Actions {
+    pub fn configure(&mut self, layout: &ActionLayout, layer: Option<u8>) -> Result<()> {
+        let index = |id: &str| {
+            LAMPS
+                .iter()
+                .position(|name| *name == id)
+                .context("Unknown action input")
+        };
+        let guide = index(&layout.guide)?;
+        ensure!(guide < 24 && guide != PART, "Invalid guide switch");
+        self.guide = Some(guide);
+        self.layer_cc = layer;
+        for control in &layout.controls {
+            let i = index(&control.input)?;
+            ensure!(
+                i != PART && !(24..FIRST_PAD).contains(&i),
+                "Reserved action input"
+            );
+            self.controls.push(i);
+        }
+        Ok(())
+    }
+    pub fn present(&mut self, lights: ActionLights) {
+        if self.lights.enabled != lights.enabled {
+            self.pending.clear();
+        }
+        self.lights = lights;
+    }
+    fn slot(&self, i: usize) -> Option<u8> {
+        self.controls
+            .iter()
+            .position(|&input| input == i)
+            .map(|slot| slot as u8 + 1)
+            .filter(|&slot| self.lights.accepts(slot))
+    }
+    pub fn switch(&mut self, profile: &Profile, event: u8) {
+        if event & 0xc0 != 0 {
+            return;
+        }
+        let i = usize::from(event - 1);
+        if i >= 24 || profile.reserved(i) {
+            return;
+        }
+        if Some(i) == self.guide {
+            self.enqueue(0);
+        } else if i == PART && self.layer_cc.is_some() {
+            self.alternate = !self.alternate;
+            self.publish_layer = true;
+        } else if let Some(slot) = self.slot(i) {
+            self.enqueue(slot);
+        }
+    }
+    fn enqueue(&mut self, slot: u8) {
+        if self.pending.len() < rackforge_controller_api::small::MAX_GESTURES {
+            self.pending.push(slot);
+        }
+    }
+    pub fn finish(&mut self, controls: &mut Vec<[u8; 3]>) -> Vec<u8> {
+        if let Some(cc) = self.layer_cc
+            && self.publish_layer
+        {
+            self.publish_layer = false;
+            controls.insert(0, [0xb0, cc, if self.alternate { 127 } else { 0 }]);
+        }
+        std::mem::take(&mut self.pending)
+    }
+    pub fn notes(&mut self, batch: &mut PerformanceBatch) {
+        if batch.discontinuity {
+            self.captured = 0;
+            self.musical = 0;
+            self.pending.clear();
+        }
+        batch.performance.retain(|&[status, note, velocity]| {
+            if !matches!(status, 0x99 | 0x89) {
+                return true;
+            }
+            let Some(pad) = PAD_NOTES.iter().position(|&n| n == note) else {
+                return true;
+            };
+            let bit = 1 << pad;
+            if status == 0x89 || velocity == 0 {
+                let pass = self.captured & bit == 0;
+                self.captured &= !bit;
+                self.musical &= !bit;
+                return pass;
+            }
+            if self.captured & bit != 0 {
+                return false;
+            }
+            if self.musical & bit == 0
+                && let Some(slot) = self.slot(FIRST_PAD + pad)
+            {
+                self.captured |= bit;
+                self.enqueue(slot);
+                return false;
+            }
+            self.musical |= bit;
+            true
+        });
+    }
+    pub fn illuminate(&self, profile: &Profile, colors: &mut Colors) {
+        if let Some(i) = self.guide
+            && !profile.reserved(i)
+            && self.lights.enabled != 0
+        {
+            colors[i] = [0, 34, 63];
+        }
+        if self.layer_cc.is_some() && !profile.reserved(PART) {
+            colors[PART] = if self.alternate {
+                [48, 12, 63]
+            } else {
+                [0, 9, 15]
+            };
+        }
+        for (slot, &lamp) in self.controls.iter().enumerate() {
+            if self.lights.enabled & (1 << slot) != 0
+                && (lamp >= FIRST_PAD || !profile.reserved(lamp))
+            {
+                colors[lamp] = action_color(
+                    self.lights.colors[slot],
+                    self.lights.active & (1 << slot) != 0,
+                    self.lights.focus as usize == slot + 1,
+                );
+            }
+        }
+    }
+}
+
+/// Hue identifies a family, brightness shows state, and the cursor lifts
+/// the selected control without changing the state of the instrument.
+fn action_color(family: ActionColor, active: bool, focused: bool) -> [u8; 3] {
+    let rgb: [u8; 3] = match family {
+        ActionColor::Green => [0, 63, 24],
+        ActionColor::Cyan => [0, 52, 63],
+        ActionColor::Amber => [63, 25, 0],
+        ActionColor::Violet => [46, 6, 63],
+        ActionColor::Blue => [5, 13, 63],
+        ActionColor::Red => [63, 2, 5],
+    };
+    rgb.map(|c| match (active, focused) {
+        (false, false) => c / 8,
+        (false, true) => c / 3,
+        (true, false) => c,
+        (true, true) => c + (63 - c) / 4,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::panel_protocol::{HOLD, INHERIT, LAMP_COUNT, RELEASE};
+    fn setup() -> Actions {
+        Actions {
+            guide: Some(1),
+            controls: vec![28, 8],
+            layer_cc: Some(115),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn pads_keep_their_original_owner_across_guide_changes() {
+        let mut actions = setup();
+        let key = [0x90, 40, 104];
+        let press = [0x99, 40, 90];
+        let release = [0x89, 40, 0];
+        let mut batch = PerformanceBatch {
+            performance: vec![press],
+            ..Default::default()
+        };
+        actions.notes(&mut batch);
+        assert_eq!(batch.performance, [press]);
+        actions.present(ActionLights {
+            enabled: 1,
+            active: 0,
+            ..Default::default()
+        });
+        batch.performance = vec![release, press, key, [0x99, 41, 35]];
+        actions.notes(&mut batch);
+        assert_eq!(batch.performance, [release, key, [0x99, 41, 35]]);
+        assert_eq!(actions.finish(&mut vec![]), [1]);
+        actions.present(Default::default());
+        batch.performance = vec![release, press, release];
+        actions.notes(&mut batch);
+        assert_eq!(batch.performance, [press, release]);
+    }
+
+    #[test]
+    fn switch_edges_are_distinct_and_personal_chords_win() {
+        let mut actions = setup();
+        let profile = Profile::parse("tap bank+play = previous").unwrap();
+        for edge in [2, 8, 8 | HOLD, 8 | RELEASE, 9] {
+            actions.switch(&profile, edge);
+        }
+        let mut cc = vec![];
+        assert!(actions.finish(&mut cc).is_empty());
+        assert_eq!(cc, [[176, 115, 127]]);
+        actions.present(ActionLights {
+            enabled: 3,
+            active: 1,
+            ..Default::default()
+        });
+        let mut colors = [INHERIT; LAMP_COUNT];
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[28], [0, 63, 24]);
+        assert_eq!(colors[8], [0, 7, 3]);
+        assert_eq!(colors[7], [48, 12, 63]);
+        let profile = Profile::default();
+        for edge in [9, 9 | RELEASE, 2, 8] {
+            actions.switch(&profile, edge);
+        }
+        assert_eq!(actions.finish(&mut cc), [2, 0]);
+        assert_eq!(cc[0], [176, 115, 0]);
+    }
+}

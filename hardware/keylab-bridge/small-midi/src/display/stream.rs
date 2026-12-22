@@ -1,7 +1,7 @@
 //! Keep one owner of the USB request/reply channel while the host renders frames.
 use crate::{emulator::Emulator, session::Session};
 use anyhow::{Context, Result};
-use rackforge_controller_api::small::{FrameHeader, PerformanceBatch};
+use rackforge_controller_api::small::{ActionLights, FrameHeader, PerformanceBatch};
 use std::{
     io::{Read, Write},
     sync::mpsc::{self, Receiver, RecvTimeoutError},
@@ -11,6 +11,9 @@ use std::{
 
 pub(super) trait DisplayEndpoint {
     fn exchange(&mut self, request: &[u8]) -> Result<Vec<u8>>;
+    fn actions(&mut self) -> Option<&mut crate::surface::actions::Actions> {
+        None
+    }
     fn physical(&self) -> bool {
         false
     }
@@ -22,6 +25,9 @@ pub(super) trait DisplayEndpoint {
 impl DisplayEndpoint for Session {
     fn exchange(&mut self, request: &[u8]) -> Result<Vec<u8>> {
         Session::exchange(self, request)
+    }
+    fn actions(&mut self) -> Option<&mut crate::surface::actions::Actions> {
+        Some(&mut self.surface.actions)
     }
     fn physical(&self) -> bool {
         true
@@ -37,12 +43,12 @@ impl DisplayEndpoint for Emulator {
     }
 }
 
-type Frame = (FrameHeader, [u8; 1024]);
+type Frame = (FrameHeader, ActionLights, [u8; 1024]);
 
 pub(super) struct FrameReader(Receiver<Result<Frame>>);
 
 impl FrameReader {
-    pub fn spawn() -> Result<Self> {
+    pub fn spawn(action_count: usize) -> Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(1);
         thread::Builder::new()
             .name("small-frame-input".into())
@@ -57,9 +63,16 @@ impl FrameReader {
                         input.read_exact(&mut raw[1..])?;
                         let header = FrameHeader::decode(raw, sequence)
                             .context("Unexpected frame header")?;
+                        let mut lights = ActionLights::default();
+                        if action_count != 0 {
+                            let mut masks = [0; ActionLights::SIZE];
+                            input.read_exact(&mut masks)?;
+                            lights = ActionLights::decode(masks, action_count)
+                                .context("Invalid action masks")?;
+                        }
                         let mut pixels = [0; 1024];
                         input.read_exact(&mut pixels)?;
-                        Ok((header, pixels))
+                        Ok((header, lights, pixels))
                     })();
                     let failed = frame.is_err();
                     if sender.send(frame).is_err() || failed {

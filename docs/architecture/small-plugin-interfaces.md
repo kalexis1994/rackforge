@@ -2,17 +2,17 @@
 
 Place an optional `metadata/small.json` next to the package parameter
 schema. Include the file when packaging the plugin. It applies to the
-**Play → instrument** browser and to effect parameter pages on Desktop.
+**Play â†’ instrument** browser and to effect parameter pages on Desktop.
 The existing controller protocol, LITTLE and web UI are unchanged.
 
-At 192 × 104 pixels and above, SMALL uses proportional type and wider
+At 192 Ã— 104 pixels and above, SMALL uses proportional type and wider
 spacing for program titles, menus, header status and soft keys. The host
 measures the text at the display's physical resolution. Keep names readable
 on the compact layout too. Color is negotiated separately. Active rows use
 distinct accents on color panels and retain their numbers on one-bit panels.
 
-Review the Home, carousel and parameter editor at 128 × 64, 240 × 128
-and 480 × 272. The first uses the compact grid. The other two share
+Review the Home, carousel and parameter editor at 128 Ã— 64, 240 Ã— 128
+and 480 Ã— 272. The first uses the compact grid. The other two share
 adaptive controls, with curved edges drawn at the physical resolution.
 The selected sound scrolls only when it cannot fit at a readable size.
 Choice markers show relative position when a list has more choices than
@@ -267,7 +267,7 @@ and at least one SVG. Use `"illustration": "@tube"` on a page or
 ```
 
 The longest fitted edge in physical pixels selects `small` up to 23 px,
-`medium` at 24–47 px and `large` from 48 px. Keep the aspect ratio constant.
+`medium` at 24â€“47 px and `large` from 48 px. Keep the aspect ratio constant.
 Missing variants use the nearest available drawing, preferring the simpler
 one at a tie. Each supplied SVG counts once toward the 96-drawing limit.
 This allows 32 complete optical sets within the document size budget.
@@ -292,7 +292,7 @@ host order, sharing a bank name. Caps accept `brown`, `white` and `black`.
 ```
 
 Use only `parameter` and optionally `label` alongside `drawbar`. The host
-checks for contiguous unitless integers with range 0–8 and step 1. A missing,
+checks for contiguous unitless integers with range 0â€“8 and step 1. A missing,
 reordered or incompatible stop falls back to the page layout. Small viewports
 keep the focused value. Editing and undo apply to the selected stop alone.
 
@@ -317,3 +317,30 @@ Restart Desktop after updating the package. Check navigation, editing,
 undo, minimum and maximum positions on monochrome and color screens.
 Run `cargo test --locked -p rackforge-surface-runtime --lib plugin_interface`
 and `cargo test --locked -p rackforge-desktop small_symbols` for host checks.
+
+## Instrument actions
+
+Schema 2 accepts up to 32 named actions. A plugin may provide just actions
+and use the generic menu. An action refers to a writable public parameter.
+The controller can place it on any available physical slot by its stable ID.
+
+```json
+{
+  "schema_version": 2,
+  "plugin_id": "org.example.organ",
+  "actions": [
+    { "id": "rotary-slow", "label": "Chorale", "parameter": "rotary-mode", "choice": 2, "color": "cyan" },
+    { "id": "percussion", "label": "Perc", "parameter": "percussion-enabled", "color": "amber" },
+    { "id": "harmonic", "label": "Tone", "parameter": "percussion-harmonic", "choice": 1, "alternate": 0 }
+  ]
+}
+```
+
+Omitting `choice` toggles a boolean. An enum action selects the declared
+numeric choice, optionally alternating with a second valid value. The first
+choice is the bright state. Missing values, incompatible types and read-only
+parameters yield no binding. RackForge sends edits through the ordinary
+parameter path and renders the confirmed state. Keep labels short for
+128 × 64 screens. The guide shows the control name, function and state
+even on a monochrome display. Colors are hints from the shared palette
+in the [controller protocol](small-surfaces.md#instrument-actions-and-feedback).

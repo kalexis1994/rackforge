@@ -5,7 +5,7 @@ pub(super) struct Session {
     device: Device,
     profile: mapping::Profile,
     route: frame_route::FrameRoute,
-    surface: surface::LiveSurface,
+    pub surface: surface::LiveSurface,
     controls: performance::LiveControls,
     display: display_transfer::DisplayTransfer,
     linked: bool,
@@ -67,7 +67,9 @@ impl Session {
     }
 
     pub fn notes(&mut self) -> Result<rackforge_controller_api::small::PerformanceBatch> {
-        self.controls.notes(&mut self.device)
+        let mut batch = self.controls.notes(&mut self.device)?;
+        self.surface.actions.notes(&mut batch);
+        Ok(batch)
     }
 
     pub fn release(&mut self) {

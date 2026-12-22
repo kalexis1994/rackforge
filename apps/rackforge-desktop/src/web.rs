@@ -174,6 +174,8 @@ pub enum SmallTarget {
 
 pub enum DesktopControlCall {
     #[cfg(desktop_host)]
+    SmallActions(Box<crate::small_controls::actions::GuideRequest>),
+    #[cfg(desktop_host)]
     SmallControls(Arc<crate::small_controls::SurfaceProfile>, Vec<[u8; 3]>),
     #[cfg(desktop_host)]
     SmallDisconnected(Arc<crate::small_controls::SurfaceProfile>),

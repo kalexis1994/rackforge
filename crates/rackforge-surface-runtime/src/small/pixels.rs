@@ -13,6 +13,7 @@ mod modal;
 mod panel;
 mod pattern;
 mod play;
+mod portrait;
 mod stage;
 mod symbol;
 mod widgets;
@@ -63,15 +64,20 @@ impl SmallScreen {
             } => {
                 lcd.header(&self.title, &format!("{}/{}", selected + 1, total));
                 let height = lcd.grid.row_height;
+                let left = rows
+                    .get(selected.saturating_sub(*first))
+                    .and_then(|row| row.illustration.as_ref())
+                    .filter(|_| lcd.grid.width >= 112 && lcd.grid.body >= 32)
+                    .map_or(0, |symbol| lcd.list_illustration(symbol));
                 let start = lcd.grid.top + (lcd.grid.body - rows.len() * height) / 2;
                 for (offset, row) in rows.iter().enumerate() {
                     let y = start + offset * height;
                     let focused = offset + first == *selected;
                     if focused {
                         lcd.ink = Role::Focus;
-                        lcd.fill(0, y, lcd.grid.width - 3, height - 1);
+                        lcd.fill(left, y, lcd.grid.width - left - 3, height - 1);
                         lcd.ink = Role::OnFocus;
-                        lcd.text(1, y + (height - 7) / 2, ">", 1, 1);
+                        lcd.text(left + 1, y + (height - 7) / 2, ">", 1, 1);
                     }
                     lcd.ink = if focused {
                         Role::OnFocus
@@ -81,9 +87,9 @@ impl SmallScreen {
                         Role::Label
                     };
                     if row.active {
-                        lcd.fill(8, y + height / 2 - 2, 3, 3);
+                        lcd.fill(left + 8, y + height / 2 - 2, 3, 3);
                     }
-                    let columns = (lcd.grid.width - 17) / 6;
+                    let columns = (lcd.grid.width - left - 17) / 6;
                     // Preserve the name when a short value fits beside it.
                     let label_len = row.label.chars().take(columns).count();
                     let preferred = (columns / 2).min(columns.saturating_sub(label_len + 1));
@@ -93,7 +99,7 @@ impl SmallScreen {
                     } else {
                         columns - value.len() - 1
                     };
-                    lcd.text(13, y + (height - 7) / 2, &row.label, available, 1);
+                    lcd.text(left + 13, y + (height - 7) / 2, &row.label, available, 1);
                     lcd.ink = if focused { Role::OnFocus } else { Role::Value };
                     lcd.text(
                         lcd.grid.width - 4 - 6 * value.len(),
@@ -159,6 +165,7 @@ fn clipped(text: &str, columns: usize) -> String {
         'ñ' | 'Ñ' => 'N',
         '−' | '–' => '-',
         '♯' => '#',
+        '\u{00b7}' => '-',
         c if c.is_ascii_graphic() || c == ' ' => c,
         _ => '?',
     });

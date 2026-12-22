@@ -105,7 +105,7 @@ impl Canvas {
 }
 
 // M and N need an extra column even in the condensed font.
-fn compact(text: &str, width: usize) -> String {
+pub(super) fn compact(text: &str, width: usize) -> String {
     let mut label = clipped(text, (width + 1) / 4);
     while condensed_width(&label) > width {
         label.pop();

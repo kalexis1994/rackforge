@@ -155,6 +155,7 @@ struct RackForgeApp {
 
 struct DesktopPlugin {
     play_symbol: rackforge_surface_runtime::small::PlaySymbol,
+    small_interface: Option<rackforge_surface_runtime::small::PluginInterface>,
     instance_id: String,
     plugin_id: String,
     name: String,
@@ -8856,8 +8857,12 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
             .with_context(|| format!("loading initial preset {id:?}"))?;
     }
 
+    let play_symbol = small_symbols::load(package.root(), &package.manifest().id);
+    let small_interface =
+        small_symbols::load_interface(package.root(), &package.manifest().id, &play_symbol);
     Ok(DesktopPlugin {
-        play_symbol: small_symbols::load(package.root(), &package.manifest().id),
+        play_symbol,
+        small_interface,
         package_root: package.root().to_path_buf(),
         instance_id,
         plugin_id: package.manifest().id.clone(),

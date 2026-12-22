@@ -4250,6 +4250,7 @@ dependencies = [
  "rackforge-program-api",
  "rackforge-session-api",
  "rackforge-ui",
+ "serde",
  "serde_json",
 ]
 

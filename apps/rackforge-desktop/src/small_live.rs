@@ -98,7 +98,12 @@ impl DesktopApp {
                 if let Some(input) = input {
                     self.apply_input(input);
                 }
-                let mut screen = self.menu.render_small_for(viewport);
+                let mut screen = self.menu.render_small_with_interface(viewport, |target| {
+                    self.plugins
+                        .iter()
+                        .find(|plugin| plugin.instance_id == target)
+                        .and_then(|plugin| plugin.small_interface.as_ref())
+                });
                 if self
                     .password_visible_until
                     .is_none_or(|end| Instant::now() >= end)

@@ -25,6 +25,7 @@ mod pattern;
 mod pickup_example;
 mod pixels;
 mod play;
+mod plugin_interface;
 mod program;
 mod projection;
 mod rack;
@@ -59,6 +60,7 @@ pub use output::{Artwork, PixelFormat, Rgb, Role, rackforge_color};
 pub use pattern::composer::CompositionFrame;
 pub use pattern::{PatternEditor, PatternFrame, PatternLens, PatternWorkspace};
 pub use play::{PlayCarousel, PlaySymbol};
+pub use plugin_interface::{MAX_INTERFACE_BYTES, PluginInterface};
 pub use retained::{Change, RetainedSurface};
 pub use stage::{StageHeader, StageStrip};
 pub use synthesis::{Envelope, Stage, Waveform};
@@ -103,6 +105,7 @@ pub enum Body {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
+    pub illustration: Option<PlaySymbol>,
     pub label: String,
     pub value: String,
     pub active: bool,
@@ -111,6 +114,7 @@ pub struct Row {
 impl Row {
     fn new(label: impl Into<String>) -> Self {
         Self {
+            illustration: None,
             label: label.into(),
             value: String::new(),
             active: false,

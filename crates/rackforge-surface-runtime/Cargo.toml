@@ -16,4 +16,5 @@ rackforge-plugin-api = { path = "../rackforge-plugin-api" }
 rackforge-program-api = { path = "../rackforge-program-api" }
 rackforge-session-api = { path = "../rackforge-session-api" }
 rackforge-ui = { path = "../rackforge-ui" }
+serde.workspace = true
 serde_json.workspace = true

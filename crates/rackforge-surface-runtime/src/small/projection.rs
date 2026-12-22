@@ -9,7 +9,17 @@ impl Menu {
         self.render_small_for(Viewport::LCD_128X64)
     }
     pub fn render_small_for(&self, viewport: Viewport) -> SmallScreen {
-        let mut screen = self.small_page(viewport).unwrap_or_else(|| {
+        self.render_small_with_interface(viewport, |_| None)
+    }
+
+    /// Look up the actual edit target after input. The carousel cursor may
+    /// point at a different plugin, and effects own their own parameters.
+    pub fn render_small_with_interface<'a>(
+        &self,
+        viewport: Viewport,
+        lookup: impl FnOnce(&str) -> Option<&'a super::PluginInterface>,
+    ) -> SmallScreen {
+        let mut screen = self.small_page(viewport, lookup).unwrap_or_else(|| {
             // Preserve the original handling of empty collections and less common settings.
             let screen = self.render();
             SmallScreen {
@@ -32,7 +42,11 @@ impl Menu {
         screen
     }
 
-    fn small_page(&self, viewport: Viewport) -> Option<SmallScreen> {
+    fn small_page<'a>(
+        &self,
+        viewport: Viewport,
+        lookup: impl FnOnce(&str) -> Option<&'a super::PluginInterface>,
+    ) -> Option<SmallScreen> {
         if let Some(screen) = self.small_status(viewport) {
             return Some(screen);
         }
@@ -170,7 +184,11 @@ impl Menu {
                 )
             }
             Page::PluginParameterPages | Page::PluginParameters | Page::PluginParameterValue => {
-                self.small_controls(viewport)
+                let target = self
+                    .parameter_target
+                    .as_deref()
+                    .or(self.active_plugin_instance_id.as_deref());
+                self.small_controls(viewport, target.and_then(lookup))
             }
             _ => None,
         }

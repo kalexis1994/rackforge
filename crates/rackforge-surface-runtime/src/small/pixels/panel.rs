@@ -27,6 +27,10 @@ impl Canvas {
             return;
         }
         self.header(title, &counter);
+        if let Some(portrait) = &panel.portrait && width >= 98 && body >= 32 {
+            self.plugin_portrait(portrait,control,panel.editing);
+            return;
+        }
         if panel.visible.len() == 1 {
             if let Widget::Envelope(envelope) = control.widget
                 && body >= 28

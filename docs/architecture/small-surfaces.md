@@ -605,10 +605,17 @@ falls back to the generic plug without preventing the plugin from loading.
 
 To supply art for previously installed releases, a Desktop build can set
 `RACKFORGE_BUNDLED_PLUGIN_SYMBOLS` to a platform path list of package roots
-containing `rackforge-plugin.toml` and `branding/`. The build embeds just the
-drawings keyed by exact manifest ID. A usable symbol from the installed
+containing `rackforge-plugin.toml` and `branding/`. The build embeds the
+drawings and optional SMALL interface keyed by exact manifest ID. A usable symbol from the installed
 package always takes precedence. Without this optional list no external
 plugin repositories are required.
+
+### Plugin control pages
+
+Desktop reads an optional [SMALL interface](small-plugin-interfaces.md)
+from `metadata/small.json`. The plugin supplies presentation hints for
+existing parameter pages. RackForge owns the active instance, parameter
+mapping, editor, soft keys and persistent sound header.
 
 ## Scope and extension points
 

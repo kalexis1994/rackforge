@@ -3,16 +3,22 @@ use crate::{Menu, Page, ParameterKind, ParameterTaper, little_parameter_display}
 use rackforge_plugin_api::{ParameterDescriptor, SuggestedControl};
 
 impl Menu {
-    pub(super) fn small_controls(&self, viewport: Viewport) -> Option<SmallScreen> {
+    pub(super) fn small_controls(
+        &self,
+        viewport: Viewport,
+        interface: Option<&super::PluginInterface>,
+    ) -> Option<SmallScreen> {
         let pages = self.plugin_parameter_pages();
         let schema = self.plugin_parameter_schema.as_ref()?;
         if self.page == Page::PluginParameterPages {
-            let title = self
-                .open_play_effect()
-                .filter(|_| self.parameter_target.is_some())
-                .map_or(self.active_plugin_short_name.as_str(), |fx| {
-                    fx.short_name.as_str()
-                });
+            let title = if self.parameter_target.is_some() {
+                self.open_play_effect()
+                    .map_or("FX", |fx| fx.short_name.as_str())
+            } else if interface.is_some() {
+                "PAGES"
+            } else {
+                self.active_plugin_short_name.as_str()
+            };
             return viewport.list(title, self.plugin_parameter_page_index, pages.len(), |i| {
                 let page = pages[i];
                 let count = schema
@@ -20,10 +26,17 @@ impl Menu {
                     .iter()
                     .filter(|p| p.page == page.id)
                     .count();
-                Row::new(&page.name).value(count.to_string())
+                let label = interface
+                    .and_then(|ui| ui.page(&page.id))
+                    .map_or(&page.name, |custom| &custom.title);
+                let mut row = Row::new(label).value(count.to_string());
+                row.illustration = interface.map(|ui| ui.page_symbol(&page.id));
+                row
             });
         }
         let page = pages.get(self.plugin_parameter_page_index)?;
+        let design = interface.and_then(|ui| ui.page(&page.id));
+        let title = design.map_or(&page.name, |custom| &custom.title);
         let parameters = self.current_plugin_parameters();
 
         let editing = self.page == Page::PluginParameterValue;
@@ -52,7 +65,7 @@ impl Menu {
                 }
                 _ => SoftKey::Edit,
             };
-            Control {
+            let mut control = Control {
                 name: parameter.name.clone(),
                 value: if widget == Widget::Trigger {
                     "FIRE".to_owned()
@@ -61,8 +74,26 @@ impl Menu {
                 },
                 widget,
                 action,
+            };
+            if let Some(page) = design {
+                page.present(parameter, value, &mut control);
             }
+            control
         };
+        if let Some(page) = design {
+            let focused = control(index);
+            if let Some(portrait) = page.portrait(&selected.id, focused.widget) {
+                let mut screen =
+                    viewport.spotlight(title, focused, index, parameters.len(), editing);
+                if let Body::Controls(panel) = &mut screen.body {
+                    panel.portrait = Some(portrait);
+                }
+                if editing {
+                    screen.keys = keys;
+                }
+                return Some(screen);
+            }
+        }
         if let Some(envelope) = super::Envelope::resolve(
             &selected.id,
             parameters.iter().copied(),
@@ -84,8 +115,7 @@ impl Menu {
                 widget: Widget::Envelope(envelope),
                 ..control(index)
             };
-            let mut screen =
-                viewport.spotlight(&page.name, focused, index, parameters.len(), editing);
+            let mut screen = viewport.spotlight(title, focused, index, parameters.len(), editing);
             if editing {
                 screen.keys = keys;
             }
@@ -99,7 +129,7 @@ impl Menu {
             section: Default::default(),
             stage: None,
             feedback: None,
-            title: page.name.clone(),
+            title: title.clone(),
             viewport,
             body: Body::Controls(panel),
             keys,

@@ -15,6 +15,8 @@ pub(super) struct ActionSpec {
     color: ActionColor,
     choice: Option<u32>,
     alternate: Option<u32>,
+    /// An absolute target in the parameter's native units.
+    value: Option<f64>,
 }
 
 pub(super) fn validate(actions: &[ActionSpec]) -> Result<(), String> {
@@ -26,6 +28,8 @@ pub(super) fn validate(actions: &[ActionSpec]) -> Result<(), String> {
                 .any(|v| v.trim().is_empty() || v.len() > 96 || v.chars().any(char::is_control))
                 || a.label.len() > 32
                 || !ids.insert(&a.id)
+                || a.value
+                    .is_some_and(|v| !v.is_finite() || a.choice.is_some())
                 || a.alternate.is_some() && (a.choice.is_none() || a.choice == a.alternate)
         })
     {
@@ -85,11 +89,24 @@ impl Menu {
                     .iter()
                     .find(|p| p.id == spec.parameter && !p.flags.read_only)?;
                 let current = *self.plugin_parameter_values.get(&p.index)?;
-                let (active, value) = match (&p.kind, spec.choice) {
-                    (ParameterKind::Boolean { .. }, None) => {
+                let (active, value) = match (&p.kind, spec.choice, spec.value) {
+                    (ParameterKind::Boolean { .. }, None, None) => {
                         (current >= 0.5, if current >= 0.5 { 0.0 } else { 1.0 })
                     }
-                    (ParameterKind::Enum { choices, .. }, Some(choice)) => {
+                    (
+                        ParameterKind::Float {
+                            minimum,
+                            maximum,
+                            step,
+                            ..
+                        },
+                        None,
+                        Some(target),
+                    ) if (*minimum..=*maximum).contains(&target) => {
+                        // A plugin may round the requested value to its own step.
+                        ((current - target).abs() <= step * 0.5, target)
+                    }
+                    (ParameterKind::Enum { choices, .. }, Some(choice), None) => {
                         let valid = |v| choices.iter().any(|c| c.value == v);
                         if !valid(choice) || spec.alternate.is_some_and(|v| !valid(v)) {
                             return None;
@@ -113,6 +130,14 @@ impl Menu {
                     active,
                     color: spec.color,
                     state: match &p.kind {
+                        ParameterKind::Float { .. } => {
+                            let mut target =
+                                crate::little_parameter_display(p, value, schema.display_decimals);
+                            if let Some(page) = ui.page(&p.page) {
+                                page.format_value(p, value, &mut target);
+                            }
+                            target
+                        }
                         ParameterKind::Enum { choices, .. } if spec.alternate.is_some() => choices
                             .iter()
                             .find(|c| f64::from(c.value) == current)?

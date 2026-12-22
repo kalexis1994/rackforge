@@ -206,6 +206,37 @@ mod tests {
     }
 
     #[test]
+    fn piano_families_share_one_bright_selection_each_and_part_is_independent() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            active: (1 << 1) | (1 << 6) | (1 << 8),
+            ..Default::default()
+        };
+        lights.colors[..4].fill(ActionColor::Amber);
+        lights.colors[4..8].fill(ActionColor::Cyan);
+        lights.colors[8..10].fill(ActionColor::Violet);
+        actions.present(lights);
+        let mut colors = profile.colors(0, 0);
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[29], [63, 25, 0]);
+        assert_eq!(colors[34], [0, 52, 63]);
+        assert_eq!(colors[8], [46, 6, 63]);
+        assert_eq!(colors[9], [5, 0, 7]);
+        assert_eq!(colors[PART], [0, 9, 15]);
+        assert_eq!(colors[20..28], [INHERIT; 8]);
+        let previous = colors;
+        actions.switch(&profile, 8);
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[PART], [48, 12, 63]);
+        assert_eq!(colors[8..], previous[8..]);
+    }
+
+    #[test]
     fn repeated_percussion_changes_only_update_pad_five() {
         let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
         let mut actions = Actions {

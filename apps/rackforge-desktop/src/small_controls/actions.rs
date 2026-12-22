@@ -57,6 +57,7 @@ impl DesktopApp {
 
     fn resolve_actions(&mut self, request: &GuideRequest) -> Option<Guide> {
         let layout = request.profile.policy.actions.as_ref()?;
+        self.refresh_small_readback();
         let id = {
             let session = self.session.read().ok()?;
             if session.active_mode != SurfaceMode::Play {

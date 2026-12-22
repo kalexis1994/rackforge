@@ -318,6 +318,21 @@ undo, minimum and maximum positions on monochrome and color screens.
 Run `cargo test --locked -p rackforge-surface-runtime --lib plugin_interface`
 and `cargo test --locked -p rackforge-desktop small_symbols` for host checks.
 
+## Live instrument feedback
+
+Schema 2 can list up to eight distinct public parameter IDs in
+`live_parameters`. Use this for a value the instrument changes internally.
+For example, RF-Organ declares `"live_parameters": ["rotary-mode"]`.
+Its parameter getter reports the engaged cabinet mode after processing
+pedal events. Its saved state still contains the program's selected speed.
+
+Desktop resolves these IDs against the loaded schema once. A Session
+frame or action guide requests the next sample of the playing instrument.
+The audio thread publishes the latest finite values after rendering. The
+following display refresh consumes them without sending edits, changing
+pickup or showing a control gesture. Unknown IDs are skipped. With no
+display requests the audio thread performs no additional parameter reads.
+
 ## Instrument actions
 
 Schema 2 accepts up to 32 named actions. A plugin may provide just actions
@@ -336,9 +351,20 @@ The controller can place it on any available physical slot by its stable ID.
 }
 ```
 
-Omitting `choice` toggles a boolean. An enum action selects the declared
+An action without a target toggles a boolean. An enum action selects the declared
 numeric choice, optionally alternating with a second valid value. The first
-choice is the bright state. Missing values, incompatible types and read-only
+choice is the bright state.
+
+Use `value` for an absolute float target in native units. For instance,
+`{"id":"tone-warm","label":"Warm","parameter":"brightness","value":0.30,"color":"amber"}`
+sets brightness to 0.30. The guide uses the control's display format, so
+a percent control shows 30%. The light tracks the live parameter within
+half a step, including edits from knobs, faders and program changes.
+Distinct targets more than one step apart can share a parameter. Between
+presets all their lights dim. Combining `value` with `choice` or `alternate`
+is invalid. Out-of-range targets leave the corresponding slot unbound.
+
+Missing values, incompatible types and read-only
 parameters yield no binding. RackForge sends edits through the ordinary
 parameter path and renders the confirmed state. Keep labels short for
 128 × 64 screens. The guide shows the control name, function and state

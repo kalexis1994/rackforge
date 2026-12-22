@@ -106,6 +106,8 @@ impl DesktopApp {
     ) -> SmallScreen {
         let mut screen = match target {
             SmallTarget::Session => {
+                #[cfg(desktop_host)]
+                self.refresh_small_readback();
                 if let Some(input) = input {
                     self.apply_small_session_input(input);
                 }

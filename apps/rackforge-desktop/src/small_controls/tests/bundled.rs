@@ -215,10 +215,18 @@ fn mapped_motion_reaches_the_parameter_and_only_repaints_the_header() {
 
 #[test]
 fn part_selects_only_the_first_eight_pairs_and_rearms_pickup() {
+    let surface = bundled();
+    let policy = surface.policy.layer.as_ref().unwrap();
+    assert!(!policy.plugins.is_empty());
+    for plugin in policy.plugins.keys() {
+        check_part_switch(plugin);
+    }
+}
+
+fn check_part_switch(plugin: &str) {
     use rackforge_core::parameter_link::ControlLayers;
     let surface = bundled();
     let policy = surface.policy.layer.as_ref().unwrap();
-    let plugin = "org.rackforge.organ";
     let mut schema = level_schema();
     for (offset, id) in policy.plugins[plugin].iter().enumerate() {
         let mut parameter = schema.parameters[0].clone();
@@ -266,7 +274,7 @@ fn part_selects_only_the_first_eight_pairs_and_rearms_pickup() {
 }
 
 #[test]
-#[ignore = "requires installed instruments and their matching SMALL metadata"]
+#[ignore = "loads trusted installed instruments into isolated test instances"]
 fn inspect_small_instrument_actions() -> anyhow::Result<()> {
     use rackforge_controller_api::small::ActionLights;
     use std::{fs, path::PathBuf};
@@ -286,33 +294,33 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
             })
             .max()
             .unwrap();
-        let schema: ParameterSchema =
-            serde_json::from_slice(&fs::read(root.join("metadata/parameters.json"))?)?;
-        let ui =
-            crate::small_symbols::load_interface(&root, id, &crate::small_symbols::load(&root, id))
-                .expect("Missing action metadata");
+        let data = tempfile::tempdir()?;
+        let package = crate::PluginPackage::open(&root)?;
+        assert_eq!(&package.manifest().id, id);
+        let mut plugin = crate::load_desktop_plugin(&package, data.path())?;
+        let schema = plugin.runtime.parameters().clone();
+        let ui = plugin.small_interface.as_ref().expect("Missing action metadata");
         let mut menu = Menu::default();
         menu.sync_active_plugin("test", id, id, vec![], None);
-        let values: Vec<_> = schema
-            .parameters
-            .iter()
-            .filter_map(|p| match p.kind {
-                ParameterKind::Boolean { default } => {
-                    Some((p.index, if default { 1.0 } else { 0.0 }))
-                }
-                ParameterKind::Enum { default, .. } => Some((p.index, f64::from(default))),
-                _ => None,
-            })
-            .collect();
+        let mut values = Vec::new();
+        for parameter in &schema.parameters {
+            if !matches!(parameter.kind, ParameterKind::Trigger | ParameterKind::Meter { .. }) {
+                values.push((parameter.index, plugin.instance.get_parameter(parameter.index)?));
+            }
+        }
         menu.sync_plugin_parameters(schema, values);
         for slot in 1..=actions.len() as u8 {
             let guide = menu
-                .plugin_actions("test", &ui, layout)
+                .plugin_actions("test", ui, layout)
                 .expect("No assigned actions");
             let edit = guide.edit(slot).expect("Missing target");
-            menu.sync_instance_parameter("test", edit.index, edit.value);
-            let after = menu.plugin_actions("test", &ui, layout).unwrap();
+            plugin.instance.set_parameter(edit.index, edit.value)?;
+            let actual = plugin.instance.get_parameter(edit.index)?;
+            assert!((actual - edit.value).abs() < 0.0001, "{id} slot {slot}: {actual}");
+            menu.sync_instance_parameter("test", edit.index, actual);
+            let after = menu.plugin_actions("test", ui, layout).unwrap();
             let mut lights = after.lights();
+            assert_eq!(lights.enabled.count_ones() as usize, actions.len());
             lights.focus = slot;
             assert_eq!(
                 ActionLights::decode(lights.encode(), layout.controls.len()),

@@ -21,6 +21,8 @@ mod single_instance;
 mod small_controls;
 mod small_live;
 mod small_patterns;
+#[cfg(desktop_host)]
+mod small_readback;
 mod small_symbols;
 mod startup;
 #[cfg(desktop_host)]
@@ -154,6 +156,8 @@ struct RackForgeApp {
 }
 
 struct DesktopPlugin {
+    #[cfg(desktop_host)]
+    small_readback: small_readback::ParameterReadback,
     play_symbol: rackforge_surface_runtime::small::PlaySymbol,
     small_interface: Option<rackforge_surface_runtime::small::PluginInterface>,
     instance_id: String,
@@ -3568,6 +3572,7 @@ impl DesktopApp {
                 if let Some(audio) = &self.audio {
                     audio.replace_voice(desktop_audio::VoiceSpec {
                         instance_id: plugin.instance_id.clone(),
+                        small_readback: plugin.small_readback.clone(),
                         plugin: plugin.runtime,
                         preset_id: selected_sound_id.clone(),
                         resources: resources.clone(),
@@ -3696,6 +3701,7 @@ impl DesktopApp {
                 if let Some(audio) = &self.audio {
                     audio.replace_voice(desktop_audio::VoiceSpec {
                         instance_id: plugin.instance_id.clone(),
+                        small_readback: plugin.small_readback.clone(),
                         plugin: plugin.runtime,
                         preset_id: selected_sound_id.clone(),
                         resources: plugin.resources.clone(),
@@ -8281,6 +8287,7 @@ fn desktop_audio_specs(
             let matches = plugin.live_state_matches.replace(true);
             desktop_audio::VoiceSpec {
                 instance_id: plugin.instance_id.clone(),
+                small_readback: plugin.small_readback.clone(),
                 plugin: plugin.runtime,
                 preset_id: plugin.selected_sound_id.clone(),
                 resources: plugin.resources.clone(),
@@ -8674,6 +8681,7 @@ fn apply_desktop_play_chain_state(
         effects.push((
             desktop_audio::VoiceSpec {
                 instance_id: instance_id.as_str().to_owned(),
+                small_readback: Default::default(),
                 plugin: plugin.runtime,
                 preset_id: effect.program_id.clone(),
                 resources: plugin.resources.clone(),
@@ -8874,6 +8882,11 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
     let small_interface =
         small_symbols::load_interface(package.root(), &package.manifest().id, &play_symbol);
     Ok(DesktopPlugin {
+        #[cfg(desktop_host)]
+        small_readback: small_readback::ParameterReadback::new(
+            small_interface.as_ref(),
+            loaded.parameters(),
+        ),
         play_symbol,
         small_interface,
         package_root: package.root().to_path_buf(),

@@ -406,6 +406,7 @@ impl CaptureRing {
 
 pub struct VoiceSpec {
     pub instance_id: String,
+    pub small_readback: crate::small_readback::ParameterReadback,
     pub plugin: &'static LoadedPlugin,
     pub preset_id: Option<String>,
     pub resources: BTreeMap<String, PathBuf>,
@@ -2148,6 +2149,7 @@ fn block_frame(
 
 struct AudioVoice {
     instance_id: String,
+    small_readback: crate::small_readback::ParameterReadback,
     play_output_trim: PlayOutputTrim,
     parameters: ParameterSchema,
     input_channels: usize,
@@ -2738,6 +2740,11 @@ impl AudioProcessor {
                 deadline_ns,
                 None,
             );
+        }
+        if !voice.process_faulted {
+            voice.small_readback.publish_requested(|index| {
+                voice.instance.0.get_parameter(index).ok()
+            });
         }
         if voice.process_faulted && !was_faulted {
             eprintln!(
@@ -3414,6 +3421,7 @@ fn prepare_audio_voice(
     }
     Ok(AudioVoice {
         instance_id: spec.instance_id,
+        small_readback: spec.small_readback,
         play_output_trim: PlayOutputTrim::for_instrument(&spec.plugin.descriptor().id),
         parameters,
         input_channels,

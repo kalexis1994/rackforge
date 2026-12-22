@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.11.1"
+version = "0.12.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -607,6 +607,10 @@ controls = [
   { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
 ]
 [surfaces.display.mapping.actions.plugins]
+"org.rackforge.concert-grand" = [
+  "tone-warm", "tone-natural", "tone-bright", "tone-brilliant",
+  "lid-low", "lid-short", "lid-half", "lid-full", "grand-action", "upright-action"
+]
 "org.rackforge.organ" = [
   "rotary-off", "rotary-brake", "rotary-slow", "rotary-fast",
   "percussion", "harmonic", "volume", "decay", "upper-scanner", "lower-scanner"
@@ -617,6 +621,12 @@ controls = [
 switch_cc = 115
 controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
 [surfaces.display.mapping.layer.plugins]
+"org.rackforge.concert-grand" = [
+  "lab_felt_corner", "lab_bloom", "lab_clang", "lab_phantoms",
+  "lab_prompt_decay", "lab_tail", "lab_board", "lab_thump",
+  "action_noise", "release_noise", "pedal_noise", "lab_chiff",
+  "lab_glide", "lab_hf_floor", "board_damping", "damper"
+]
 "org.rackforge.organ" = [
   "leakage", "contact-bounce", "transformer-drive", "rotary-horn-level",
   "rotary-drum-level", "rotary-horn-mic-distance", "rotary-reflections", "rotary-mic-pattern",

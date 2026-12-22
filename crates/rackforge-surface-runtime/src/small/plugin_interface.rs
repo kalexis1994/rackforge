@@ -19,6 +19,7 @@ pub const MAX_INTERFACE_BYTES: usize = 64 * 1024;
 
 #[derive(Debug)]
 pub struct PluginInterface {
+    live_parameters: Vec<String>,
     pub(super) actions: Vec<super::plugin_actions::ActionSpec>,
     pages: BTreeMap<String, PluginPage>,
     pub(super) symbol: PlaySymbol,
@@ -47,6 +48,8 @@ pub(super) struct Portrait {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document {
+    #[serde(default)]
+    live_parameters: Vec<String>,
     #[serde(default)]
     actions: Vec<super::plugin_actions::ActionSpec>,
     schema_version: u32,
@@ -145,17 +148,29 @@ fn valid(text: &str) -> bool {
 }
 
 impl PluginInterface {
+    /// Values changed inside the instrument, for example by a pedal or timer.
+    pub fn live_parameters(&self) -> &[String] {
+        &self.live_parameters
+    }
+
     pub fn parse(source: &str, plugin_id: &str, symbol: &PlaySymbol) -> Result<Self, String> {
         if source.len() > MAX_INTERFACE_BYTES {
             return Err("SMALL interface exceeds 64 KiB".into());
         }
         let doc: Document = serde_json::from_str(source).map_err(|e| e.to_string())?;
-        let custom_browser = !doc.actions.is_empty()
+        let custom_browser = !doc.live_parameters.is_empty()
+            || !doc.actions.is_empty()
             || doc.home.is_some()
             || doc.menu.is_some()
             || doc.programs.is_some();
         if !matches!(doc.schema_version, 1 | 2)
             || doc.plugin_id != plugin_id
+            || doc.live_parameters.len() > 8
+            || doc
+                .live_parameters
+                .iter()
+                .enumerate()
+                .any(|(i, id)| !valid(id) || doc.live_parameters[..i].contains(id))
             || doc.pages.len() > 32
             || (doc.schema_version == 1 && custom_browser)
             || (doc.pages.is_empty() && !custom_browser)
@@ -227,6 +242,7 @@ impl PluginInterface {
             );
         }
         Ok(Self {
+            live_parameters: doc.live_parameters,
             actions: doc.actions,
             pages,
             home,

@@ -583,6 +583,39 @@ fn check_plugin_views(spec: &str, inputs: &[Input]) {
 }
 
 #[test]
+fn value_actions_follow_the_live_parameter_and_leave_unavailable_slots_unused() {
+    use rackforge_controller_api::small::{ActionColor, ActionLayout};
+    let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[
+        {"id":"warm","label":"Warm","parameter":"gain","value":0.3,"color":"amber"},
+        {"id":"natural","label":"Natural","parameter":"gain","value":0.5,"color":"amber"},
+        {"id":"invalid","label":"High","parameter":"gain","value":1.2},
+        {"id":"wrong-kind","label":"Wrong","parameter":"enabled","value":1.0}
+    ]}"#;
+    let layout: ActionLayout = serde_json::from_str(
+        r#"{"guide":"bank","controls":[
+        {"input":"pad1","label":"Pad 1"},{"input":"pad2","label":"Pad 2"},
+        {"input":"pad3","label":"Pad 3"},{"input":"pad4","label":"Pad 4"}
+    ]}"#,
+    )
+    .unwrap();
+    let ui = parse(spec).unwrap();
+    let mut menu = instrument();
+    let guide = |menu: &Menu| menu.plugin_actions("one", &ui, &layout).unwrap();
+    let initial = guide(&menu);
+    assert_eq!(initial.lights().enabled, 0b11);
+    assert_eq!(initial.lights().active, 0b10);
+    assert_eq!(initial.lights().colors[0], ActionColor::Amber);
+    assert!(initial.edit(3).is_none() && initial.edit(4).is_none());
+    let edit = initial.edit(1).unwrap();
+    assert_eq!((edit.index, edit.value), (0, 0.3));
+    menu.sync_instance_parameter("one", edit.index, 0.30000001);
+    assert_eq!(guide(&menu).lights().active, 0b01);
+    menu.sync_instance_parameter("one", edit.index, 0.4);
+    assert_eq!(guide(&menu).lights().active, 0);
+    assert!(parse(&spec.replace(r#""value":0.3"#, r#""choice":1,"value":0.3"#)).is_err());
+}
+
+#[test]
 fn instrument_actions_follow_ids_without_renumbering_missing_controls() {
     use rackforge_controller_api::small::{ActionLayout, ActionLights};
     let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[

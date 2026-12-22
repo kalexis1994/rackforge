@@ -127,14 +127,9 @@ impl SlottedController {
 
 /// RackForge's own controller packages beyond the catalog: known here so
 /// they are offered their map even before a host installs them.
-const RACKFORGE_CONTROLLERS: &[&str] = &[include_str!(
-    "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
-)];
+const RACKFORGE_CONTROLLERS: &[&str] = &[rackforge_controller_catalog::BUNDLED_PROCESS_MANIFEST];
 
-/// Every controller that names slots: the packages installed at
-/// `controllers_root`, and RackForge's own -- the catalog and the KeyLab --
-/// where the store does not hold them yet, so a keyboard is offered its map
-/// even before its package is installed.
+/// Offer slot maps even before the bundled packages have been installed.
 pub fn slotted_controllers(controllers_root: Option<&Path>) -> Vec<SlottedController> {
     known_controller_packages(controllers_root)
         .iter()
@@ -142,11 +137,8 @@ pub fn slotted_controllers(controllers_root: Option<&Path>) -> Vec<SlottedContro
         .collect()
 }
 
-/// Every controller package a host knows: those installed at
-/// `controllers_root`, and RackForge's own -- the catalog and the KeyLab.
-/// For RackForge's own, the copy this build carries wins: the installed one
-/// was made from it, and may be an older build's until the host installs
-/// again.
+/// Include the current declarative catalog and installed controller packages.
+/// An installed executable driver owns its slot layout across host upgrades.
 pub fn known_controller_packages(
     controllers_root: Option<&Path>,
 ) -> Vec<ControllerPackageManifest> {
@@ -171,7 +163,11 @@ pub fn known_controller_packages(
             .ok()
             .and_then(|text| toml::from_str::<ControllerPackageManifest>(&text).ok());
         if let Some(manifest) = manifest {
-            packages.insert(manifest.id.clone(), manifest);
+            if manifest.is_declarative() {
+                packages.insert(manifest.id.clone(), manifest);
+            } else {
+                packages.entry(manifest.id.clone()).or_insert(manifest);
+            }
         }
     }
     packages.into_values().collect()
@@ -209,9 +205,7 @@ mod tests {
     use super::*;
     use rackforge_midi_api::control_layout::ControlSlot;
 
-    const KEYLAB_PACKAGE: &str = include_str!(
-        "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
-    );
+    const KEYLAB_PACKAGE: &str = rackforge_controller_catalog::BUNDLED_PROCESS_MANIFEST;
 
     fn keylab() -> SlottedController {
         let manifest: ControllerPackageManifest = toml::from_str(KEYLAB_PACKAGE).unwrap();

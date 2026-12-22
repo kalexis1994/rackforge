@@ -202,6 +202,7 @@ struct RegisteredSemanticProfile {
 
 #[cfg(desktop_host)]
 fn compile_desktop_parameter_links(
+    surfaces: &small_controls::ActiveSurfaces,
     links: &[ParameterLink],
     plugins: &[DesktopPlugin],
     performance: &PerformanceRepository,
@@ -238,7 +239,7 @@ fn compile_desktop_parameter_links(
                     format!("MIDI Link {} targets inactive plugin {plugin_id}", link.id)
                 })?;
             CompiledParameterLink::new(
-                small_controls::configure_link(link.clone()),
+                surfaces.adapt_saved(link),
                 desktop_audio::stable_midi_source_key_from_id(&link.source.source_id),
                 plugin.runtime.parameters(),
             )
@@ -323,9 +324,23 @@ fn compile_desktop_parameter_links(
             );
         }
     }
-    let small = small_controls::KeyLabBindings::new(controller_maps, links);
-    for plugin in plugins {
-        compiled.extend(small.compile(&plugin.plugin_id, &plugin.instance_id, plugin.runtime.parameters()));
+    for surface in surfaces.profiles() {
+        let bindings = small_controls::SurfaceBindings::new(surface, controller_maps, links);
+        if let Some(modifier) = controller_maps
+            .get(&surface.package.driver_id)
+            .and_then(|map| {
+                rackforge_core::parameter_link::CompiledModifier::from_map(map, surface.key)
+            })
+        {
+            modifiers.push(modifier);
+        }
+        for plugin in plugins {
+            compiled.extend(bindings.compile(
+                &plugin.plugin_id,
+                &plugin.instance_id,
+                plugin.runtime.parameters(),
+            ));
+        }
     }
     for link in &mut compiled {
         link.set_takeover(takeover);
@@ -552,7 +567,7 @@ struct DesktopApp {
     #[cfg(desktop_host)]
     small_feedback: Option<ControlFeedback>,
     #[cfg(desktop_host)]
-    small_controls_seen: Option<Instant>,
+    small_surfaces: small_controls::ActiveSurfaces,
     #[cfg(desktop_host)]
     clip_launcher: rackforge_surface_runtime::small::ClipLauncher,
     #[cfg(desktop_host)]
@@ -956,6 +971,7 @@ impl DesktopApp {
             sync_desktop_audio(audio, &session, &menu)?;
             audio.replace_parameter_links(
                 compile_desktop_parameter_links(
+                    &Default::default(),
                     &restored_parameter_links,
                     &plugins,
                     &performance_repository,
@@ -1036,7 +1052,7 @@ impl DesktopApp {
             #[cfg(desktop_host)]
             small_feedback: None,
             #[cfg(desktop_host)]
-            small_controls_seen: None,
+            small_surfaces: Default::default(),
             #[cfg(desktop_host)]
             clip_launcher: Default::default(),
             small_patterns: Default::default(),
@@ -2671,7 +2687,7 @@ impl DesktopApp {
     #[cfg(desktop_host)]
     fn handle_controller_event(&mut self, event: desktop_audio::DesktopControllerEvent) {
         use desktop_audio::DesktopControllerEvent;
-        use keylab_essential_mk3::protocol::InputPhase;
+        use rackforge_controller_catalog::compatibility::InputPhase;
 
         match event {
             DesktopControllerEvent::MidiObserved {
@@ -2755,7 +2771,7 @@ impl DesktopApp {
                 }
             }
             DesktopControllerEvent::Connected => {
-                self.status = "Arturia KeyLab connected · LITTLE active".into();
+                self.status = "Controller connected · LITTLE active".into();
                 self.render_controller_screen();
             }
             DesktopControllerEvent::MidiInputConnected { name } => self.midi_input_connected(name),
@@ -2771,7 +2787,7 @@ impl DesktopApp {
                 }
                 self.controller_home_chord_emitted = false;
                 self.controller_encoder_down = None;
-                self.status = "Arturia KeyLab disconnected · held notes stopped".into();
+                self.status = "Controller disconnected · held notes stopped".into();
             }
             DesktopControllerEvent::RackForgeParameter(input) => {
                 let current_pan = self
@@ -2996,8 +3012,12 @@ impl DesktopApp {
                     let _ = response.send(self.small_live_screen(target, viewport, input));
                 }
                 #[cfg(desktop_host)]
-                web::DesktopControlCall::SmallControls(controller_id, messages) => {
-                    self.accept_small_controls(&controller_id,messages);
+                web::DesktopControlCall::SmallControls(profile, messages) => {
+                    self.accept_small_controls(profile, messages);
+                }
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallDisconnected(profile) => {
+                    self.release_small_controls(profile);
                 }
                 web::DesktopControlCall::Session { request, response } => {
                     let _ = response.send(self.handle_web_control(request));
@@ -3695,7 +3715,7 @@ impl DesktopApp {
 
     /// The controllers attached to enabled inputs, and every stored map.
     fn controller_maps_response(&self) -> ControlResponse {
-        let controllers = self
+        let controllers: Vec<_> = self
             .controller_semantic_profiles
             .iter()
             .map(|(controller_id, registered)| RegisteredController {
@@ -3720,27 +3740,23 @@ impl DesktopApp {
             .collect();
         #[cfg(desktop_host)]
         let controllers = self.with_small_controller(controllers);
+        let fn_open = controllers
+            .iter()
+            .filter(|controller| {
+                controller.source.as_ref().is_some_and(|source| {
+                    rackforge_core::parameter_link::fn_layer_open(
+                        desktop_audio::stable_midi_source_key_from_id(&source.id),
+                    )
+                })
+            })
+            .map(|controller| controller.controller_id.clone())
+            .collect();
         ControlResponse::ControllerMaps {
             controllers,
             maps: self.controller_maps.values().cloned().collect(),
             takeover: self.controller_takeover,
             factory_untouched: self.controller_map_store.untouched_factory_maps(),
-            fn_open: self
-                .controller_semantic_profiles
-                .iter()
-                .filter(|(_, registered)| {
-                    registered
-                        .runtime_source_id
-                        .as_ref()
-                        .and_then(|id| rackforge_midi_api::MidiSourceId::new(id.clone()).ok())
-                        .is_some_and(|id| {
-                            rackforge_core::parameter_link::fn_layer_open(
-                                desktop_audio::stable_midi_source_key_from_id(&id),
-                            )
-                        })
-                })
-                .map(|(controller_id, _)| controller_id.clone())
-                .collect(),
+            fn_open,
         }
     }
 
@@ -3778,6 +3794,7 @@ impl DesktopApp {
     /// Registrations a driver made are kept.
     #[cfg(desktop_host)]
     fn reload_declarative_controllers(&mut self) -> Result<(), String> {
+        small_controls::ports::refresh(&self.options.rackforge_root.join("controllers"));
         let approved = self
             .audio_preferences
             .as_ref()
@@ -3985,6 +4002,7 @@ impl DesktopApp {
         #[cfg(desktop_host)]
         {
             let compiled = compile_desktop_parameter_links(
+                &self.small_surfaces,
                 &links,
                 &self.plugins,
                 &self.performance_repository,
@@ -4819,12 +4837,12 @@ impl DesktopApp {
                         .collect::<BTreeSet<_>>();
                     let mut sources =
                         approved_midi_source_statuses(self.audio_preferences.as_ref(), &present);
-                    if let Some(last) = self.small_controls_seen {
-                        sources.push(MidiSourceStatus {
-                            connected: last.elapsed() < Duration::from_secs(2),
-                            source: small_controls::source(),
-                        });
-                    }
+                    sources.extend(self.small_surfaces.profiles().map(|surface| {
+                        MidiSourceStatus {
+                            connected: true,
+                            source: surface.source.clone(),
+                        }
+                    }));
                     ControlResponse::MidiSources { sources }
                 }
                 #[cfg(not(desktop_host))]
@@ -6247,7 +6265,6 @@ impl DesktopApp {
             .as_ref()
             .map(|preferences| preferences.midi_inputs.clone())
             .unwrap_or_default();
-        let small = small_controls::source();
         let mut compiled_links: Vec<_> = links
             .iter()
             .filter_map(|link| {
@@ -6255,7 +6272,10 @@ impl DesktopApp {
                     rackforge_core::rack_graph::voice_matches_link_target(slot, &link.instance_id)
                 })?;
                 let source_id = &link.source.source_id;
-                if *source_id != small.id
+                if !self
+                    .small_surfaces
+                    .profiles()
+                    .any(|surface| surface.source.id == *source_id)
                     && !approved.iter().any(|name| {
                         desktop_audio::midi_source_descriptor(name)
                             .is_ok_and(|port| port.id == *source_id)
@@ -6265,7 +6285,7 @@ impl DesktopApp {
                 }
                 let source_key = desktop_audio::stable_midi_source_key_from_id(source_id);
                 let mut compiled = CompiledParameterLink::new(
-                    small_controls::configure_link(link.clone()),
+                    self.small_surfaces.adapt_saved(link),
                     source_key,
                     plugin.parameters(),
                 )
@@ -6280,14 +6300,17 @@ impl DesktopApp {
                 Some(compiled)
             })
             .collect();
-        let bindings = small_controls::KeyLabBindings::new(&self.controller_maps, links);
-        for (slot, plugin) in slots {
-            let id = slot.rsplit('/').next().unwrap_or(slot);
-            let mut mapped = bindings.compile(&plugin.manifest().id, id, plugin.parameters());
-            for link in &mut mapped {
-                link.set_takeover(self.controller_takeover);
+        for surface in self.small_surfaces.profiles() {
+            let bindings =
+                small_controls::SurfaceBindings::new(surface, &self.controller_maps, links);
+            for (slot, plugin) in slots {
+                let id = slot.rsplit('/').next().unwrap_or(slot);
+                let mut mapped = bindings.compile(&plugin.manifest().id, id, plugin.parameters());
+                for link in &mut mapped {
+                    link.set_takeover(self.controller_takeover);
+                }
+                compiled_links.extend(mapped);
             }
-            compiled_links.extend(mapped);
         }
         compiled_links
     }
@@ -8289,39 +8312,36 @@ fn start_desktop_audio(
     )
 }
 
-/// True when an installed, enabled controller package should own the
-/// hardware surface: the built-in KeyLab handling stands down for it.
-/// The KeyLab ships WITH RackForge: its manifest is embedded (the driver
-/// crate carries it) and its driver binary travels beside the desktop exe.
-/// First boot installs it into the controller store like any package --
-/// the same contract Android's bundled install honors -- so a fresh
-/// machine has its controller without anyone running a command.
-/// The KeyLab driver's platform in the package manifest, and its file name.
-#[cfg(windows)]
-const BUNDLED_DRIVER_TARGET: &str = "windows-x86-64";
-#[cfg(windows)]
-const BUNDLED_DRIVER_FILE: &str = "rackforge-arturia-keylab-essential-mk3-driver.exe";
-#[cfg(not(windows))]
-const BUNDLED_DRIVER_TARGET: &str = "linux-x86-64";
-#[cfg(not(windows))]
-const BUNDLED_DRIVER_FILE: &str = "rackforge-arturia-keylab-essential-mk3-driver";
-
+/// Install the bundled package using the same manifest as the controller catalog.
 fn ensure_bundled_controller(rackforge_root: &Path) {
+    let target = rackforge_controller_package::development_target();
+    let template = rackforge_controller_catalog::BUNDLED_PROCESS_MANIFEST;
+    let Ok(package) =
+        toml::from_str::<rackforge_controller_package::ControllerPackageManifest>(template)
+    else {
+        return;
+    };
+    let Ok(entrypoint) = package.entrypoint_for(target) else {
+        return;
+    };
+    let Some(file_name) = Path::new(entrypoint).file_name() else {
+        return;
+    };
     let store = rackforge_controller_package::PackageStore::new(rackforge_root.join("controllers"));
     let driver = BUNDLED_CONTROLLER_DRIVER
         .map(|bytes| bytes.to_vec())
         .or_else(|| {
             std::env::current_exe()
                 .ok()
-                .and_then(|exe| fs::read(exe.parent()?.join(BUNDLED_DRIVER_FILE)).ok())
+                .and_then(|exe| fs::read(exe.parent()?.join(file_name)).ok())
         });
     let Some(driver) = driver else {
         eprintln!("DESKTOP_BUNDLED_CONTROLLER_SKIPPED reason=driver-binary-unavailable");
         return;
     };
     let manifest_text = match rackforge_controller_package::stamp_bundled_manifest(
-        keylab_essential_mk3::controller::PACKAGE_MANIFEST,
-        &[(BUNDLED_DRIVER_TARGET, driver.as_slice())],
+        template,
+        &[(target, driver.as_slice())],
     ) {
         Ok(manifest) => manifest,
         Err(error) => {
@@ -8339,7 +8359,16 @@ fn ensure_bundled_controller(rackforge_root: &Path) {
         .list()
         .map(|installed| {
             installed.iter().any(|controller| {
-                controller.record.id == manifest.id && controller.record.version == manifest.version
+                let record = &controller.record;
+                record.id == manifest.id
+                    && (!record.enabled
+                        || record.trust != rackforge_controller_package::PackageTrust::Official
+                        || semver::Version::parse(&record.version)
+                            .and_then(|current| {
+                                semver::Version::parse(&manifest.version)
+                                    .map(|bundled| current >= bundled)
+                            })
+                            .unwrap_or(true))
             })
         })
         .unwrap_or(false);
@@ -8354,13 +8383,12 @@ fn ensure_bundled_controller(rackforge_root: &Path) {
         if staging.exists() {
             fs::remove_dir_all(&staging)?;
         }
-        let bin = staging.join("bin").join(BUNDLED_DRIVER_TARGET);
-        fs::create_dir_all(&bin)?;
+        let binary = staging.join(entrypoint);
+        fs::create_dir_all(binary.parent().expect("validated package entrypoint"))?;
         fs::write(
             staging.join(rackforge_controller_package::CONTROLLER_MANIFEST_FILE),
             &manifest_text,
         )?;
-        let binary = bin.join(BUNDLED_DRIVER_FILE);
         fs::write(&binary, &driver)?;
         #[cfg(unix)]
         {
@@ -8383,7 +8411,7 @@ fn ensure_bundled_controller(rackforge_root: &Path) {
         ),
         Err(error) => eprintln!("DESKTOP_BUNDLED_CONTROLLER_SKIPPED reason=install error={error}"),
     }
-    let _ = fs::remove_dir_all(rackforge_root.join("controllers").join("staging"));
+    let _ = fs::remove_dir_all(&staging);
 }
 
 fn external_controller_enabled(rackforge_root: &Path) -> bool {
@@ -8391,13 +8419,14 @@ fn external_controller_enabled(rackforge_root: &Path) -> bool {
     if !root.join("packages").exists() {
         return false;
     }
-    // A package with a driver owns its surface; a declarative one only
-    // names controls, and must not make this host let go of the KeyLab.
+    // An unrelated controller must never displace the built-in LITTLE fallback.
+    let fallback = rackforge_controller_catalog::compatibility::package_profile();
     rackforge_controller_package::PackageStore::new(root)
         .list()
         .map(|installed| {
             installed.iter().any(|controller| {
                 controller.record.enabled
+                    && controller.record.id == fallback.driver_id
                     && controller.package.manifest().runtime.kind
                         != rackforge_controller_package::DriverRuntimeKind::DeclarativeV1
             })
@@ -8857,6 +8886,9 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         web_control_sender,
     )?;
     let controller_root = options.rackforge_root.join("controllers");
+    ensure_bundled_controller(&options.rackforge_root);
+    #[cfg(desktop_host)]
+    small_controls::ports::refresh(&controller_root);
     let controller_address = web_servers.control_bridge_addr().to_string();
     let mut app = DesktopApp::new(
         Arc::clone(&session),
@@ -8869,7 +8901,6 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
     if app.audio.is_some() {
         startup.advance(rackforge_core::startup::StartupPhase::AudioReady)?;
     }
-    ensure_bundled_controller(&options.rackforge_root);
 
     // The controller supervisor: every enabled .rfcontroller package runs
     // only after DesktopAudio has completed its device/plugin generation.

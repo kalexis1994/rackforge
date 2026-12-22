@@ -31,7 +31,7 @@ pub const CONTROLLER_PACKAGE_SCHEMA_VERSION: u32 = 1;
 /// The layered schema: identity, the controller's inputs, the meanings given
 /// to them, and optionally a driver (docs/architecture/controller-packages-v2.md).
 pub const CONTROLLER_PACKAGE_SCHEMA_VERSION_2: u32 = 2;
-pub const CONTROLLER_DRIVER_API_VERSION: &str = "1.2.0";
+pub const CONTROLLER_DRIVER_API_VERSION: &str = "1.3.0";
 pub const CONTROLLER_MANIFEST_FILE: &str = "rackforge-controller.toml";
 pub const INSTALL_RECORD_SCHEMA_VERSION: u32 = 1;
 pub const PROCESS_DRIVER_PROTOCOL_VERSION: u32 = 1;

@@ -41,7 +41,7 @@ pub(super) struct Driver {
     child: Option<Child>,
     input: Option<ChildStdin>,
     output: BufReader<ChildStdout>,
-    pub id: String,
+    pub profile: rackforge_controller_api::ControllerProfile,
     pub viewport: Viewport,
     pub fps: u8,
     pub controls: bool,
@@ -88,7 +88,7 @@ impl Driver {
             child: Some(child),
             input: Some(input),
             output,
-            id,
+            profile: installed.package.manifest().profile(),
             viewport,
             fps,
             controls: profile.parameter_controls,
@@ -227,6 +227,7 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
             partial_updates: false,
             rgb_lights: 4,
             parameter_controls: true,
+            mapping: None,
             dedicated_midi_port: None,
         };
         let ready = DisplayReady {

@@ -173,7 +173,9 @@ pub enum SmallTarget {
 
 pub enum DesktopControlCall {
     #[cfg(desktop_host)]
-    SmallControls(String, Vec<[u8; 3]>),
+    SmallControls(Arc<crate::small_controls::SurfaceProfile>, Vec<[u8; 3]>),
+    #[cfg(desktop_host)]
+    SmallDisconnected(Arc<crate::small_controls::SurfaceProfile>),
     SmallGestures {
         target: SmallTarget,
         viewport: rackforge_surface_runtime::small::Viewport,
@@ -654,6 +656,7 @@ fn release_injected_midi(state: &WebState) {
     for channel in 0..16 {
         for (controller, value) in [(64, 0), (123, 0)] {
             let _ = sender.try_send(crate::desktop_audio::MidiPacket {
+                link_only: false,
                 received_at: 0,
                 source: crate::desktop_audio::VIRTUAL_MIDI_SOURCE_KEY,
                 length: 3,
@@ -709,6 +712,7 @@ fn try_forwarded_midi(
         *route.approved.get(source_name)?
     };
     let packet = crate::desktop_audio::MidiPacket {
+        link_only: false,
         // Stamped so the audio thread measures how long it waited from here.
         received_at: crate::desktop_audio::performance_counter(),
         source,
@@ -2662,6 +2666,7 @@ fn response_for(request: ControlRequest, state: &WebState) -> Value {
             } = &request
             {
                 let packet = crate::desktop_audio::MidiPacket {
+                    link_only: false,
                     received_at: 0,
                     source: crate::desktop_audio::VIRTUAL_MIDI_SOURCE_KEY,
                     length: 3,
@@ -3328,6 +3333,7 @@ mod tests {
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
         };
         let packet = crate::desktop_audio::MidiPacket {
+            link_only: false,
             received_at: 0,
             source: crate::desktop_audio::VIRTUAL_MIDI_SOURCE_KEY,
             length: 3,

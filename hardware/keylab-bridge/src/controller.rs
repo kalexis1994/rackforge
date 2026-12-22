@@ -40,14 +40,6 @@ impl ControllerDriver for KeyLabEssentialMk3 {
 static KEYLAB_ESSENTIAL_MK3: KeyLabEssentialMk3 = KeyLabEssentialMk3;
 static DRIVERS: [&'static dyn ControllerDriver; 1] = [&KEYLAB_ESSENTIAL_MK3];
 
-pub fn reserves_midi_port(name: &str) -> bool {
-    package_profile()
-        .surfaces
-        .iter()
-        .filter_map(|s| s.display.as_ref())
-        .any(|display| display.dedicated_midi_port.as_deref() == Some(name))
-}
-
 pub fn package_profile() -> &'static ControllerProfile {
     KEYLAB_ESSENTIAL_MK3.profile()
 }

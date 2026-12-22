@@ -18,6 +18,23 @@ use rackforge_controller_package::{
 use std::fs;
 use std::path::Path;
 
+/// The bundled process driver and its optional legacy host adapters.
+/// Installed SMALL drivers are discovered through their manifests.
+pub const BUNDLED_PROCESS_MANIFEST: &str = include_str!(
+    "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
+);
+
+#[cfg(feature = "desktop-compat")]
+pub mod compatibility {
+    pub use bundled_driver::{
+        controller::{is_keylab_endpoint as is_surface_endpoint, little_driver, package_profile},
+        decode_changes,
+        emulator::Terminal,
+        little_display::KeyLabDisplay as TextDisplay,
+        protocol::{ControllerEvent, InputPhase, parse_input},
+    };
+}
+
 /// One shipped package: where it lives in the catalog, and its manifest.
 pub struct BundledController {
     pub path: &'static str,

@@ -5,7 +5,11 @@ edition.workspace = true
 license.workspace = true
 description = "The declarative controller packages RackForge ships, built from manufacturers' documentation"
 
+[features]
+desktop-compat = ["dep:bundled-driver"]
+
 [dependencies]
+bundled-driver = { package = "rackforge-controller-arturia-keylab-essential-mk3", path = "../../hardware/keylab-bridge", optional = true, features = ["desktop-compat"] }
 rackforge-controller-package = { path = "../rackforge-controller-package" }
 toml.workspace = true
 

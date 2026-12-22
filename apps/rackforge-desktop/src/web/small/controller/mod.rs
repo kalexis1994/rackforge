@@ -1,6 +1,5 @@
 //! The local Desktop workspace owns the connection lifetime. Only status travels
 //! over its WebSocket. Rust handles frames and inputs directly.
-mod emulator;
 mod package;
 #[cfg(test)]
 mod tests;
@@ -16,7 +15,7 @@ use axum::{
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use emulator::Terminal;
+use rackforge_controller_catalog::compatibility::Terminal;
 use std::{
     net::Ipv4Addr,
     time::{Duration, Instant},
@@ -131,6 +130,23 @@ async fn run(mut socket: WebSocket, state: WebState, cache: Cache, query: LinkRe
     }
 }
 
+#[cfg(desktop_host)]
+struct ControlSession {
+    profile: std::sync::Arc<crate::small_controls::SurfaceProfile>,
+    channel: std::sync::mpsc::Sender<super::DesktopControlCall>,
+}
+
+#[cfg(desktop_host)]
+impl Drop for ControlSession {
+    fn drop(&mut self) {
+        let _ = self
+            .channel
+            .send(super::DesktopControlCall::SmallDisconnected(
+                self.profile.clone(),
+            ));
+    }
+}
+
 async fn drive(
     terminal: &mut Connection,
     state: &WebState,
@@ -143,6 +159,21 @@ async fn drive(
     };
     let mut interval = time::interval(Duration::from_secs_f64(1.0 / f64::from(fps)));
     interval.set_missed_tick_behavior(time::MissedTickBehavior::Skip);
+    let poll = !matches!(source, Source::Components);
+    #[cfg(desktop_host)]
+    let session = match &*terminal {
+        Connection::Package(link) if poll && link.controls => Some(link.profile.clone()),
+        Connection::Emulator(link) if poll && link.controls => Some(link.profile()),
+        _ => None,
+    }
+    .map(crate::small_controls::resolve_surface)
+    .transpose()?
+    .map(|profile| ControlSession {
+        profile: std::sync::Arc::new(profile),
+        channel: state.control.clone(),
+    });
+    #[cfg(desktop_host)]
+    let mut registered = false;
     let mut inputs = Vec::new();
     loop {
         interval.tick().await;
@@ -151,46 +182,32 @@ async fn drive(
                 .await
                 .map_err(|status| anyhow!("{status}"))?;
             screen.set_animation_time(cache.animation_start.get_or_init(Instant::now).elapsed());
-            let poll = !matches!(source, Source::Components);
-            let (gestures, messages, controller) = match &mut *terminal {
-                Connection::Package(link) => {
-                    let (gestures, messages) = link.sync(screen, poll).await?;
-                    (
-                        gestures,
-                        messages,
-                        link.controls.then_some(link.id.as_str()),
-                    )
-                }
+            let (gestures, messages) = match &mut *terminal {
+                Connection::Package(link) => link.sync(screen, poll).await?,
                 Connection::Emulator(link) => {
                     let gestures = link.sync(screen).await?;
                     #[cfg(desktop_host)]
-                    if poll && link.controls {
-                        let messages = link.read_controls().await?;
-                        (
-                            gestures,
-                            messages,
-                            Some(
-                                keylab_essential_mk3::controller::package_profile()
-                                    .driver_id
-                                    .as_str(),
-                            ),
-                        )
+                    if session.is_some() {
+                        (gestures, link.read_controls().await?)
                     } else {
-                        (gestures, Vec::new(), None)
+                        (gestures, Vec::new())
                     }
                     #[cfg(not(desktop_host))]
-                    (gestures, Vec::new(), None)
+                    (gestures, Vec::new())
                 }
             };
             #[cfg(desktop_host)]
-            if let Some(id) = controller.filter(|_| poll) {
-                state
-                    .control
+            if let Some(session) = &session
+                && (!registered || !messages.is_empty())
+            {
+                session
+                    .channel
                     .send(super::DesktopControlCall::SmallControls(
-                        id.to_owned(),
+                        session.profile.clone(),
                         messages,
                     ))
                     .map_err(|_| anyhow!("Desktop control channel closed"))?;
+                registered = true;
             }
             Ok::<_, anyhow::Error>(gestures)
         })

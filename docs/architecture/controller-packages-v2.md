@@ -254,6 +254,10 @@ them is possible later and is not needed first.
 
 ## The player's mappings
 
+A SMALL driver uses the same controller ID and plugin maps as the normal
+program. See [SMALL parameter bindings](small-surfaces.md#connecting-plugin-parameters)
+for source identity, relative encoders and migrations in Controller API 1.3.
+
 Mappings are not part of a package. A package is immutable and RackForge
 updates it; a mapping belongs to the player. One map per controller holds its
 mappings for every plugin, in the data root:

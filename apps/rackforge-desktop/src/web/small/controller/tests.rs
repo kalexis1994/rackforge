@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn small_keylab_rejects_nonlocal_origins() {
+fn small_controller_rejects_nonlocal_origins() {
     let mut headers = HeaderMap::new();
     headers.insert(header::HOST, "127.0.0.1:40000".parse().unwrap());
     assert!(!same_origin(&headers));
@@ -264,7 +264,7 @@ fn small_defaults_to_usb_and_requires_an_explicit_emulator() {
 #[tokio::test]
 #[ignore = "requires an idle RackForge SMALL MIDI controller"]
 async fn small_usb_package_roundtrip() -> Result<()> {
-    use rackforge_surface_runtime::small::{ComponentGallery, Viewport};
+    use rackforge_surface_runtime::small::ComponentGallery;
     let mut gallery = ComponentGallery::default();
     let root = std::env::temp_dir().join(format!(
         "rf-small-test-{}-{}",
@@ -287,6 +287,7 @@ async fn small_usb_package_roundtrip() -> Result<()> {
         "Testing {} {}",
         candidates[0].record.id, candidates[0].record.version
     );
+    let mut previous_source = None;
     for pass in 1..=2 {
         let mut terminal = timeout(
             Duration::from_secs(5),
@@ -294,16 +295,20 @@ async fn small_usb_package_roundtrip() -> Result<()> {
         )
         .await??;
         assert!(terminal.controls);
+        let surface = crate::small_controls::resolve_surface(terminal.profile.clone())?;
+        assert_eq!(surface.package.driver_id, candidates[0].record.id);
+        if let Some(source) = previous_source.replace(surface.source.id.clone()) {
+            assert_eq!(source, surface.source.id);
+        }
+        println!("Negotiated mapping source {}", surface.source.id);
+        let viewport = terminal.viewport;
         let mut interval = time::interval(Duration::from_secs_f64(1.0 / f64::from(terminal.fps)));
         let mut gestures = 0;
         let mut changes = 0;
         for _ in 0..terminal.fps * 4 {
             interval.tick().await;
-            let (events, controls) = timeout(
-                DEADLINE,
-                terminal.sync(gallery.screen(Viewport::KEYLAB), true),
-            )
-            .await??;
+            let (events, controls) =
+                timeout(DEADLINE, terminal.sync(gallery.screen(viewport), true)).await??;
             gestures += events.len();
             for event in events {
                 gallery.apply_input(event);
@@ -317,6 +322,38 @@ async fn small_usb_package_roundtrip() -> Result<()> {
         drop(terminal);
         time::sleep(Duration::from_millis(700)).await;
     }
+    std::fs::remove_dir_all(root)?;
+    Ok(())
+}
+
+#[cfg(desktop_host)]
+#[tokio::test]
+async fn small_bundled_driver_uses_the_installed_mapping_profile() -> Result<()> {
+    if crate::BUNDLED_CONTROLLER_DRIVER.is_none() {
+        return Ok(());
+    }
+    let root = std::env::temp_dir().join(format!(
+        "rf-small-catalog-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    ));
+    std::fs::create_dir(&root)?;
+    crate::ensure_bundled_controller(&root);
+    let controllers = root.join("controllers");
+    let available = package::available(controllers.clone()).await?;
+    let [installed] = available.as_slice() else {
+        anyhow::bail!("Expected the bundled SMALL package");
+    };
+    let profile = crate::small_controls::resolve_surface(installed.package.manifest().profile())?;
+    let catalog = rackforge_core::controller_layouts::known_controller_packages(Some(&controllers));
+    let matching: Vec<_> = catalog
+        .iter()
+        .filter(|p| p.id == profile.package.driver_id)
+        .collect();
+    assert_eq!(matching.len(), 1);
+    assert_eq!(matching[0].profile(), profile.package);
     std::fs::remove_dir_all(root)?;
     Ok(())
 }

@@ -8,6 +8,7 @@ pub mod capture_route;
 pub mod control;
 pub mod controller_layouts;
 pub mod controller_map_store;
+pub mod controller_surface;
 pub mod default_instrument;
 /// The handshake between the interface and the native shell holding it.
 /// Outside every platform gate: Android and the VST3 editor both stamp it,

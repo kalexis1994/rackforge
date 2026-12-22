@@ -1,51 +1,33 @@
-//! Bind the KeyLab's logical controls to the SMALL transport without
-//! changing saved ports, controller maps or the stock driver's bindings.
-use super::{SOURCE_ID, configure_link, desktop_audio, source};
-use keylab_essential_mk3::{controller::package_profile, small_bindings::matches_stock_keyboard};
-use rackforge_core::{
+//! Resolve each controller independently. Session overrides win over maps and semantic defaults.
+use super::SurfaceProfile;
+use crate::{
     CompiledParameterLink, ControllerMapLinkContext, SemanticParameterLinkContext,
     compile_controller_map_links, compile_semantic_parameter_links,
 };
-use rackforge_midi_api::{
-    MidiSourceDescriptor, MidiSourceKey, ParameterLink, controller_map::ControllerMap,
-};
+use rackforge_midi_api::{ParameterLink, controller_map::ControllerMap};
 use rackforge_plugin_api::ParameterSchema;
 use std::collections::BTreeMap;
 
-pub(in crate::small_controls) fn is_original_port(link: &ParameterLink) -> bool {
-    let name = &link.source.display_name;
-    let id = &link.source.source_id;
-    let package = package_profile();
-    package
-        .semantic_profile
-        .as_ref()
-        .is_some_and(|p| p.source_id == id.as_str())
-        || (matches_stock_keyboard(name)
-            && desktop_audio::stable_midi_source_id(name).is_ok_and(|port| port == *id))
-}
-
-pub(crate) struct KeyLabBindings<'a> {
+pub struct SurfaceBindings<'a> {
     map: Option<&'a ControllerMap>,
-    source: MidiSourceDescriptor,
-    key: MidiSourceKey,
+    surface: &'a SurfaceProfile,
     session: &'a [ParameterLink],
 }
 
-impl<'a> KeyLabBindings<'a> {
-    pub(crate) fn new(
+impl<'a> SurfaceBindings<'a> {
+    pub fn new(
+        surface: &'a SurfaceProfile,
         maps: &'a BTreeMap<String, ControllerMap>,
         session: &'a [ParameterLink],
     ) -> Self {
-        let source = source();
         Self {
-            map: maps.get(&package_profile().driver_id),
-            key: desktop_audio::stable_midi_source_key_from_id(&source.id),
-            source,
+            map: maps.get(&surface.package.driver_id),
+            surface,
             session,
         }
     }
 
-    pub(crate) fn compile(
+    pub fn compile(
         &self,
         plugin_id: &str,
         instance_id: &str,
@@ -55,20 +37,22 @@ impl<'a> KeyLabBindings<'a> {
         let mut overrides: Vec<_> = self
             .session
             .iter()
-            .filter(|link| link.instance_id == instance_id)
+            .filter(|link| {
+                link.instance_id == instance_id && link.source.source_id == self.surface.source.id
+            })
             .cloned()
-            .map(configure_link)
+            .map(|link| self.surface.adapt(link, true))
             .collect();
 
-        // A session binding learned on the stock 61 follows the same control.
+        // A session binding learned on a declared stock port follows the same control.
         // A newer explicit SMALL binding wins over a projected one.
         for original in self
             .session
             .iter()
-            .filter(|link| link.instance_id == instance_id && is_original_port(link))
+            .filter(|link| link.instance_id == instance_id && self.surface.inherits(link))
         {
             if overrides.iter().any(|link| {
-                link.source.source_id.as_str() == SOURCE_ID
+                link.source.source_id == self.surface.source.id
                     && link.layer == original.layer
                     && (link.parameter_index == original.parameter_index
                         || link.message == original.message)
@@ -76,11 +60,16 @@ impl<'a> KeyLabBindings<'a> {
                 continue;
             }
             let mut projected = original.clone();
-            projected.source.source_id = self.source.id.clone();
-            projected.source.display_name.clone_from(&self.source.name);
-            if let Ok(link) =
-                CompiledParameterLink::new(configure_link(projected), self.key, schema)
-            {
+            projected.source.source_id = self.surface.source.id.clone();
+            projected
+                .source
+                .display_name
+                .clone_from(&self.surface.source.name);
+            if let Ok(link) = CompiledParameterLink::new(
+                self.surface.adapt(projected, false),
+                self.surface.key,
+                schema,
+            ) {
                 overrides.push(link.link.clone());
                 compiled.push(link);
             }
@@ -92,24 +81,24 @@ impl<'a> KeyLabBindings<'a> {
                 plugin_id,
                 instance_id,
                 schema,
-                runtime_source_id: &self.source.id,
-                source_name: &self.source.name,
-                source_key: self.key,
+                runtime_source_id: &self.surface.source.id,
+                source_name: &self.surface.source.name,
+                source_key: self.surface.key,
                 explicit_links: &overrides,
             });
             overrides.extend(mapped.links.iter().map(|link| link.link.clone()));
             compiled.extend(mapped.links);
         }
-        let package = package_profile();
+        let package = &self.surface.package;
         if let Some(profile) = &package.semantic_profile {
             match compile_semantic_parameter_links(SemanticParameterLinkContext {
                 controller_id: &package.driver_id,
-                controller_name: &self.source.name,
+                controller_name: &self.surface.source.name,
                 profile,
                 instance_id,
                 schema,
-                runtime_source_id: &self.source.id,
-                source_key: self.key,
+                runtime_source_id: &self.surface.source.id,
+                source_key: self.surface.key,
                 explicit_links: &overrides,
             }) {
                 Ok(links) => compiled.extend(links),
@@ -119,13 +108,13 @@ impl<'a> KeyLabBindings<'a> {
             }
         }
 
-        // The original program reports absolute pots. SMALL reports turns.
+        // A physical knob can change its encoding between programs.
         // Validate the adapted mode before it can enter the audio engine.
         compiled
             .into_iter()
             .filter_map(|compiled| {
-                let link = configure_link(compiled.link);
-                CompiledParameterLink::new(link, self.key, schema)
+                let link = self.surface.adapt(compiled.link, false);
+                CompiledParameterLink::new(link, self.surface.key, schema)
                     .map_err(|error| {
                         eprintln!("SMALL_MAPPING_PENDING plugin={plugin_id} reason={error:#}");
                     })

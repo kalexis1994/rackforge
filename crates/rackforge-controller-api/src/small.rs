@@ -1,4 +1,6 @@
 //! The host renders SMALL. A controller owns physical transfer, input and feedback.
+mod mapping;
+pub use mapping::{MappingPolicy, NumberChange, RelativeControls};
 use serde::{Deserialize, Serialize};
 
 pub const SMALL_V1: &str = "small@1";
@@ -31,6 +33,8 @@ pub struct SmallDisplay {
     #[serde(default)]
     pub parameter_controls: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<MappingPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dedicated_midi_port: Option<String>,
 }
 
@@ -41,6 +45,12 @@ impl SmallDisplay {
         }
         if !(1..=120).contains(&self.max_fps) || self.soft_keys != 4 {
             return Err("small@1 requires four logical keys and 1..120 FPS".into());
+        }
+        if let Some(mapping) = &self.mapping {
+            if !self.parameter_controls {
+                return Err("SMALL mappings require parameter controls".into());
+            }
+            mapping.validate()?;
         }
         if let Some(name) = &self.dedicated_midi_port
             && (name.trim().is_empty()

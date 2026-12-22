@@ -11,6 +11,7 @@ fn display(format: DisplayFormat) -> SmallDisplay {
         partial_updates: true,
         rgb_lights: 4,
         parameter_controls: true,
+        mapping: None,
         dedicated_midi_port: None,
     }
 }
@@ -70,4 +71,28 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     }
     reply.sequence = 2;
     assert!(reply.validate(&header).is_err());
+}
+
+#[test]
+fn small_mapping_rejects_colliding_controls_and_preserves_other_ports() {
+    let mut policy = MappingPolicy::default();
+    policy.source_id = Some("windows.midir.other".into());
+    assert!(policy.validate().is_err());
+    policy.source_id = None;
+    policy.stock_ports.push("Studio 61 MIDI".into());
+    assert!(policy.matches_stock_port("Studio 61 MIDI 12:0"));
+    assert!(!policy.matches_stock_port("Studio 61 MIDI DAW"));
+    policy.legacy_cc.push(NumberChange { from: 1, to: 23 });
+    assert!(policy.validate().is_ok());
+    assert_eq!(policy.current_cc(1), 23);
+    policy.legacy_cc.push(NumberChange { from: 23, to: 24 });
+    assert!(policy.validate().is_err());
+    policy.legacy_cc.clear();
+    policy.relative.push(RelativeControls {
+        controllers: vec![9, 9],
+        encoding: rackforge_midi_api::RelativeEncoding::SignMagnitude,
+    });
+    assert!(policy.validate().is_err());
+    policy.relative[0].controllers = vec![120];
+    assert!(policy.validate().is_err());
 }

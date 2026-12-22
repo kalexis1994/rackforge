@@ -3836,6 +3836,7 @@ name = "rackforge-controller-api"
 version = "0.1.44"
 dependencies = [
  "rackforge-control-profile",
+ "rackforge-midi-api",
  "serde",
  "serde_json",
 ]
@@ -3844,18 +3845,19 @@ dependencies = [
 name = "rackforge-controller-arturia-keylab-essential-mk3"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
  "midir",
  "rackforge-control-api",
  "rackforge-control-profile",
  "rackforge-controller-api",
  "rackforge-controller-package",
- "rackforge-midi-api",
  "rackforge-platform-api",
  "rackforge-session-api",
  "rackforge-small-midi",
  "rackforge-surface-runtime",
  "rackforge-ui",
  "serde_json",
+ "tokio",
  "toml 0.9.12+spec-1.1.0",
 ]
 
@@ -3864,6 +3866,7 @@ name = "rackforge-controller-catalog"
 version = "0.1.44"
 dependencies = [
  "rackforge-controller-api",
+ "rackforge-controller-arturia-keylab-essential-mk3",
  "rackforge-controller-package",
  "toml 0.9.12+spec-1.1.0",
 ]
@@ -3954,7 +3957,6 @@ dependencies = [
  "rackforge-audio-api",
  "rackforge-control-api",
  "rackforge-controller-api",
- "rackforge-controller-arturia-keylab-essential-mk3",
  "rackforge-controller-catalog",
  "rackforge-controller-package",
  "rackforge-core",

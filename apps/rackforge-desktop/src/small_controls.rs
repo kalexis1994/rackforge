@@ -1,35 +1,36 @@
-//! The USB bridge is a dedicated, link-only source. Its raw controls must
-//! never play a synth or change an unassigned parameter.
-mod bindings;
-pub(super) use bindings::KeyLabBindings;
+//! Parameter events from the negotiated controller never enter the musical MIDI path.
+pub(super) mod ports;
+mod registry;
 #[cfg(test)]
 mod tests;
+pub(crate) use rackforge_core::controller_surface::{SurfaceBindings, SurfaceProfile};
+pub(crate) use registry::ActiveSurfaces;
 
 use super::{DesktopApp, desktop_audio};
-use rackforge_midi_api::{
-    MidiSourceDescriptor, MidiSourceId, ParameterLinkMessage, RelativeEncoding,
-};
-use std::time::Instant;
+use rackforge_midi_api::ParameterLinkMessage;
+use std::{sync::Arc, time::Instant};
 
-use keylab_essential_mk3::small_bindings::SOURCE_ID;
-#[cfg(test)]
-use keylab_essential_mk3::small_bindings::{FIRST_FADER, FIRST_KNOB};
-pub(super) use keylab_essential_mk3::small_bindings::{configure_link, source};
+pub(crate) fn resolve_surface(
+    package: rackforge_controller_api::ControllerProfile,
+) -> anyhow::Result<SurfaceProfile> {
+    SurfaceProfile::resolve(
+        package,
+        desktop_audio::stable_midi_source_key_from_id,
+        desktop_audio::stable_midi_source_id,
+    )
+}
 
 impl DesktopApp {
     pub(super) fn with_small_controller(
         &self,
         mut controllers: Vec<super::RegisteredController>,
     ) -> Vec<super::RegisteredController> {
-        if self
-            .small_controls_seen
-            .is_some_and(|last| last.elapsed().as_secs() < 2)
-        {
-            let id = &keylab_essential_mk3::controller::package_profile().driver_id;
+        for profile in self.small_surfaces.profiles() {
+            let id = &profile.package.driver_id;
             controllers.retain(|registered| registered.controller_id != *id);
             controllers.push(super::RegisteredController {
                 controller_id: id.clone(),
-                source: Some(source()),
+                source: Some(profile.source.clone()),
                 connected: true,
                 identified: false,
             });
@@ -37,64 +38,66 @@ impl DesktopApp {
         controllers
     }
 
-    pub(super) fn accept_small_controls(&mut self, controller_id: &str, messages: Vec<[u8; 3]>) {
-        if controller_id != keylab_essential_mk3::controller::package_profile().driver_id {
-            // Forward only to this driver's registered, approved runtime source.
-            if messages.is_empty() {
-                return;
-            }
-            let Some(registration) = self.controller_semantic_profiles.get(controller_id) else {
-                return;
-            };
-            let Some(id) = registration
-                .runtime_source_id
-                .clone()
-                .and_then(|id| MidiSourceId::new(id).ok())
-            else {
-                return;
-            };
-            let key = desktop_audio::stable_midi_source_key_from_id(&id);
-            let descriptor = MidiSourceDescriptor {
-                id,
-                name: registration
-                    .runtime_source_name
-                    .clone()
-                    .unwrap_or_else(|| controller_id.to_owned()),
-                primary: false,
-            };
-            for &message in &messages {
-                self.observe_midi_learn_from_source(descriptor.clone(), 3, message, Instant::now());
-            }
-            if let Some(audio) = &self.audio
-                && let Err(error) = audio.inject_midi_messages_from(key, messages)
-            {
+    fn refresh_surface_links(&mut self) -> Result<(), String> {
+        if self.audio.is_none() {
+            return Ok(());
+        }
+        let links = self
+            .session
+            .read()
+            .expect("session lock poisoned")
+            .parameter_links
+            .clone();
+        self.replace_parameter_links(links)
+    }
+
+    pub(super) fn release_small_controls(&mut self, profile: Arc<SurfaceProfile>) {
+        if self.small_surfaces.detach(&profile)
+            && let Err(error) = self.refresh_surface_links()
+        {
+            self.status = error;
+        }
+    }
+
+    pub(super) fn accept_small_controls(
+        &mut self,
+        profile: Arc<SurfaceProfile>,
+        messages: Vec<[u8; 3]>,
+    ) {
+        match self.small_surfaces.attach(&profile) {
+            Err(error) => {
                 self.status = error.to_string();
+                return;
             }
-            return;
+            Ok(true) => {
+                if let Err(error) = self.refresh_surface_links() {
+                    self.small_surfaces.detach(&profile);
+                    self.status = error;
+                    return;
+                }
+            }
+            Ok(false) => {}
         }
         let now = Instant::now();
-        self.small_controls_seen = Some(now);
         if messages.is_empty() {
             return;
         }
-        let descriptor = source();
-        let key = desktop_audio::stable_midi_source_key_from_id(&descriptor.id);
         for &message in &messages {
-            self.observe_midi_learn_from_source(descriptor.clone(), 3, message, now);
-            self.apply_small_master_control(message);
+            self.observe_midi_learn_from_source(profile.source.clone(), 3, message, now);
+            self.apply_small_master_control(&profile, message);
         }
         if let Some(audio) = &self.audio
-            && let Err(error) = audio.inject_midi_messages_from(key, messages)
+            && let Err(error) = audio.inject_parameter_controls(profile.key, messages)
         {
             self.status = error.to_string();
         }
     }
 
-    fn apply_small_master_control(&mut self, message: [u8; 3]) {
+    fn apply_small_master_control(&mut self, surface: &SurfaceProfile, message: [u8; 3]) {
         use rackforge_session_api::{
             MasterLevel, MasterPan, RackForgeParameterId, RackForgeParameterValue,
         };
-        let package = keylab_essential_mk3::controller::package_profile();
+        let package = &surface.package;
         let Some(input) = package
             .semantic_profile
             .as_ref()
@@ -109,8 +112,9 @@ impl DesktopApp {
             };
             // A personal assignment of a master control must not also move the mix.
             if state.parameter_links.iter().any(|link| {
-                (link.source.source_id.as_str() == SOURCE_ID || bindings::is_original_port(link))
-                    && configure_link(link.clone()).message == cc
+                ((link.source.source_id == surface.source.id
+                    && surface.adapt(link.clone(), true).message == cc)
+                    || (surface.inherits(link) && link.message == cc))
                     && (state
                         .active_instance_id
                         .as_ref()
@@ -150,17 +154,33 @@ impl DesktopApp {
             {
                 return;
             }
-            state.master_pan
+            (state.master_level, state.master_pan)
         };
+        let delta = surface
+            .policy
+            .encoding(message[1])
+            .map(|mode| mode.delta(input.value));
         let parameter = match input.parameter {
             RackForgeParameterId::MasterLevel => {
-                RackForgeParameterValue::MasterLevel(MasterLevel::from_midi(input.value))
+                let level = if let Some(turn) = delta {
+                    let limit = i32::from(MasterLevel::MAX);
+                    let next = (i32::from(current.0.get()) + turn * limit / 127).clamp(0, limit);
+                    MasterLevel::new(next as u16).expect("clamped level")
+                } else {
+                    MasterLevel::from_midi(input.value)
+                };
+                RackForgeParameterValue::MasterLevel(level)
             }
             RackForgeParameterId::MasterPan => {
-                // The bridge already reports signed deltas, not absolute readings.
-                let turn = RelativeEncoding::TwosComplement.delta(input.value);
+                let Some(turn) = delta else {
+                    self.apply_controller_master_value(RackForgeParameterValue::MasterPan(
+                        MasterPan::from_midi_with_center_snap(input.value),
+                    ));
+                    return;
+                };
                 let limit = i32::from(MasterPan::MAX);
-                let next = (i32::from(current.get()) + turn * 2 * limit / 127).clamp(-limit, limit);
+                let next =
+                    (i32::from(current.1.get()) + turn * 2 * limit / 127).clamp(-limit, limit);
                 RackForgeParameterValue::MasterPan(
                     MasterPan::new(next as i16).expect("clamped pan"),
                 )

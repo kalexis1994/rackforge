@@ -3,10 +3,10 @@ mod master_effects;
 use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, Sample, SampleFormat, SizedSample, SupportedBufferSize};
-use keylab_essential_mk3::{controller as keylab_controller, protocol as keylab_protocol};
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput};
 use rackforge_audio_api::{InputMeter, OutputMeter, OutputMeterSnapshot};
 use rackforge_control_api::PluginParameterValue;
+use rackforge_controller_catalog::compatibility::{self, TextDisplay};
 use rackforge_core::parallel_render::{
     self, ParallelUnits, RenderPool, RenderTelemetry, ScheduledSlot, UnitJob,
     process_slots_sequential, spawn_telemetry_publisher,
@@ -35,7 +35,7 @@ use rackforge_session_api::{
 };
 use rackforge_surface_api::{SurfaceActivationRequest, SurfaceActivationResponse};
 use rackforge_surface_runtime::{
-    Input as SurfaceInput, Screen, ScreenMailbox, ScreenUpdate, SurfaceUpdatePriority,
+    Input as SurfaceInput, Screen, ScreenMailbox, SurfaceUpdatePriority,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1219,9 +1219,6 @@ impl DesktopAudio {
             control_layers: Default::default(),
             host_buttons: Vec::new(),
             held_controls: Vec::new(),
-            small_controls_source: stable_midi_source_key_from_id(
-                &super::small_controls::source().id,
-            ),
             velocity_curve: preferences.velocity_curve.sanitised(),
             velocity_curves: compile_velocity_curves(&preferences.velocity_curves),
             last_strike: Arc::clone(&last_strike),
@@ -1806,6 +1803,7 @@ impl DesktopAudio {
 
     pub fn test_note(&self) -> Result<()> {
         self.send_command(AudioCommand::InjectMidi(MidiPacket {
+            link_only: false,
             received_at: 0,
             source: VIRTUAL_MIDI_SOURCE_KEY,
             length: 3,
@@ -1819,6 +1817,7 @@ impl DesktopAudio {
             .spawn(move || {
                 thread::sleep(Duration::from_millis(350));
                 let _ = sender.try_send(AudioCommand::InjectMidi(MidiPacket {
+                    link_only: false,
                     received_at: 0,
                     source: VIRTUAL_MIDI_SOURCE_KEY,
                     length: 3,
@@ -1846,6 +1845,23 @@ impl DesktopAudio {
         source: MidiSourceKey,
         messages: Vec<[u8; 3]>,
     ) -> Result<()> {
+        self.enqueue_midi(source, messages, false)
+    }
+
+    pub fn inject_parameter_controls(
+        &self,
+        source: MidiSourceKey,
+        messages: Vec<[u8; 3]>,
+    ) -> Result<()> {
+        self.enqueue_midi(source, messages, true)
+    }
+
+    fn enqueue_midi(
+        &self,
+        source: MidiSourceKey,
+        messages: Vec<[u8; 3]>,
+        link_only: bool,
+    ) -> Result<()> {
         if messages.is_empty() {
             return Ok(());
         }
@@ -1857,6 +1873,7 @@ impl DesktopAudio {
         for data in messages {
             self.injected_midi
                 .try_send(MidiPacket {
+                    link_only,
                     received_at: 0,
                     source,
                     length: 3,
@@ -2007,7 +2024,7 @@ pub enum DesktopControllerEvent {
     Disconnected,
     Surface {
         input: SurfaceInput,
-        phase: keylab_protocol::InputPhase,
+        phase: compatibility::InputPhase,
     },
     RackForgeParameter(RackForgeParameterInput),
     SemanticControl(SemanticControlInput),
@@ -2033,6 +2050,7 @@ pub enum DesktopControllerEvent {
 
 #[derive(Clone, Copy)]
 pub(crate) struct MidiPacket {
+    pub(crate) link_only: bool,
     pub(crate) source: MidiSourceKey,
     pub(crate) length: u8,
     pub(crate) data: [u8; 3],
@@ -2378,7 +2396,6 @@ struct AudioProcessor {
     /// Controllers' controls that never play, on their ports: the links read
     /// them, and no instrument or sequencer hears them.
     held_controls: Vec<(MidiSourceKey, rackforge_session_api::HeldControl)>,
-    small_controls_source: MidiSourceKey,
     /// The reading for a device with none of its own.
     velocity_curve: VelocityCurve,
     /// And the readings that belong to a particular keybed. A handful of
@@ -2517,7 +2534,7 @@ impl AudioProcessor {
                 );
             }
             let ingress = packet.ingress_at(frame);
-            let link_only = source == self.small_controls_source;
+            let link_only = packet.link_only;
             if !link_only {
                 self.recorder.record_event(
                     self.recorder.frames_written() + u64::from(frame),
@@ -3480,7 +3497,10 @@ fn open_clock_outputs() -> Vec<midir::MidiOutputConnection> {
             continue;
         };
         // The SMALL pair carries request/reply traffic exclusively.
-        if output.port_name(port).is_ok_and(|name| keylab_controller::reserves_midi_port(&name)) {
+        if output
+            .port_name(port)
+            .is_ok_and(|name| super::small_controls::ports::reserved(&name))
+        {
             continue;
         }
         if let Ok(connection) = output.connect(port, "rackforge clock") {
@@ -3848,7 +3868,7 @@ fn discover_midi_inputs() -> Result<Vec<String>> {
         .ports()
         .iter()
         .filter_map(|port| discovery.port_name(port).ok())
-        .filter(|name| !keylab_controller::reserves_midi_port(name))
+        .filter(|name| !super::small_controls::ports::reserved(name))
         .collect::<Vec<_>>();
     names.sort();
     names.dedup();
@@ -3899,7 +3919,7 @@ struct MidiSupervisor {
     generation: Arc<AtomicU64>,
     /// Whether an installed controller package owns the surface, which
     /// decides which of those ports this host may open at all.
-    yield_keylab: bool,
+    yield_text_surface: bool,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -3910,9 +3930,12 @@ impl MidiSupervisor {
         telemetry: Arc<AudioTelemetry>,
         controller_sender: SyncSender<DesktopControllerEvent>,
         display_mailbox: ScreenMailbox,
-        yield_keylab: bool,
+        yield_text_surface: bool,
     ) -> Result<(Self, Vec<String>)> {
-        let selected = Arc::new(Mutex::new(openable_midi_ports(selected, yield_keylab)));
+        let selected = Arc::new(Mutex::new(openable_midi_ports(
+            selected,
+            yield_text_surface,
+        )));
         let generation = Arc::new(AtomicU64::new(0));
         let worker_selected = Arc::clone(&selected);
         let worker_generation = Arc::clone(&generation);
@@ -3940,12 +3963,13 @@ impl MidiSupervisor {
                     &sender,
                     &telemetry,
                     &controller_sender,
-                    yield_keylab,
+                    yield_text_surface,
                 ) {
                     Ok(names) => {
-                        if !yield_keylab && reconcile_keylab_display(&mut display, &display_mailbox)
+                        if !yield_text_surface
+                            && reconcile_text_display(&mut display, &display_mailbox)
                         {
-                            reconnect_keylab_inputs(
+                            reconnect_surface_inputs(
                                 &wanted(),
                                 &mut connections,
                                 &mut ump,
@@ -3976,7 +4000,7 @@ impl MidiSupervisor {
                         && let Some(update) = display_mailbox.take()
                         && let Err(error) = display.render(&update)
                     {
-                        eprintln!("DESKTOP_KEYLAB_DISPLAY_FAILED error={error:#}");
+                        eprintln!("DESKTOP_LITTLE_DISPLAY_FAILED error={error:#}");
                         display_mailbox.invalidate_delivery();
                         display.restore_best_effort();
                     }
@@ -3999,7 +4023,7 @@ impl MidiSupervisor {
                             &sender,
                             &telemetry,
                             &controller_sender,
-                            yield_keylab,
+                            yield_text_surface,
                         );
                         // Every second, all through a performance: if one of
                         // these ever takes long, the log says when, and a
@@ -4014,9 +4038,10 @@ impl MidiSupervisor {
                         if let Err(error) = scan {
                             eprintln!("DESKTOP_MIDI_SCAN_FAILED error={error:#}");
                         }
-                        if !yield_keylab && reconcile_keylab_display(&mut display, &display_mailbox)
+                        if !yield_text_surface
+                            && reconcile_text_display(&mut display, &display_mailbox)
                         {
-                            reconnect_keylab_inputs(
+                            reconnect_surface_inputs(
                                 &wanted(),
                                 &mut connections,
                                 &mut ump,
@@ -4042,7 +4067,7 @@ impl MidiSupervisor {
                     stop: stop_sender,
                     selected,
                     generation,
-                    yield_keylab,
+                    yield_text_surface,
                     worker: Some(worker),
                 },
                 names,
@@ -4065,7 +4090,7 @@ impl MidiSupervisor {
     /// This supervisor already opens and closes ports on its own as hardware
     /// comes and goes, so a new selection is the same ordinary job.
     fn set_selected(&self, names: Vec<String>) {
-        let wanted = openable_midi_ports(names, self.yield_keylab);
+        let wanted = openable_midi_ports(names, self.yield_text_surface);
         *self.selected.lock().expect("MIDI selection lock poisoned") = wanted;
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
@@ -4077,12 +4102,13 @@ impl MidiSupervisor {
 /// surface: the built-in KeyLab handling stands down and the surface endpoint
 /// (Windows MIDI ports are exclusive-open) is left for the driver. Note
 /// endpoints (ALV and friends) stay captured.
-fn openable_midi_ports(selected: Vec<String>, yield_keylab: bool) -> BTreeSet<String> {
+fn openable_midi_ports(selected: Vec<String>, yield_text_surface: bool) -> BTreeSet<String> {
     selected
         .into_iter()
         .filter(|name| {
             let port = crate::ump_input::endpoint_name(name).unwrap_or(name);
-            let yielded = yield_keylab && keylab_controller::little_driver(port).is_some();
+            if super::small_controls::ports::reserved(port) {return false;}
+            let yielded = yield_text_surface && compatibility::little_driver(port).is_some();
             if yielded {
                 println!(
                     "DESKTOP_MIDI_SOURCE_YIELDED name={name:?} reason=\"an installed controller package owns this port\""
@@ -4174,7 +4200,7 @@ impl UmpInputs {
     }
 }
 
-/// Where a group's messages go: a source and whether the KeyLab's parsers
+/// Where a group's messages go: a source and whether the text surface's parsers
 /// read it first. One entry per group, plus the whole-endpoint entry for
 /// an endpoint without associated ports.
 #[derive(Clone, Copy, Debug, Default)]
@@ -4199,7 +4225,7 @@ impl GroupRoutes {
             }
             let route = Some((
                 stable_midi_source_key(&name),
-                keylab_controller::is_keylab_endpoint(&source.port_name),
+                compatibility::is_surface_endpoint(&source.port_name),
             ));
             match source.group {
                 Some(group) => routes.by_group[usize::from(group & 0xf)] = route,
@@ -4214,11 +4240,11 @@ impl GroupRoutes {
         self.every_group.or(self.by_group[usize::from(group & 0xf)])
     }
 
-    fn serves_keylab(&self) -> bool {
+    fn serves_text_surface(&self) -> bool {
         self.every_group
             .into_iter()
             .chain(self.by_group.iter().flatten().copied())
-            .any(|(_, keylab)| keylab)
+            .any(|(_, surface_input)| surface_input)
     }
 }
 
@@ -4240,7 +4266,7 @@ fn reconcile_ump_inputs(
         if let Some((_, names)) = ump.connections.remove(&endpoint) {
             for name in names {
                 eprintln!("DESKTOP_MIDI_SOURCE_LOST name={name:?}");
-                if keylab_controller::little_driver(
+                if compatibility::little_driver(
                     crate::ump_input::endpoint_name(&name).unwrap_or(&name),
                 )
                 .is_some()
@@ -4266,7 +4292,7 @@ fn reconcile_ump_inputs(
                 for name in &names {
                     println!("DESKTOP_MIDI_SOURCE_CONNECTED name={name:?}");
                 }
-                if routes.serves_keylab() {
+                if routes.serves_text_surface() {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Connected);
                 }
                 ump.connections
@@ -4304,12 +4330,12 @@ fn connect_ump_input(
     let reader = Mutex::new(rackforge_core::ump::UmpReader::default());
     transport.connect(endpoint, move |words, timestamp| {
         let deliver = |group: u8, message: &[u8], wide: Option<u32>| {
-            if let Some((source, keylab)) = routes.route(group) {
+            if let Some((source, surface_input)) = routes.route(group) {
                 deliver_midi_message(
                     message,
                     wide,
                     Some(timestamp),
-                    keylab,
+                    surface_input,
                     source,
                     &sender,
                     &telemetry,
@@ -4344,10 +4370,10 @@ fn reconcile_midi_inputs(
     sender: &SyncSender<MidiPacket>,
     telemetry: &Arc<AudioTelemetry>,
     controller_sender: &SyncSender<DesktopControllerEvent>,
-    yield_keylab: bool,
+    yield_text_surface: bool,
 ) -> Result<Vec<String>> {
     let present = discover_midi_inputs()?.into_iter().collect::<BTreeSet<_>>();
-    let desired = desired_midi_inputs(selected, &present, yield_keylab);
+    let desired = desired_midi_inputs(selected, &present, yield_text_surface);
     let lost = connections
         .keys()
         .filter(|name| !present.contains(*name))
@@ -4356,7 +4382,7 @@ fn reconcile_midi_inputs(
     for name in lost {
         connections.remove(&name);
         eprintln!("DESKTOP_MIDI_SOURCE_LOST name={name:?}");
-        if keylab_controller::little_driver(&name).is_some() {
+        if compatibility::little_driver(&name).is_some() {
             let _ = controller_sender.try_send(DesktopControllerEvent::Disconnected);
         }
         let _ = controller_sender.try_send(DesktopControllerEvent::MidiInputLost { name });
@@ -4375,7 +4401,7 @@ fn reconcile_midi_inputs(
             Ok(connection) => {
                 connections.insert(name.clone(), connection);
                 println!("DESKTOP_MIDI_SOURCE_CONNECTED name={name:?}");
-                if keylab_controller::little_driver(name).is_some() {
+                if compatibility::little_driver(name).is_some() {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Connected);
                 } else {
                     let _ =
@@ -4400,17 +4426,17 @@ fn reconcile_midi_inputs(
 fn desired_midi_inputs(
     selected: &BTreeSet<String>,
     present: &BTreeSet<String>,
-    yield_keylab: bool,
+    yield_text_surface: bool,
 ) -> BTreeSet<String> {
     let mut desired = selected.clone();
-    // The built-in surface handling force-captures the KeyLab's surface
+    // The built-in surface handling force-captures the text surface's surface
     // port -- unless an installed controller package owns the hardware,
     // in which case that port belongs to ITS driver.
-    if !yield_keylab {
+    if !yield_text_surface {
         desired.extend(
             present
                 .iter()
-                .filter(|name| keylab_controller::little_driver(name).is_some())
+                .filter(|name| compatibility::little_driver(name).is_some())
                 .cloned(),
         );
     }
@@ -4425,7 +4451,7 @@ fn desired_midi_inputs(
 }
 
 /// What happens to one message from any input transport: the UI sees it,
-/// the KeyLab's surface and semantic parsers get first refusal on their
+/// the text surface's surface and semantic parsers get first refusal on their
 /// port, and a channel message goes to the audio thread as a packet --
 /// with `wide` when the transport had more than a byte to give. `midir`
 /// calls this with bytes and no width; the packet transport with each
@@ -4436,7 +4462,7 @@ fn deliver_midi_message(
     message: &[u8],
     wide: Option<u32>,
     timestamp: Option<u64>,
-    keylab: bool,
+    surface_input: bool,
     source: MidiSourceKey,
     sender: &SyncSender<MidiPacket>,
     telemetry: &AudioTelemetry,
@@ -4463,17 +4489,17 @@ fn deliver_midi_message(
             observed_at: Instant::now(),
         });
     }
-    if keylab && let Some(event) = keylab_protocol::parse_input(message) {
+    if surface_input && let Some(event) = compatibility::parse_input(message) {
         let event = match event {
-            keylab_protocol::ControllerEvent::Surface { input, phase } => {
+            compatibility::ControllerEvent::Surface { input, phase } => {
                 DesktopControllerEvent::Surface { input, phase }
             }
         };
         let _ = controller_sender.try_send(event);
         return;
     }
-    if keylab
-        && let Some(input) = keylab_controller::package_profile()
+    if surface_input
+        && let Some(input) = compatibility::package_profile()
             .semantic_profile
             .as_ref()
             .and_then(|profile| rackforge_parameter_input(profile, message))
@@ -4481,8 +4507,8 @@ fn deliver_midi_message(
         let _ = controller_sender.try_send(DesktopControllerEvent::RackForgeParameter(input));
         return;
     }
-    if keylab
-        && let Some(input) = keylab_controller::package_profile()
+    if surface_input
+        && let Some(input) = compatibility::package_profile()
             .semantic_profile
             .as_ref()
             .and_then(|profile| semantic_control_input(profile, message))
@@ -4496,6 +4522,7 @@ fn deliver_midi_message(
     data[..message.len()].copy_from_slice(message);
     if sender
         .try_send(MidiPacket {
+            link_only: false,
             received_at: performance_counter(),
             source,
             length: message.len() as u8,
@@ -4562,7 +4589,7 @@ fn connect_midi_input(
         .into_iter()
         .find(|port| midi.port_name(port).as_deref() == Ok(name))
         .with_context(|| format!("Windows MIDI input {name:?} disappeared before connection"))?;
-    let keylab = keylab_controller::is_keylab_endpoint(name);
+    let surface_input = compatibility::is_surface_endpoint(name);
     let source = stable_midi_source_key(name);
     let mut arrival = MidiArrivalClock::default();
     // Taken just before the port starts, so arrivals and the driver's
@@ -4579,7 +4606,7 @@ fn connect_midi_input(
                 message,
                 None,
                 None,
-                keylab,
+                surface_input,
                 source,
                 &sender,
                 &telemetry,
@@ -4855,86 +4882,8 @@ impl MidiLateLog {
     }
 }
 
-struct KeyLabDisplay {
-    connection: MidiOutputConnection,
-    switched_to_daw: bool,
-    connected: bool,
-    failed: bool,
-}
-
-impl KeyLabDisplay {
-    fn open(port_name: &str) -> Result<Self> {
-        let midi = MidiOutput::new("rackforge-desktop-keylab")
-            .context("opening the Arturia display MIDI client")?;
-        let port = midi
-            .ports()
-            .into_iter()
-            .find(|port| midi.port_name(port).as_deref() == Ok(port_name))
-            .with_context(|| format!("Arturia display output {port_name:?} disappeared"))?;
-        let connection = midi
-            .connect(&port, "rackforge-desktop-keylab-display")
-            .map_err(|error| {
-                anyhow::anyhow!("connecting Arturia display {port_name:?}: {error}")
-            })?;
-        let mut display = Self {
-            connection,
-            switched_to_daw: false,
-            connected: false,
-            failed: false,
-        };
-        display.switched_to_daw = true;
-        display.connected = true;
-        let acquire = keylab_protocol::acquire_messages().map_err(anyhow::Error::msg)?;
-        if let Err(error) = display.send_messages(acquire) {
-            display.restore_best_effort();
-            return Err(error);
-        }
-        println!("DESKTOP_KEYLAB_LITTLE_ACQUIRED name={port_name:?}");
-        Ok(display)
-    }
-
-    fn send(&mut self, message: &[u8]) -> Result<()> {
-        self.connection
-            .send(message)
-            .map_err(|error| anyhow::anyhow!("sending Arturia SysEx: {error}"))
-    }
-
-    fn send_messages(
-        &mut self,
-        messages: impl IntoIterator<Item = keylab_protocol::OutboundMessage>,
-    ) -> Result<()> {
-        for message in messages {
-            self.send(&message.bytes)?;
-            if message.settle_after_ms != 0 {
-                thread::sleep(Duration::from_millis(u64::from(message.settle_after_ms)));
-            }
-        }
-        Ok(())
-    }
-
-    fn render(&mut self, update: &ScreenUpdate) -> Result<()> {
-        let messages =
-            keylab_protocol::render_update_messages(update).map_err(anyhow::Error::msg)?;
-        if let Err(error) = self.send_messages(messages) {
-            self.failed = true;
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn restore_best_effort(&mut self) {
-        if self.connected || self.switched_to_daw {
-            if let Ok(messages) = keylab_protocol::restore_messages() {
-                let _ = self.send_messages(messages);
-            }
-            self.connected = false;
-            self.switched_to_daw = false;
-        }
-    }
-}
-
-fn reconcile_keylab_display(
-    display: &mut Option<KeyLabDisplay>,
+fn reconcile_text_display(
+    display: &mut Option<TextDisplay>,
     display_mailbox: &ScreenMailbox,
 ) -> bool {
     if display.is_some() {
@@ -4949,11 +4898,11 @@ fn reconcile_keylab_display(
     };
     let Some(name) = outputs
         .iter()
-        .find(|name| keylab_controller::little_driver(name).is_some())
+        .find(|name| compatibility::little_driver(name).is_some())
     else {
         return false;
     };
-    match KeyLabDisplay::open(name) {
+    match TextDisplay::open(name) {
         Ok(mut opened) => {
             // The hardware may have been unplugged or switched back to its
             // factory preset. Never trust an earlier delivery marker after
@@ -4962,7 +4911,7 @@ fn reconcile_keylab_display(
             if let Some(update) = display_mailbox.take()
                 && let Err(error) = opened.render(&update)
             {
-                eprintln!("DESKTOP_KEYLAB_INITIAL_RENDER_FAILED error={error:#}");
+                eprintln!("DESKTOP_LITTLE_INITIAL_RENDER_FAILED error={error:#}");
                 display_mailbox.invalidate_delivery();
                 opened.restore_best_effort();
                 return false;
@@ -4971,13 +4920,13 @@ fn reconcile_keylab_display(
             true
         }
         Err(error) => {
-            eprintln!("DESKTOP_KEYLAB_ACQUIRE_FAILED name={name:?} error={error:#}");
+            eprintln!("DESKTOP_LITTLE_ACQUIRE_FAILED name={name:?} error={error:#}");
             false
         }
     }
 }
 
-fn reconnect_keylab_inputs(
+fn reconnect_surface_inputs(
     selected: &BTreeSet<String>,
     connections: &mut BTreeMap<String, MidiInputConnection<()>>,
     ump: &mut UmpInputs,
@@ -4987,7 +4936,7 @@ fn reconnect_keylab_inputs(
 ) {
     let names = connections
         .keys()
-        .filter(|name| keylab_controller::is_keylab_endpoint(name))
+        .filter(|name| compatibility::is_surface_endpoint(name))
         .cloned()
         .collect::<Vec<_>>();
     for name in names {
@@ -5003,9 +4952,9 @@ fn reconnect_keylab_inputs(
         controller_sender,
         false,
     ) {
-        eprintln!("DESKTOP_KEYLAB_INPUT_REOPEN_FAILED error={error:#}");
+        eprintln!("DESKTOP_LITTLE_INPUT_REOPEN_FAILED error={error:#}");
     } else {
-        println!("DESKTOP_KEYLAB_INPUTS_REOPENED");
+        println!("DESKTOP_LITTLE_INPUTS_REOPENED");
     }
 }
 
@@ -5016,7 +4965,7 @@ fn discover_midi_outputs() -> Result<Vec<String>> {
         .ports()
         .iter()
         .filter_map(|port| discovery.port_name(port).ok())
-        .filter(|name| !keylab_controller::reserves_midi_port(name))
+        .filter(|name| !super::small_controls::ports::reserved(name))
         .collect::<Vec<_>>();
     names.sort();
     names.dedup();
@@ -5126,6 +5075,7 @@ fn release_held_notes(sender: &SyncSender<MidiPacket>, telemetry: &AudioTelemetr
     for packet in packets {
         if sender
             .send(MidiPacket {
+                link_only: false,
                 received_at: 0,
                 source: VIRTUAL_MIDI_SOURCE_KEY,
                 length: packet.length,
@@ -5257,6 +5207,7 @@ mod tests {
 
     fn packet(status: u8, data: [u8; 3], wide: Option<u32>) -> super::MidiPacket {
         super::MidiPacket {
+            link_only: false,
             received_at: 0,
             source: rackforge_midi_api::MidiSourceKey::new(7),
             length: 3,

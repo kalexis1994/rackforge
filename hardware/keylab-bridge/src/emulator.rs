@@ -20,18 +20,18 @@ const CONTROL_COUNT: usize = 21;
 const PAGE: usize = 128;
 const MAX_EVENTS: usize = 32;
 
-pub(super) struct Terminal {
+pub struct Terminal {
     stream: TcpStream,
     sequence: u32,
     previous: Option<RetainedSurface>,
     lights: [u8; 12],
-    pub(super) viewport: Viewport,
-    pub(super) fps: u8,
-    pub(super) controls: bool,
+    pub viewport: Viewport,
+    pub fps: u8,
+    pub controls: bool,
 }
 
 impl Terminal {
-    pub(super) async fn acquire(mut stream: TcpStream) -> Result<Self> {
+    pub async fn acquire(mut stream: TcpStream) -> Result<Self> {
         stream.set_nodelay(true)?;
         let caps = request(&mut stream, HELLO, &[], CAPABILITIES).await?;
         ensure!(
@@ -51,16 +51,19 @@ impl Terminal {
         })
     }
 
-    #[cfg(desktop_host)]
-    pub(super) async fn read_controls(&mut self) -> Result<Vec<[u8; 3]>> {
+    pub fn profile(&self) -> rackforge_controller_api::ControllerProfile {
+        crate::controller::package_profile().clone()
+    }
+
+    pub async fn read_controls(&mut self) -> Result<Vec<[u8; 3]>> {
         ensure!(self.controls, "Bridge does not support auxiliary controls");
         let changes = request(&mut self.stream, READ_CONTROLS, &[], CONTROL_CHANGES).await?;
-        keylab_essential_mk3::decode_changes(&changes)
+        crate::decode_changes(&changes)
     }
 
     /// Only one outstanding frame. Any failure drops this session and its
     /// delta base. Reconnection always starts with all eight pages.
-    pub(super) async fn sync(&mut self, screen: SmallScreen) -> Result<Vec<Input>> {
+    pub async fn sync(&mut self, screen: SmallScreen) -> Result<Vec<Input>> {
         ensure!(screen.viewport == self.viewport, "Incorrect LCD geometry");
         let lights = screen
             .keys

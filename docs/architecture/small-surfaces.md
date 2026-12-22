@@ -40,7 +40,7 @@ destinations closes the previous session and starts a full redraw.
 | Press the fourth key | Go back, clear live peaks or undo an edit |
 | Hold the fourth key | Return to the active mode through the host |
 
-## Controller API 1.2
+## Controller API 1.3
 
 The local UI discovers enabled, executable drivers from
 /api/v1/small/destinations. The same-origin WebSocket /api/v1/small/controller
@@ -84,26 +84,51 @@ driver repository to verify the snapshot before updating it.
 
 ### Connecting plugin parameters
 
-Choose **Session** and enable **SMALL output**. Desktop automatically uses
-the installed `org.rackforge.arturia-keylab-essential-mk3` controller map
-for each instrument or Rack slot. The first eight knob and fader positions
-use CC 96–103 and 105–112. The package reserves the ninth pair for master
-pan and level unless reassigned. The controller gallery stays isolated.
+Choose **Session** and enable **SMALL output**. The driver identifies its
+controller package and returns normalized MIDI changes. Desktop resolves
+the map by package ID for each instrument and Rack slot. Two controllers
+can use the same CC with different meanings. Their source IDs isolate
+MIDI Learn, parameter pickup and modifier state.
 
-The stable controller source `rackforge.small.keylab` is separate from the
-physical MIDI port. Desktop projects the 61's existing main-port session
-links onto that source in memory, then fills remaining assignments from
-the controller map and finally the package's semantic roles. Turns use
-two's complement only on the SMALL link. This leaves the official program's
-absolute readings and the stored map intact. MIDI Learn is optional for
-new assignments. A navigation burst reaches Desktop in one call and only
-the final screen is sent back to the panel.
+With `parameter_controls = true`, a driver can use ordinary absolute CCs
+and pitch bend without any further configuration. The default source ID
+is `rackforge.small.<package-id>`. API 1.3 adds an optional mapping table
+to adapt an existing MIDI program. A controller with three relative knobs
+and one renumbered fader might include this table after its SMALL display.
 
-The Rust adapter polls a negotiated control extension after each successful
-display exchange. One batch holds up to 21 unique controls. Only their
-validated addresses and values feed MIDI Learn and the parameter links.
-The dedicated source is excluded from raw recording and instrument MIDI.
-The Components gallery never requests auxiliary controls.
+```toml
+[surfaces.display.mapping]
+source_name = "Studio Surface"
+inherit_controller_links = true
+stock_ports = ["Studio Keyboard MIDI"]
+relative = [{ controllers = [20, 21, 22], encoding = "binary_offset" }]
+legacy_cc = [{ from = 7, to = 23 }]
+```
+
+A stable `source_id` in the `rackforge.small.` namespace can preserve an
+older identity. Use `legacy_cc` only for saved links from a previous SMALL
+program. Every old number must be retired. The driver emits current CCs.
+The host rejects conflicting migrations and overlapping encoding groups.
+
+Bindings are resolved in this order for each layer.
+
+1. Session links learned directly on this SMALL source.
+2. Session links inherited from the package semantic source when enabled,
+   or from the exact stock MIDI port names declared in the table.
+3. The player's controller map for the plugin.
+4. The controller's semantic defaults.
+
+Projection and relative encoding are applied in memory. The stored map
+and the stock MIDI program remain unchanged. Personal assignments also
+take precedence over master level and pan. Parameter messages stay out
+of recording and musical MIDI even when unmapped. The gallery never polls
+these controls. Detaching the driver releases its active bindings.
+
+The Arturia package retains `rackforge.small.keylab` for existing sessions.
+Its SMALL program uses CC 96–104 for relative knobs and 105–113 for faders.
+Its dedicated port, stock port aliases and legacy CC translations live
+in the package. The old TCP emulator and stock LITTLE fallback are supplied
+by the driver's optional `desktop-compat` feature.
 
 ## Components
 

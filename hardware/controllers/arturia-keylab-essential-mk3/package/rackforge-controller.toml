@@ -3,8 +3,8 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.7.0"
-controller_api = "^1.2"
+version = "0.8.0"
+controller_api = "^1.3"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
 source_id = "controller.arturia.keylab-essential-mk3.midi"
@@ -560,6 +560,39 @@ partial_updates = true
 rgb_lights = 36
 parameter_controls = true
 dedicated_midi_port = "RackForge SMALL MIDI"
+
+[surfaces.display.mapping]
+source_id = "rackforge.small.keylab"
+source_name = "KeyLab SMALL"
+inherit_controller_links = true
+stock_ports = [
+  "KL Essential 61 mk3 MIDI", "KeyLab Essential 61 mk3 MIDI",
+  "KL Essential 61 mk3", "KeyLab Essential 61 mk3",
+  "Arturia KeyLab Essential 61 mk3", "Arturia KeyLab Essential 61 mk3 MIDI",
+  "KeyLab Essential 61 mk3:KL Essential 61 mk3 MIDI",
+  "KeyLab Essential 61 mk3:KeyLab Essential 61 mk3 MIDI",
+]
+relative = [{ controllers = [96,97,98,99,100,101,102,103,104], encoding = "twos_complement" }]
+legacy_cc = [
+  { from = 73, to = 105 },
+  { from = 75, to = 106 },
+  { from = 79, to = 107 },
+  { from = 72, to = 108 },
+  { from = 80, to = 109 },
+  { from = 81, to = 110 },
+  { from = 82, to = 111 },
+  { from = 83, to = 112 },
+  { from = 85, to = 113 },
+  { from = 74, to = 96 },
+  { from = 71, to = 97 },
+  { from = 76, to = 98 },
+  { from = 77, to = 99 },
+  { from = 93, to = 100 },
+  { from = 18, to = 101 },
+  { from = 19, to = 102 },
+  { from = 16, to = 103 },
+  { from = 17, to = 104 },
+]
 
 [surfaces.gestures]
 soft_key_long_press = true

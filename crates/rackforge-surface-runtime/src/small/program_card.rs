@@ -1,10 +1,40 @@
+use super::plugin_interface::ProgramAddress;
 use super::{
     Body, PlaySymbol, PluginInterface, SmallScreen, SoftKey, Viewport, keys::ListNavigation,
 };
 use crate::{Menu, PlaySound};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProgramMemory {
+    pub address: ProgramAddress,
+    pub bank: String,
+}
+
+impl Menu {
+    pub(super) fn program_bank_label<'a>(&self, bank: &'a str) -> &'a str {
+        bank.strip_prefix(&self.active_plugin_short_name)
+            .and_then(|name| name.strip_prefix(' '))
+            .filter(|label| {
+                !label.is_empty() && !self.plugin_sounds.iter().any(|s| s.bank == *label)
+            })
+            .unwrap_or(bank)
+    }
+
+    pub(super) fn program_memory(
+        &self,
+        ui: &PluginInterface,
+        sound: &PlaySound,
+    ) -> Option<ProgramMemory> {
+        Some(ProgramMemory {
+            address: ui.program_address(&sound.id)?,
+            bank: crate::clean_surface_text(self.program_bank_label(&sound.bank), ""),
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProgramCard {
+    pub(crate) memory: Option<ProgramMemory>,
     pub name: String,
     pub symbol: PlaySymbol,
     pub active: bool,
@@ -35,6 +65,7 @@ impl Menu {
         let sound = sounds.get(selected)?;
         let total = sounds.len();
         let card = ProgramCard {
+            memory: self.program_memory(ui, sound),
             name: sound.display_name.clone(),
             symbol: ui.program_symbol(&sound.id),
             active: self.plugin_active_preset_id.is_none()

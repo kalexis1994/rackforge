@@ -1,10 +1,15 @@
 //! The browser and the dashboard share the same title and instrument portrait.
 use super::{Area, Canvas, Role, font, stage::compact};
+use crate::small::program_card::ProgramMemory;
 use crate::small::{PlaySymbol, PluginHome, ProgramCard};
 
 impl Canvas {
     pub(super) fn program_card(&mut self, card: &ProgramCard) {
-        let count = format!("{}/{}", card.selected + 1, card.total);
+        let count = if self.context_width < 36 {
+            (card.selected + 1).to_string()
+        } else {
+            format!("{}/{}", card.selected + 1, card.total)
+        };
         let label = match (card.active, self.context_width >= 60) {
             (true, true) => "Playing",
             (true, false) => "On",
@@ -12,7 +17,12 @@ impl Canvas {
             (false, false) => "Pgm",
         };
         self.header(label, &count);
-        self.program_portrait(&card.name, &card.symbol, self.grid.body);
+        self.program_portrait(
+            &card.name,
+            &card.symbol,
+            self.grid.body,
+            card.memory.as_ref(),
+        );
     }
 
     pub(super) fn program_home(&mut self, title: &str, home: &PluginHome) {
@@ -25,16 +35,30 @@ impl Canvas {
         };
         self.header(
             title,
-            &format!("{}/{}", home.selected + 1, home.tiles.len()),
+            &if self.context_width < 36 {
+                String::new()
+            } else {
+                format!("{}/{}", home.selected + 1, home.tiles.len())
+            },
         );
         let indicators = &home.tiles[1..];
         if indicators.is_empty() || height < 32 || width < 98 {
-            self.program_portrait(&home.tiles[0].value, &home.symbol, height);
+            self.program_portrait(
+                &home.tiles[0].value,
+                &home.symbol,
+                height,
+                home.memory.as_ref(),
+            );
             return;
         }
         let scale = (height / 42).min(width / 116).clamp(1, 3);
-        let band = 10 * scale + 1;
-        self.program_portrait(&home.tiles[0].value, &home.symbol, height - band);
+        let band = 10 * scale + usize::from(home.memory.is_none());
+        self.program_portrait(
+            &home.tiles[0].value,
+            &home.symbol,
+            height - band,
+            home.memory.as_ref(),
+        );
         let top = self.grid.top + height - band;
         let span = width / indicators.len();
         for (index, tile) in indicators.iter().enumerate() {
@@ -55,7 +79,13 @@ impl Canvas {
         }
     }
 
-    fn program_portrait(&mut self, title: &str, symbol: &PlaySymbol, height: usize) {
+    fn program_portrait(
+        &mut self,
+        title: &str,
+        symbol: &PlaySymbol,
+        height: usize,
+        memory: Option<&ProgramMemory>,
+    ) {
         let width = self.grid.width;
         let top = self.grid.top;
         let mut side = (height - 1).min(width / 3);
@@ -79,6 +109,30 @@ impl Canvas {
             Role::Value,
         );
         let available = x - 2 * margin;
+        if let Some(memory) = memory {
+            self.program_memory(
+                memory,
+                title,
+                Area {
+                    x: margin,
+                    y: top,
+                    width: available,
+                    height,
+                },
+            );
+            return;
+        }
+        self.program_title(title, margin, top, available, height);
+    }
+
+    pub(super) fn program_title(
+        &mut self,
+        title: &str,
+        margin: usize,
+        top: usize,
+        available: usize,
+        height: usize,
+    ) {
         let split = title
             .match_indices(' ')
             .min_by_key(|(at, _)| at.abs_diff(title.len() / 2));
@@ -114,7 +168,14 @@ impl Canvas {
         }
     }
 
-    fn program_line(&mut self, mut x: usize, y: usize, width: usize, text: &str, scale: usize) {
+    pub(super) fn program_line(
+        &mut self,
+        mut x: usize,
+        y: usize,
+        width: usize,
+        text: &str,
+        scale: usize,
+    ) {
         if title_width(text, scale) > width {
             self.condensed_text(x, y + 1, &compact(text, width));
             return;
@@ -127,7 +188,7 @@ impl Canvas {
     }
 }
 
-fn title_scale(text: &str, width: usize, limit: usize) -> usize {
+pub(super) fn title_scale(text: &str, width: usize, limit: usize) -> usize {
     (2..=limit.min(6))
         .rev()
         .find(|&s| title_width(text, s) <= width)

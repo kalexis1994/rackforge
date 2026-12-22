@@ -4,6 +4,7 @@ use crate::small::plugin_interface::{Component, Drawbars};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginHome {
+    pub(crate) memory: Option<crate::small::program_card::ProgramMemory>,
     pub(crate) selected: usize,
     pub(crate) symbol: PlaySymbol,
     pub(crate) tiles: Vec<Tile>,
@@ -46,6 +47,7 @@ impl PluginHome {
 impl Menu {
     pub(super) fn plugin_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
         let mut symbol = ui.symbol.clone();
+        let mut memory = None;
         let mut tiles = Vec::with_capacity(ui.home.len());
         for component in &ui.home {
             let tile = match component {
@@ -59,6 +61,9 @@ impl Menu {
                     });
                     if let Some(sound) = current {
                         symbol = ui.program_symbol(&sound.id);
+                        if self.plugin_active_preset_id.is_none() {
+                            memory = self.program_memory(ui, sound);
+                        }
                     }
                     let preset = self
                         .plugin_presets
@@ -129,6 +134,7 @@ impl Menu {
             return None;
         }
         Some(PluginHome {
+            memory,
             selected: self.small_plugin.home_index.min(tiles.len() - 1),
             symbol,
             tiles,

@@ -115,6 +115,13 @@ symbol. The host supplies names, order, selection and confirmation. Up,
 Down and the encoder browse without loading. Confirm loads the selected
 program. Omit `programs` for the standard list. Presets remain separate.
 
+An item may add an `address` for instruments with a two-digit program
+display. Use two ASCII digits with an optional point following either
+digit (`"11"`, `"1.1"`, `"11."`). The dashboard and program card show the
+address with the host bank name when space permits. An identical numeric
+prefix such as `1-1 ` is omitted from the drawn title. The stored name and
+program ID stay intact. Opening the current bank focuses its active sound.
+
 ## Rendering
 
 The plugin ID must match its manifest. Page and parameter IDs refer to

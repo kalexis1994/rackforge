@@ -17,6 +17,7 @@ mod play;
 mod plugin_home;
 mod portrait;
 mod program_card;
+mod program_memory;
 mod stage;
 mod symbol;
 mod widgets;

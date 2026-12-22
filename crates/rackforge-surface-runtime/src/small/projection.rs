@@ -159,9 +159,20 @@ impl Menu {
             ),
             Page::PluginPrograms => {
                 let banks = self.plugin_banks();
+                let cards = self.plugin_play_context == crate::PluginPlayContext::Standalone
+                    && self
+                        .active_plugin_instance_id
+                        .as_deref()
+                        .and_then(lookup)
+                        .is_some_and(super::PluginInterface::has_program_cards);
                 viewport.list("BANKS", self.plugin_program_bank_index, banks.len(), |i| {
                     let bank = banks[i];
-                    Row::new(if bank.is_empty() { "PROGRAMS" } else { bank }).value(
+                    let title = if cards {
+                        self.program_bank_label(bank)
+                    } else {
+                        bank
+                    };
+                    Row::new(if title.is_empty() { "PROGRAMS" } else { title }).value(
                         self.plugin_sounds
                             .iter()
                             .filter(|sound| sound.bank == bank)

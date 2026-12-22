@@ -58,6 +58,23 @@ impl Menu {
             self.page = Page::PluginLibrary;
             return;
         }
+        if self.page == Page::PluginPrograms && action == Action::Select {
+            self.apply_input(input);
+            if self.page == Page::PluginPlay
+                && self.plugin_active_preset_id.is_none()
+                && self
+                    .active_plugin_instance_id
+                    .as_deref()
+                    .and_then(lookup)
+                    .is_some_and(PluginInterface::has_program_cards)
+                && let Some(index) = self.filtered_sounds().iter().position(|sound| {
+                    Some(sound.id.as_str()) == self.plugin_active_sound_id.as_deref()
+                })
+            {
+                self.plugin_play_index = index;
+            }
+            return;
+        }
         if self.page != Page::PluginLibrary {
             return self.apply_input(input);
         }

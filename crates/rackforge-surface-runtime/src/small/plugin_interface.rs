@@ -10,6 +10,7 @@ mod navigation;
 mod programs;
 pub(super) use drawbars::{Cap, DrawbarDirection, Drawbars};
 pub(super) use navigation::{Component, MenuItem};
+pub(super) use programs::ProgramAddress;
 
 #[cfg(test)]
 mod tests;

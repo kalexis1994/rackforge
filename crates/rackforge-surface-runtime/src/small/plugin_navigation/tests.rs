@@ -181,6 +181,51 @@ fn program_browser_keeps_the_active_sound_until_confirmation() {
 }
 
 #[test]
+fn program_addresses_keep_the_bank_marker_and_the_catalog_selection() {
+    let numbered = |address: &str| {
+        PROGRAMS.replace(
+            r#""program":"init""#,
+            &format!(r#""program":"init","address":"{address}""#),
+        )
+    };
+    for invalid in ["1", ".12", "2..3", "45.6", "1.2.", "U1", "٣"] {
+        assert!(parse(&numbered(invalid)).is_err());
+    }
+    let mut pictures = Vec::new();
+    for address in ["11", "1.1", "11."] {
+        let ui = parse(&numbered(address)).unwrap();
+        let mut menu = instrument();
+        menu.set_play_sounds(
+            vec![
+                PlaySound::new("first", "1-1 Flute", "First", ""),
+                PlaySound::new("other", "1-2 Organ", "First", ""),
+                PlaySound::new("previous", "1-8 Strings", "Second", ""),
+                PlaySound::new("init", "1-1 Brass", "Second", ""),
+            ],
+            Some("init"),
+        );
+        let home = enter(&mut menu, &ui, &[EncoderPress]);
+        assert!(home.description().contains("1-1 Brass"));
+        pictures.push(home.artwork().encode(PixelFormat::MonoPages));
+        let banks = enter(&mut menu, &ui, &[EncoderPress]);
+        assert!(banks.description().contains("Second"));
+        let playing = enter(&mut menu, &ui, &[EncoderPress]);
+        assert!(
+            matches!(&playing.body,Body::Program(c) if c.active && c.selected==1 && c.name=="1-1 Brass")
+        );
+        let other = enter(&mut menu, &ui, &[Button4, Button2, Button1]);
+        assert!(
+            matches!(&other.body,Body::Program(c) if !c.active && c.selected==0 && c.memory.is_none())
+        );
+        assert_eq!(menu.take_command(), None);
+    }
+    assert_ne!(pictures[0], pictures[1]);
+    assert_ne!(pictures[1], pictures[2]);
+    assert_ne!(pictures[0], pictures[2]);
+    check_plugin_views(&numbered("5.8"), &[Button1, EncoderPress, Button4, Button3]);
+}
+
+#[test]
 fn program_art_is_optional_and_cannot_replace_the_catalog() {
     let mut spec: serde_json::Value = serde_json::from_str(PROGRAMS).unwrap();
     let item = spec["programs"]["items"][0].clone();

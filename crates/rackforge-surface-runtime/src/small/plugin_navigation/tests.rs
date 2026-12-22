@@ -616,6 +616,46 @@ fn value_actions_follow_the_live_parameter_and_leave_unavailable_slots_unused() 
 }
 
 #[test]
+fn action_cycles_follow_live_enum_values_and_reject_ambiguous_steps() {
+    use rackforge_controller_api::small::{ActionColor, ActionLayout};
+    let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[
+        {"id":"mode","label":"Mode","parameter":"shape","color":"green",
+         "cycle":[{"choice":10},{"choice":20,"color":"violet"}]}
+    ]}"#;
+    let layout: ActionLayout = serde_json::from_str(
+        r#"{"guide":"bank",
+        "controls":[{"input":"pad1","label":"Pad 1"}]}"#,
+    )
+    .unwrap();
+    let ui = parse(spec).unwrap();
+    let mut menu = instrument();
+    for (current, next, color, active, label) in [
+        (10., 20., ActionColor::Green, 0, "Soft"),
+        (20., 10., ActionColor::Violet, 1, "Hard"),
+        (10., 20., ActionColor::Green, 0, "Soft"),
+    ] {
+        menu.sync_instance_parameter("one", 2, current);
+        let guide = menu.plugin_actions("one", &ui, &layout).unwrap();
+        assert_eq!(guide.edit(1).unwrap().value, next);
+        let lights = guide.lights();
+        assert_eq!(lights.colors[0], color);
+        assert_eq!(lights.active, active);
+        assert!(
+            guide
+                .screen(Viewport::KEYLAB, 1)
+                .description()
+                .contains(label)
+        );
+    }
+    let unknown = parse(&spec.replace("20,", "99,")).unwrap();
+    assert!(menu.plugin_actions("one", &unknown, &layout).is_none());
+    assert!(parse(&spec.replace("20,", "10,")).is_err());
+    assert!(parse(&spec.replace(r#""cycle":"#, r#""choice":10,"cycle":"#)).is_err());
+    assert!(parse(&spec.replace(r#""cycle":"#, r#""value":1,"cycle":"#)).is_err());
+    assert!(parse(&spec.replace(r#"{"choice":10},"#, "")).is_err());
+}
+
+#[test]
 fn instrument_actions_follow_ids_without_renumbering_missing_controls() {
     use rackforge_controller_api::small::{ActionLayout, ActionLights};
     let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[

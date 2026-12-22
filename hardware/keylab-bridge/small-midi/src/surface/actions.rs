@@ -206,6 +206,48 @@ mod tests {
     }
 
     #[test]
+    fn cycling_filter_and_voice_colors_leave_the_chorus_and_part_unchanged() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            active: 1 << 2,
+            ..Default::default()
+        };
+        lights.colors[2..4].fill(ActionColor::Violet);
+        for (filter, voices, pad_rgb, chord_rgb) in [
+            (ActionColor::Blue, ActionColor::Red, [5, 13, 63], [63, 2, 5]),
+            (ActionColor::Green, ActionColor::Green, [0, 7, 3], [0, 7, 3]),
+            (
+                ActionColor::Amber,
+                ActionColor::Violet,
+                [63, 25, 0],
+                [46, 6, 63],
+            ),
+        ] {
+            lights.colors[7] = filter;
+            lights.colors[9] = voices;
+            lights.active = (1 << 2)
+                | if filter == ActionColor::Green {
+                    0
+                } else {
+                    (1 << 7) | (1 << 9)
+                };
+            actions.present(lights);
+            let mut colors = profile.colors(0, 0);
+            actions.illuminate(&profile, &mut colors);
+            assert_eq!(colors[35], pad_rgb);
+            assert_eq!(colors[9], chord_rgb);
+            assert_eq!(colors[30..32], [[46, 6, 63], [5, 0, 7]]);
+            assert_eq!(colors[PART], [0, 9, 15]);
+            assert_eq!(colors[20..28], [INHERIT; 8]);
+        }
+    }
+
+    #[test]
     fn synth_waves_stack_and_filter_routes_keep_their_own_lamps() {
         let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
         let mut actions = Actions {

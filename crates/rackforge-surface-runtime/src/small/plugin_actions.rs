@@ -17,6 +17,50 @@ pub(super) struct ActionSpec {
     alternate: Option<u32>,
     /// An absolute target in the parameter's native units.
     value: Option<f64>,
+    cycle: Option<Vec<CycleStep>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CycleStep {
+    choice: u32,
+    color: Option<ActionColor>,
+}
+
+impl ActionSpec {
+    fn valid_cycle(&self) -> bool {
+        let Some(steps) = &self.cycle else {
+            return true;
+        };
+        let mut seen = BTreeSet::new();
+        self.choice.is_none()
+            && self.alternate.is_none()
+            && self.value.is_none()
+            && (2..=32).contains(&steps.len())
+            && steps.iter().all(|step| seen.insert(step.choice))
+    }
+
+    /// Resolve against the confirmed value so a program change or another
+    /// controller can move the cycle without a local cursor getting stale.
+    fn cycle_target(&self, kind: &ParameterKind, current: f64) -> Option<(bool, f64, ActionColor)> {
+        let ParameterKind::Enum { choices, default } = kind else {
+            return None;
+        };
+        let steps = self.cycle.as_ref()?;
+        if steps
+            .iter()
+            .any(|step| !choices.iter().any(|c| c.value == step.choice))
+        {
+            return None;
+        }
+        let index = steps.iter().position(|s| f64::from(s.choice) == current)?;
+        let next = &steps[(index + 1) % steps.len()];
+        Some((
+            steps[index].choice != *default,
+            f64::from(next.choice),
+            steps[index].color.unwrap_or(self.color),
+        ))
+    }
 }
 
 pub(super) fn validate(actions: &[ActionSpec]) -> Result<(), String> {
@@ -28,6 +72,7 @@ pub(super) fn validate(actions: &[ActionSpec]) -> Result<(), String> {
                 .any(|v| v.trim().is_empty() || v.len() > 96 || v.chars().any(char::is_control))
                 || a.label.len() > 32
                 || !ids.insert(&a.id)
+                || !a.valid_cycle()
                 || a.value
                     .is_some_and(|v| !v.is_finite() || a.choice.is_some())
                 || a.alternate.is_some() && (a.choice.is_none() || a.choice == a.alternate)
@@ -89,10 +134,13 @@ impl Menu {
                     .iter()
                     .find(|p| p.id == spec.parameter && !p.flags.read_only)?;
                 let current = *self.plugin_parameter_values.get(&p.index)?;
-                let (active, value) = match (&p.kind, spec.choice, spec.value) {
-                    (ParameterKind::Boolean { .. }, None, None) => {
-                        (current >= 0.5, if current >= 0.5 { 0.0 } else { 1.0 })
-                    }
+                let (active, value, color) = match (&p.kind, spec.choice, spec.value) {
+                    _ if spec.cycle.is_some() => spec.cycle_target(&p.kind, current)?,
+                    (ParameterKind::Boolean { .. }, None, None) => (
+                        current >= 0.5,
+                        if current >= 0.5 { 0.0 } else { 1.0 },
+                        spec.color,
+                    ),
                     (
                         ParameterKind::Float {
                             minimum,
@@ -104,7 +152,7 @@ impl Menu {
                         Some(target),
                     ) if (*minimum..=*maximum).contains(&target) => {
                         // A plugin may round the requested value to its own step.
-                        ((current - target).abs() <= step * 0.5, target)
+                        ((current - target).abs() <= step * 0.5, target, spec.color)
                     }
                     (ParameterKind::Enum { choices, .. }, Some(choice), None) => {
                         let valid = |v| choices.iter().any(|c| c.value == v);
@@ -119,6 +167,7 @@ impl Menu {
                             } else {
                                 choice
                             }),
+                            spec.color,
                         )
                     }
                     _ => return None,
@@ -128,7 +177,7 @@ impl Menu {
                     control: control.label.clone(),
                     action: spec.label.clone(),
                     active,
-                    color: spec.color,
+                    color,
                     state: match &p.kind {
                         ParameterKind::Float { .. } => {
                             let mut target =
@@ -138,11 +187,15 @@ impl Menu {
                             }
                             target
                         }
-                        ParameterKind::Enum { choices, .. } if spec.alternate.is_some() => choices
-                            .iter()
-                            .find(|c| f64::from(c.value) == current)?
-                            .name
-                            .clone(),
+                        ParameterKind::Enum { choices, .. }
+                            if spec.alternate.is_some() || spec.cycle.is_some() =>
+                        {
+                            choices
+                                .iter()
+                                .find(|c| f64::from(c.value) == current)?
+                                .name
+                                .clone()
+                        }
                         ParameterKind::Enum { .. } => if active { "SET" } else { "" }.into(),
                         _ => if active { "ON" } else { "OFF" }.into(),
                     },

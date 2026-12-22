@@ -1,4 +1,4 @@
-//! Package defaults only fill vacant Fn slots, preserving the player's map.
+//! Package defaults fill vacant slots while preserving the player's map.
 use super::*;
 use crate::parameter_link::CompiledModifier;
 use rackforge_midi_api::{
@@ -34,18 +34,35 @@ impl SurfaceBindings<'_> {
         if self.map.is_some_and(|map| map.modifier.is_some()) {
             return;
         }
-        for (&controller, id) in layer.controls.iter().zip(ids) {
+        let alternate = layer
+            .controls
+            .iter()
+            .zip(ids)
+            .map(|(&cc, id)| (MapLayer::Fn, cc, id));
+        let base = layer
+            .base_fallbacks
+            .get(plugin_id)
+            .into_iter()
+            .flatten()
+            .map(|entry| (MapLayer::Base, entry.controller, &entry.parameter));
+        for (target_layer, controller, id) in alternate.chain(base) {
             let message = ParameterLinkMessage::ControlChange { controller };
             let Some(parameter) = schema.parameters.iter().find(|p| p.id == *id) else {
                 continue;
             };
             if overrides.iter().any(|l| {
-                l.layer == MapLayer::Fn
+                l.layer == target_layer
                     && (l.message == message || l.parameter_index == parameter.index)
             }) {
                 continue;
             }
-            let Ok(id) = ParameterLinkId::new(format!("small.fn.{controller}.{}", parameter.index))
+            let prefix = if target_layer == MapLayer::Fn {
+                "fn"
+            } else {
+                "base"
+            };
+            let Ok(id) =
+                ParameterLinkId::new(format!("small.{prefix}.{controller}.{}", parameter.index))
             else {
                 continue;
             };
@@ -63,7 +80,7 @@ impl SurfaceBindings<'_> {
                 transform: Default::default(),
                 pass_through: Default::default(),
                 mode: Default::default(),
-                layer: MapLayer::Fn,
+                layer: target_layer,
             };
             if let Ok(link) = CompiledParameterLink::new(link, self.surface.key, schema) {
                 compiled.push(link);

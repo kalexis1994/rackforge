@@ -1,6 +1,8 @@
 //! The host renders SMALL. A controller owns physical transfer, input and feedback.
 mod actions;
-pub use actions::{ActionColor, ActionControl, ActionLayout, ActionLights, ControlLayer};
+pub use actions::{
+    ActionColor, ActionControl, ActionLayout, ActionLights, BaseFallback, ControlLayer,
+};
 mod mapping;
 mod performance;
 pub use mapping::{MappingPolicy, NumberChange, RelativeControls};

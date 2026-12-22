@@ -135,6 +135,14 @@ impl ActionLights {
     }
 }
 
+/// A possible destination for an otherwise unassigned base control.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BaseFallback {
+    pub controller: u8,
+    pub parameter: String,
+}
+
 /// A physical latch publishes a dedicated CC with its absolute state.
 /// Targets are public parameter IDs, indexed in the order of the source CCs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -143,6 +151,8 @@ pub struct ControlLayer {
     pub switch_cc: u8,
     pub controls: Vec<u8>,
     pub plugins: BTreeMap<String, Vec<String>>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub base_fallbacks: BTreeMap<String, Vec<BaseFallback>>,
 }
 impl ControlLayer {
     pub fn validate(&self) -> Result<(), String> {
@@ -165,6 +175,22 @@ impl ControlLayer {
                 })
             {
                 return Err("Invalid layer parameter assignments".into());
+            }
+        }
+        for (id, entries) in &self.base_fallbacks {
+            let mut controllers = BTreeSet::new();
+            let mut targets = BTreeSet::new();
+            if !self.plugins.contains_key(id)
+                || entries.iter().any(|entry| {
+                    !self.controls.contains(&entry.controller)
+                        || !controllers.insert(entry.controller)
+                        || entry.parameter.trim().is_empty()
+                        || entry.parameter.len() > 128
+                        || entry.parameter.chars().any(char::is_control)
+                        || !targets.insert(&entry.parameter)
+                })
+            {
+                return Err("Invalid base layer fallback".into());
             }
         }
         Ok(())

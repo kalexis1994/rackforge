@@ -90,7 +90,6 @@ impl<'a> SurfaceBindings<'a> {
             overrides.extend(mapped.links.iter().map(|link| link.link.clone()));
             compiled.extend(mapped.links);
         }
-        self.append_layer(&mut compiled, &overrides, plugin_id, instance_id, schema);
         let package = &self.surface.package;
         if let Some(profile) = &package.semantic_profile {
             match compile_semantic_parameter_links(SemanticParameterLinkContext {
@@ -103,12 +102,17 @@ impl<'a> SurfaceBindings<'a> {
                 source_key: self.surface.key,
                 explicit_links: &overrides,
             }) {
-                Ok(links) => compiled.extend(links),
+                Ok(links) => {
+                    overrides.extend(links.iter().map(|link| link.link.clone()));
+                    compiled.extend(links);
+                }
                 Err(error) => {
                     eprintln!("SMALL_PROFILE_PENDING plugin={plugin_id} reason={error:#}")
                 }
             }
         }
+
+        self.append_layer(&mut compiled, &overrides, plugin_id, instance_id, schema);
 
         // A physical knob can change its encoding between programs.
         // Validate the adapted mode before it can enter the audio engine.

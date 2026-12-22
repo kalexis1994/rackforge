@@ -214,6 +214,49 @@ fn mapped_motion_reaches_the_parameter_and_only_repaints_the_header() {
 }
 
 #[test]
+fn base_fallbacks_require_both_a_free_control_and_a_free_parameter() {
+    use rackforge_controller_api::small::BaseFallback;
+    let mut surface = bundled();
+    let layer = surface.policy.layer.as_mut().unwrap();
+    let plugin = "org.example.synth";
+    layer
+        .plugins
+        .insert(plugin.into(), vec!["other".into(); layer.controls.len()]);
+    let fallback = BaseFallback {
+        controller: 97,
+        parameter: "level".into(),
+    };
+    layer
+        .base_fallbacks
+        .insert(plugin.into(), vec![fallback.clone()]);
+    layer.validate().unwrap();
+    let mut schema = level_schema();
+    let mut tone = schema.parameters[0].clone();
+    tone.index = 4;
+    tone.id = "tone".into();
+    schema.parameters.push(tone);
+    let maps = Default::default();
+    let compile = |session: &[ParameterLink]| {
+        SurfaceBindings::new(&surface, &maps, session).compile(plugin, "desktop.main", &schema)
+    };
+    let defaults = compile(&[]);
+    assert_eq!(defaults.len(), 1);
+    assert_eq!(defaults[0].link.layer, MapLayer::Base);
+    assert_eq!(
+        defaults[0].link.transform.relative,
+        Some(RelativeEncoding::TwosComplement)
+    );
+    // Session links are already compiled by the host and must not be duplicated.
+    assert!(compile(&[link(105, &schema).link]).is_empty());
+    let mut occupied = link(97, &schema).link;
+    occupied.parameter_index = 4;
+    assert!(compile(&[occupied]).is_empty());
+    let layer = surface.policy.layer.as_mut().unwrap();
+    layer.base_fallbacks.get_mut(plugin).unwrap().push(fallback);
+    assert!(layer.validate().is_err());
+}
+
+#[test]
 fn part_selects_only_the_first_eight_pairs_and_rearms_pickup() {
     let surface = bundled();
     let policy = surface.policy.layer.as_ref().unwrap();

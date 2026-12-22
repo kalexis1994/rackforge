@@ -355,6 +355,26 @@ An action without a target toggles a boolean. An enum action selects the declare
 numeric choice, optionally alternating with a second valid value. The first
 choice is the bright state.
 
+For an enum with more than two positions, use an ordered `cycle` instead
+of `choice`, `alternate` or `value`. Each step names a distinct public
+choice and may override the action color. For example,
+
+```json
+{
+  "id": "voices", "label": "Voice", "parameter": "allocation-mode",
+  "cycle": [
+    { "choice": 0, "color": "red" },
+    { "choice": 1, "color": "green" },
+    { "choice": 2, "color": "violet" }
+  ]
+}
+```
+
+The guide displays the current choice name and color. The default choice
+uses the dim state. A press advances from the value reported by the plugin
+and wraps at the last step. Supply 2 to 32 steps. Unknown choices or a
+current value outside the cycle leave that physical slot unassigned.
+
 Use `value` for an absolute float target in native units. For instance,
 `{"id":"tone-warm","label":"Warm","parameter":"brightness","value":0.30,"color":"amber"}`
 sets brightness to 0.30. The guide uses the control's display format, so

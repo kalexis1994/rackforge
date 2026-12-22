@@ -126,6 +126,13 @@ takes precedence. Unassigned controls retain their base action. After a
 fader moves on another layer the next move follows the configured takeover
 policy again. The audio path keeps relative turns and absolute faders separate.
 
+Under `mapping.layer.base_fallbacks`, an instrument ID can supply a list
+of entries such as `{ controller = 97, parameter = "env-attack" }`.
+The instrument must have an alternate layer and each controller must
+belong to that layer's control list. Both the controller and parameter
+must be free on the base layer. This restores displaced controls without
+changing a learned link or writing into the user's map.
+
 ### Playing a MIDI instrument
 
 A driver supporting live performance opts in with `performance_midi = true`
@@ -193,6 +200,7 @@ Bindings are resolved in this order for each layer.
    or from the exact stock MIDI port names declared in the table.
 3. The player's controller map for the plugin.
 4. The controller's semantic defaults.
+5. Package layer defaults for vacant inputs and destinations.
 
 Projection and relative encoding are applied in memory. The stored map
 and the stock MIDI program remain unchanged. Personal assignments also

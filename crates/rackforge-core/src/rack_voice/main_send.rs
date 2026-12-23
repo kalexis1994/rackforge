@@ -124,11 +124,13 @@ impl MainSend {
             super::mix_rack_slot(output, source, 2, level, pan);
             return;
         }
-        self.meter_frames = self.meter_frames.saturating_sub(output.len() / 2);
+        let (input_frames, _) = source.as_chunks::<2>();
+        let (output_frames, _) = output.as_chunks_mut::<2>();
+        let frames = output_frames.len();
+        self.meter_frames = self.meter_frames.saturating_sub(frames);
         let mut sum = [0.0; 2];
         let mut peak = [0.0_f32; 2];
-        let frames = output.len() / 2;
-        for (input, out) in source.chunks_exact(2).zip(output.chunks_exact_mut(2)) {
+        for (input, out) in input_frames.iter().zip(output_frames) {
             if self.remaining > 0 {
                 for (gain, target) in self.gain.iter_mut().zip(self.destination) {
                     *gain += (target - *gain) / self.remaining as f32;

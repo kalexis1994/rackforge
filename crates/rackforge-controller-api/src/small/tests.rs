@@ -97,8 +97,10 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
 
 #[test]
 fn small_mapping_rejects_colliding_controls_and_preserves_other_ports() {
-    let mut policy = MappingPolicy::default();
-    policy.source_id = Some("windows.midir.other".into());
+    let mut policy = MappingPolicy {
+        source_id: Some("windows.midir.other".into()),
+        ..Default::default()
+    };
     assert!(policy.validate().is_err());
     policy.source_id = None;
     policy.stock_ports.push("Studio 61 MIDI".into());
@@ -138,17 +140,19 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
     assert!(ActionLights::decode(malformed, 3).is_none());
     assert!(lights.accepts(0) && lights.accepts(1) && lights.accepts(3));
     assert!(!lights.accepts(2) && !lights.accepts(33));
-    let mut policy = MappingPolicy::default();
-    policy.actions = Some(ActionLayout {
-        guide: "bank".into(),
-        controls: vec![ActionControl {
-            reports_hold: false,
-            input: "bank".into(),
-            label: "Bank".into(),
-        }],
-        plugins: Default::default(),
-        alternate_plugins: Default::default(),
-    });
+    let policy = MappingPolicy {
+        actions: Some(ActionLayout {
+            guide: "bank".into(),
+            controls: vec![ActionControl {
+                reports_hold: false,
+                input: "bank".into(),
+                label: "Bank".into(),
+            }],
+            plugins: Default::default(),
+            alternate_plugins: Default::default(),
+        }),
+        ..Default::default()
+    };
     assert!(policy.validate().is_err());
 }
 

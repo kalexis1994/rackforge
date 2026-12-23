@@ -419,6 +419,48 @@ mod tests {
     }
 
     #[test]
+    fn tines_panel_changes_the_effect_row_without_touching_bell_or_transport() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            active: (1 << 1) | (1 << 6),
+            ..Default::default()
+        };
+        lights.colors[..4].fill(ActionColor::Cyan);
+        lights.colors[4..9].fill(ActionColor::Amber);
+        lights.colors[9] = ActionColor::Green;
+        let mut colors = profile.colors(0, 0);
+        actions.present(lights);
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[29], [0, 52, 63]);
+        assert_eq!(colors[34], [63, 25, 0]);
+        let passive = colors;
+        lights.colors[4..10].fill(ActionColor::Violet);
+        lights.active = (1 << 1) | (1 << 5) | (1 << 8) | (1 << 9);
+        actions.present(lights);
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[..8], passive[..8]);
+        assert_eq!(colors[10..32], passive[10..32]);
+        assert_eq!(colors[8..10], [[46, 6, 63]; 2]);
+        assert_eq!(colors[33], [46, 6, 63]);
+        assert_eq!(colors[34], [5, 0, 7]);
+        actions.switch(&profile, 8);
+        lights.colors[..4].fill(ActionColor::Amber);
+        lights.colors[4..8].fill(ActionColor::Green);
+        lights.colors[9] = ActionColor::Green;
+        actions.present(lights);
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[PART], [48, 12, 63]);
+        assert_eq!(colors[29], [63, 25, 0]);
+        assert_eq!(colors[33], [0, 63, 24]);
+        assert_eq!(colors[20..28], [INHERIT; 8]);
+    }
+
+    #[test]
     fn electric_piano_part_changes_pad_families_but_keeps_tremolo_and_cabinet_switches() {
         let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
         let mut actions = Actions {

@@ -4,13 +4,14 @@ use crate::{Menu, ParameterKind};
 use rackforge_controller_api::small::{ActionColor, ActionLayout, ActionLights};
 use serde::Deserialize;
 use std::collections::BTreeSet;
+mod binding;
+pub(super) use binding::{ActionSpec, validate};
 mod numeric;
 use numeric::ValueStep;
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ActionSpec {
-    id: String,
+struct ActionTarget {
     label: String,
     parameter: String,
     #[serde(default)]
@@ -39,7 +40,7 @@ struct ChoiceStep {
     color: Option<ActionColor>,
 }
 
-impl ActionSpec {
+impl ActionTarget {
     fn valid_cycle(&self) -> bool {
         let Some(cycle) = &self.cycle else {
             return self
@@ -128,27 +129,6 @@ impl ActionSpec {
     }
 }
 
-pub(super) fn validate(actions: &[ActionSpec]) -> Result<(), String> {
-    let mut ids = BTreeSet::new();
-    if actions.len() > 32
-        || actions.iter().any(|a| {
-            [&a.id, &a.parameter, &a.label]
-                .iter()
-                .any(|v| v.trim().is_empty() || v.len() > 96 || v.chars().any(char::is_control))
-                || a.label.len() > 32
-                || !ids.insert(&a.id)
-                || !a.valid_cycle()
-                || (a.momentary && (a.choice.is_some() || a.cycle.is_some() || a.value.is_some()))
-                || a.value
-                    .is_some_and(|v| !v.is_finite() || a.choice.is_some())
-                || a.alternate.is_some() && (a.choice.is_none() || a.choice == a.alternate)
-        })
-    {
-        return Err("Invalid or duplicate plugin action".into());
-    }
-    Ok(())
-}
-
 #[derive(Debug, Copy, Clone)]
 pub struct ActionEdit {
     pub index: u32,
@@ -214,6 +194,7 @@ impl Menu {
                     }
                     None => ui.actions.get(index)?,
                 };
+                let spec = spec.target(self)?;
                 let p = schema
                     .parameters
                     .iter()

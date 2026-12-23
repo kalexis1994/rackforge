@@ -406,6 +406,26 @@ A short tap or encoder click generates a pulse until the next guide update.
 The guide displays HOLD while idle. This option cannot be combined with
 absolute targets, cycles or enum choices.
 
+An action can follow a live enum while retaining a single slot and ID.
+Use a `selector` parameter and between one and sixteen distinct cases.
+Each case declares a regular action target without an ID.
+
+```json
+{
+  "id": "tone",
+  "selector": "preamp",
+  "cases": [
+    { "choice": 0, "target": { "label": "Bass Boost", "parameter": "bass-boost", "value": 0.85, "color": "amber" } },
+    { "choice": 1, "target": { "label": "Vib Depth", "parameter": "intensity", "value": 0.5, "color": "violet" } }
+  ]
+}
+```
+
+The guide uses the confirmed enum value to resolve the label, lamp and
+edit together. Missing or unrecognized values leave that slot unassigned.
+Other slots retain their numbers. Cases cannot nest or hold gates across
+selector changes. Changing the selector does not write to either target.
+
 Missing values, incompatible types and read-only
 parameters yield no binding. RackForge sends edits through the ordinary
 parameter path and renders the confirmed state. Keep labels short for

@@ -444,6 +444,29 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
                 screen.description()
             );
             assert_eq!(screen.artwork().encode(PixelFormat::MonoPages).len(), 1024);
+            // A selector can remap slots already visited in this pass. Exercise
+            // the newly exposed targets without changing the original settings.
+            for changed in 1..slot {
+                let old = guide.edit(changed).unwrap();
+                let new = after.edit(changed).unwrap();
+                if new.index == old.index {
+                    continue;
+                }
+                let previous = plugin.instance.get_parameter(old.index)?;
+                plugin.instance.set_parameter(new.index, new.value)?;
+                let confirmed = plugin.instance.get_parameter(new.index)?;
+                assert!((confirmed - new.value).abs() < 0.0001);
+                assert_eq!(plugin.instance.get_parameter(old.index)?, previous);
+                menu.sync_instance_parameter("test", new.index, confirmed);
+                let refreshed = menu
+                    .plugin_actions_for_layer("test", ui, layout, alternate)
+                    .unwrap();
+                assert_eq!(refreshed.edit(changed).unwrap().index, new.index);
+                println!(
+                    "{id} remapped {}",
+                    refreshed.screen(Viewport::KEYLAB, changed).description()
+                );
+            }
         }
     }
     Ok(())

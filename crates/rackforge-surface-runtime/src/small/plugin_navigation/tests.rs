@@ -734,6 +734,62 @@ fn integer_actions_respect_signed_ranges_and_step_alignment() {
 }
 
 #[test]
+fn contextual_actions_follow_confirmed_choices_without_renumbering_slots() {
+    use rackforge_controller_api::small::{ActionColor, ActionLayout};
+    let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[
+        {"id":"voice","selector":"shape","cases":[
+          {"choice":10,"target":{"parameter":"gain","value":0.5,"label":"Body","color":"amber"}},
+          {"choice":20,"target":{"parameter":"enabled","label":"Motion","color":"violet"}}
+        ]},
+        {"id":"level","label":"Level","parameter":"gain","value":0.9}
+    ]}"#;
+    let layout: ActionLayout = serde_json::from_str(
+        r#"{"guide":"bank","controls":[{"input":"one","label":"One"},{"input":"two","label":"Two"}],
+        "plugins":{"test":["voice","level"]}}"#,
+    )
+    .unwrap();
+    let ui = parse(spec).unwrap();
+    let mut menu = instrument();
+    for (choice, index, value, color, name) in [
+        (10., 0, 0.5, ActionColor::Amber, "Body"),
+        (20., 1, 0., ActionColor::Violet, "Motion"),
+        (10., 0, 0.5, ActionColor::Amber, "Body"),
+    ] {
+        menu.sync_instance_parameter("one", 2, choice);
+        let guide = menu.plugin_actions("one", &ui, &layout).unwrap();
+        let edit = guide.edit(1).unwrap();
+        assert_eq!((edit.index, edit.value), (index, value));
+        assert_eq!(guide.lights().colors[0], color);
+        assert_eq!(guide.lights().active, 1);
+        assert!(
+            guide
+                .screen(Viewport::KEYLAB, 1)
+                .description()
+                .contains(name)
+        );
+    }
+    for invalid in [
+        spec.replace("shape", "gain"),
+        spec.replace("shape", "unknown"),
+        spec.replace("10,", "99,"),
+    ] {
+        let partial = parse(&invalid).unwrap();
+        let guide = menu.plugin_actions("one", &partial, &layout).unwrap();
+        assert_eq!(guide.lights().enabled, 2);
+        assert!(guide.edit(1).is_none());
+        assert_eq!(guide.edit(2).unwrap().value, 0.9);
+    }
+    for malformed in [
+        spec.replace("20,", "10,"),
+        spec.replace(r#""selector":"#, r#""label":"Both","selector":"#),
+        spec.replace(r#""enabled","#, r#""enabled","momentary":true,"#),
+        spec.replace(r#""label":"Body""#, r#""label":"""#),
+    ] {
+        assert!(parse(&malformed).is_err(), "{malformed}");
+    }
+}
+
+#[test]
 fn action_cycles_follow_live_enum_values_and_reject_ambiguous_steps() {
     use rackforge_controller_api::small::{ActionColor, ActionLayout};
     let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[

@@ -1714,10 +1714,12 @@ fn run_serve(selector: Option<&str>, execute: bool) -> Result<(), Box<dyn Error>
                 coalesce_rackforge_parameters(input.rackforge_parameter_receiver.try_iter());
             let mut latest_feedback = None;
             for event in parameter_events {
-                let current_pan = live_snapshot()
-                    .map(|snapshot| snapshot.master_pan)
-                    .unwrap_or_default();
-                let Some(parameter) = parameter_mapper.apply(event, current_pan) else {
+                let Ok(snapshot) = live_snapshot() else {
+                    parameter_mapper.reset_physical_anchors();
+                    continue;
+                };
+                parameter_mapper.sync_master_level(snapshot.master_level);
+                let Some(parameter) = parameter_mapper.apply(event, snapshot.master_pan) else {
                     continue;
                 };
                 match apply_rackforge_parameter(parameter) {
@@ -4087,7 +4089,8 @@ mod tests {
             assert!(parse_physical_input(&message).is_some());
             assert!(forwardable_performance_message(&message, true).is_none());
         }
-        assert!(forwardable_performance_message(&[0xb0, 113, 127], true).is_none());
+        assert!(forwardable_performance_message(&[0xb0, 104, 127], true).is_none());
+        assert!(forwardable_performance_message(&[0xb0, 113, 127], false).is_some());
         assert!(forwardable_performance_message(&[0xc0, 4], false).is_none());
         assert!(forwardable_performance_message(&[0xf8], false).is_none());
         assert!(forwardable_performance_message(&[0xf0, 0x7d, 0xf7], false).is_none());
@@ -4377,14 +4380,15 @@ mod tests {
             .semantic_profile
             .as_ref()
             .unwrap();
-        let input = rackforge_parameter_input(profile, &[0xb0, 113, 91]).unwrap();
+        let input = rackforge_parameter_input(profile, &[0xb0, 104, 91]).unwrap();
         assert_eq!(
             input.parameter,
             rackforge_session_api::RackForgeParameterId::MasterLevel
         );
         assert_eq!(input.value, 91);
         assert!(rackforge_parameter_input(profile, &[0xb0, 83, 91]).is_none());
-        assert_eq!(parse_physical_input(&[0xb0, 113, 91]), None);
+        assert!(rackforge_parameter_input(profile, &[0xb0, 113, 91]).is_none());
+        assert_eq!(parse_physical_input(&[0xb0, 104, 91]), None);
     }
 
     #[test]

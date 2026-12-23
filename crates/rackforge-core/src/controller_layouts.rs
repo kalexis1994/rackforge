@@ -269,11 +269,10 @@ mod tests {
         }
     }
 
-    /// The KeyLab's layout came from its own map: laid out again on its
-    /// slots, it plays the organ as before.
+    /// The nine drawbars occupy the entire fader row.
     #[test]
     #[cfg(feature = "bundled-controller")]
-    fn the_keylab_plays_the_organ_on_the_controls_it_always_did() {
+    fn keylab_drawbars_follow_the_faders_in_harmonic_order() {
         let map = factory_maps(&[keylab()], &bundled_layouts()).remove(0);
         let organ = map.plugin("org.rackforge.organ").unwrap();
         let on = |input: &str| {
@@ -283,14 +282,19 @@ mod tests {
                 .find(|mapping| mapping.input.id == input)
                 .map(|mapping| mapping.parameter_id.as_str())
         };
-        assert_eq!(on("fader-1"), Some("drawbar-16"));
-        assert_eq!(on("encoder-8"), Some("drawbar-1"));
+        for (index, length) in ["16", "5-1-3", "8", "4", "2-2-3", "2", "1-3-5", "1-1-3", "1"]
+            .iter()
+            .enumerate()
+        {
+            let id = format!("drawbar-{length}");
+            assert_eq!(on(&format!("fader-{}", index + 1)), Some(id.as_str()));
+        }
+        assert_eq!(on("encoder-8"), None);
         assert_eq!(on("pad-b8"), Some("rotary-mode"));
         assert_eq!(on("rewind"), Some("registration"));
         assert_eq!(on("undo"), Some("scanner-mode"));
-        // Knob 9 and fader 9 keep the master pan and level.
+        // The ninth knob is the global master level.
         assert_eq!(on("encoder-9"), None);
-        assert_eq!(on("fader-9"), None);
     }
 
     #[test]

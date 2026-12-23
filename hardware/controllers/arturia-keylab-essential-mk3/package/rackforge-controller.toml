@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.19.0"
+version = "0.20.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -104,9 +104,7 @@ group = "Knobs"
 midi = { cc = 103, channel = 0 }
 slot = "control-2.8"
 
-# Knob 9 is declared an encoder, reading absolute values, only so its pan
-# role can follow it relatively (see the role below): a package reads only
-# an encoder relatively.
+# Stock MIDI sends positions. SMALL sends signed steps on this same CC.
 [[inputs]]
 id = "encoder-9"
 name = "Knob 9"
@@ -184,6 +182,7 @@ name = "Fader 9"
 kind = "fader"
 group = "Faders"
 midi = { cc = 113, channel = 0 }
+slot = "control-1.9"
 
 # The pads play notes on MIDI channel 11. Bank 1 starts its top row at 40
 # and its bottom row at 36; bank 2 the same, eight notes up. A pad mapped as
@@ -412,10 +411,8 @@ group = "Wheels"
 midi = { cc = 1, channel = 0 }
 slot = "mod-wheel"
 
-# RackForge Control Profile v1. The first eight knobs and faders are
-# transport-independent controls. Knob 9 and fader 9 use the same semantic
-# vocabulary for RackForge's global pan and level; they are not private
-# controller shortcuts. Plugins opt in by publishing matching roles.
+# The first eight knobs and faders publish synth roles. The ninth
+# fader is available to instrument layouts, including all nine drawbars.
 [[roles]]
 input = "encoder-1"
 role = "synth.oscillator.pulse_width"
@@ -448,11 +445,10 @@ role = "synth.lfo.delay"
 input = "encoder-8"
 role = "synth.amplifier.level"
 
-# Moves the pan by how far the knob turned, from where the pan already is:
-# the first reading only anchors it, so the mix never jumps to the knob.
+# Anchor the first stock reading at the session volume to avoid jumps.
 [[roles]]
 input = "encoder-9"
-role = "rackforge.master.pan"
+role = "rackforge.master.level"
 mode = "relative"
 
 [[roles]]
@@ -486,10 +482,6 @@ role = "synth.lfo.rate"
 [[roles]]
 input = "fader-8"
 role = "synth.lfo.depth"
-
-[[roles]]
-input = "fader-9"
-role = "rackforge.master.level"
 
 [[actions]]
 input = "part"
@@ -664,7 +656,7 @@ controls = [
   "accordion", "master", "bass-register", "key-touch", "microphones", "audience"
 ]
 
-# Part alternates the first eight faders and knobs. Master controls stay fixed.
+# Part alternates the first eight faders and knobs. The ninth pair stays on the base layer.
 [surfaces.display.mapping.layer]
 switch_cc = 115
 controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]

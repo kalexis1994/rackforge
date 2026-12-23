@@ -159,7 +159,10 @@ level/pan, modulation, expression, and sustain. Third-party extensions use names
 The bundled KeyLab uses its first eight DAW-preset faders for amplifier ADSR,
 filter cutoff/resonance, and LFO rate/depth. Its first eight encoders control
 oscillator pulse width/sub/noise, filter envelope/LFO/key tracking, LFO delay,
-and amplifier level. Fader 9 publishes `rackforge.master.level`; encoder 9
-publishes `rackforge.master.pan` with relative interpretation. They travel
-through the same semantic profile rather than private Arturia bindings. LITTLE
-buttons remain on the controller action plane.
+and amplifier level. Encoder 9 adjusts `rackforge.master.level` relatively.
+Master pan has no default KeyLab assignment. Fader 9 fills `control-1.9`.
+RF-Organ uses it for the 1' drawbar. A continuous slot may declare a
+`fallback_slot`, such as `control-2.8`, for keyboards missing the primary
+control. With the preferred slot present the fallback stays reserved during
+automatic reassignment. Switch banks still have eight positions. LITTLE buttons remain
+on the controller action plane.

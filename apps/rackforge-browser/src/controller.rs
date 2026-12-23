@@ -178,6 +178,8 @@ impl BrowserKeyLabController {
             SurfaceMode::Live => ActiveMode::Live,
             SurfaceMode::Play => ActiveMode::Play,
         });
+        self.parameter_mapper
+            .sync_master_level(session.master_level);
         self.parameter_mapper.sync_master_pan(session.master_pan);
         let signature = session
             .instances
@@ -311,10 +313,10 @@ impl BrowserKeyLabController {
                 consumed: true,
                 actions: Vec::new(),
             };
-            let current_pan = self
+            let parameter = self
                 .parameter_mapper
                 .apply(input, rackforge_session_api::MasterPan::CENTER);
-            if let Some(value) = current_pan {
+            if let Some(value) = parameter {
                 self.queue_messages(keylab_protocol::transient_header_messages(
                     &value.little_header(),
                 ));
@@ -481,27 +483,25 @@ mod tests {
     }
 
     #[test]
-    fn fader_nine_emits_the_standard_rackforge_master_level() {
+    fn fader_nine_reaches_instrument_maps() {
         let mut controller = BrowserKeyLabController::default();
         let outcome = controller.handle_midi(&[0xb0, 113, 127]);
-        assert!(outcome.consumed);
-        assert!(matches!(
-            outcome.actions.as_slice(),
-            [BrowserControllerAction::RackForgeParameter(
-                RackForgeParameterValue::MasterLevel(level)
-            )] if *level == rackforge_session_api::MasterLevel::UNITY
-        ));
+        assert!(!outcome.consumed);
+        assert!(outcome.actions.is_empty());
     }
 
     #[test]
-    fn encoder_nine_anchors_before_emitting_relative_pan() {
+    fn encoder_nine_anchors_before_changing_volume() {
         let mut controller = BrowserKeyLabController::default();
+        controller
+            .parameter_mapper
+            .sync_master_level(rackforge_session_api::MasterLevel::new(500).unwrap());
         assert!(controller.handle_midi(&[0xb0, 104, 90]).actions.is_empty());
         assert!(matches!(
             controller.handle_midi(&[0xb0, 104, 100]).actions.as_slice(),
             [BrowserControllerAction::RackForgeParameter(
-                RackForgeParameterValue::MasterPan(_)
-            )]
+                RackForgeParameterValue::MasterLevel(level)
+            )] if level.get() == 578
         ));
     }
 

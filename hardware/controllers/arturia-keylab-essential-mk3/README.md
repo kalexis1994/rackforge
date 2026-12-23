@@ -20,8 +20,9 @@ same I/O-free state machine remains suitable for the future `wasm-v1` runtime.
 
 Semantic RackForge parameters:
 
-- Fader 9, MIDI channel 1 CC 113: `rackforge.master.level`.
-- Encoder 9, MIDI channel 1 CC 104: `rackforge.master.pan` (relative).
+- Knob 9 (channel 1, CC 104) adjusts `rackforge.master.level` relatively.
+- Fader 9 (channel 1, CC 113) is available to plugins on `control-1.9`.
+- Master pan has no default assignment.
 
 Reserved action:
 

@@ -3219,6 +3219,11 @@ fn controller_parameter_mapper() -> &'static Mutex<RackForgeParameterMapper> {
     MAPPER.get_or_init(|| Mutex::new(RackForgeParameterMapper::default()))
 }
 
+fn current_master_level() -> MasterLevel {
+    MasterLevel::new(MASTER_LEVEL_VALUE.load(Ordering::Relaxed) as u16)
+        .unwrap_or(MasterLevel::SILENT)
+}
+
 fn apply_rackforge_parameter(parameter: RackForgeParameterValue) {
     match parameter {
         RackForgeParameterValue::MasterLevel(level) => {
@@ -3290,10 +3295,11 @@ fn apply_declarative_rackforge_parameter(source: MidiSourceKey, message: &[u8]) 
     };
     let current_pan = MasterPan::new(MASTER_PAN_VALUE.load(Ordering::Relaxed) as i16)
         .unwrap_or(MasterPan::CENTER);
-    if let Ok(mut mapper) = controller_parameter_mapper().lock()
-        && let Some(parameter) = mapper.apply(input, current_pan)
-    {
-        apply_rackforge_parameter(parameter);
+    if let Ok(mut mapper) = controller_parameter_mapper().lock() {
+        mapper.sync_master_level(current_master_level());
+        if let Some(parameter) = mapper.apply(input, current_pan) {
+            apply_rackforge_parameter(parameter);
+        }
     }
 }
 
@@ -4907,6 +4913,7 @@ pub extern "system" fn Java_org_rackforge_android_MainActivity_keyLabHandleMidi(
             .lock()
             .map_err(|_| anyhow::anyhow!("RackForge parameter mapper lock poisoned"))
             .map(|mut mapper| {
+                mapper.sync_master_level(current_master_level());
                 mapper.apply(input, current_pan).inspect(|&parameter| {
                     apply_rackforge_parameter(parameter);
                 })

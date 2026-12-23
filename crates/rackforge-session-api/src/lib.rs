@@ -225,6 +225,9 @@ impl RackForgeParameterValue {
 /// encoder instead of making the mix jump after startup or reconnection.
 #[derive(Clone, Debug, Default)]
 pub struct RackForgeParameterMapper {
+    level_previous: Option<u8>,
+    level_position: Option<MasterLevel>,
+    level_remainder: i32,
     pan_previous: Option<u8>,
     pan_position: Option<i16>,
     pan_remainder: i32,
@@ -244,6 +247,35 @@ fn relative_pan_through_detent(position: i16) -> i16 {
 }
 
 impl RackForgeParameterMapper {
+    /// Absolute MIDI positions interpreted as relative motion need the host's
+    /// current level. Keep the physical anchor across edits made on screen.
+    pub fn sync_master_level(&mut self, level: MasterLevel) {
+        if self.level_position != Some(level) {
+            self.level_remainder = 0;
+        }
+        self.level_position = Some(level);
+    }
+
+    fn turn_master_level(&mut self, position: u8) -> Option<RackForgeParameterValue> {
+        let current = self.level_position?;
+        let previous = self.level_previous.replace(position)?;
+        let delta = i32::from(position) - i32::from(previous);
+        if delta == 0 {
+            return None;
+        }
+        let limit = i32::from(MasterLevel::MAX);
+        let scaled = delta * limit + self.level_remainder;
+        let next = (i32::from(current.get()) + scaled / 127).clamp(0, limit);
+        self.level_remainder = if next == 0 || next == limit {
+            0
+        } else {
+            scaled % 127
+        };
+        let level = MasterLevel::new(next as u16).ok()?;
+        self.level_position = Some(level);
+        (level != current).then_some(RackForgeParameterValue::MasterLevel(level))
+    }
+
     pub fn sync_master_pan(&mut self, pan: MasterPan) {
         // Session refreshes happen after every command. Do not overwrite the
         // encoder's unsnapped internal position while it is being followed;
@@ -254,6 +286,8 @@ impl RackForgeParameterMapper {
     }
 
     pub fn reset_physical_anchors(&mut self) {
+        self.level_previous = None;
+        self.level_remainder = 0;
         self.pan_previous = None;
         self.pan_remainder = 0;
     }
@@ -264,9 +298,12 @@ impl RackForgeParameterMapper {
         current_pan: MasterPan,
     ) -> Option<RackForgeParameterValue> {
         match (input.parameter, input.mode) {
-            (RackForgeParameterId::MasterLevel, _) => Some(RackForgeParameterValue::MasterLevel(
-                MasterLevel::from_midi(input.value),
-            )),
+            (RackForgeParameterId::MasterLevel, SemanticControlMode::Relative) => {
+                self.turn_master_level(input.value)
+            }
+            (RackForgeParameterId::MasterLevel, SemanticControlMode::Absolute) => Some(
+                RackForgeParameterValue::MasterLevel(MasterLevel::from_midi(input.value)),
+            ),
             (RackForgeParameterId::MasterPan, SemanticControlMode::Absolute) => {
                 let pan = MasterPan::from_midi_with_center_snap(input.value);
                 self.pan_position = Some(pan.get());
@@ -1193,6 +1230,31 @@ mod tests {
             RackForgeParameterValue::MasterLevel(MasterLevel::UNITY)
         );
         assert_eq!(value.little_header(), "MASTER VOL    100%");
+    }
+
+    #[test]
+    fn relative_level_anchors_tracks_external_edits_and_clamps() {
+        let mut mapper = RackForgeParameterMapper::default();
+        let input = |value| RackForgeParameterInput {
+            parameter: RackForgeParameterId::MasterLevel,
+            value,
+            mode: SemanticControlMode::Relative,
+        };
+        let level = |raw| {
+            Some(RackForgeParameterValue::MasterLevel(
+                MasterLevel::new(raw).unwrap(),
+            ))
+        };
+        mapper.sync_master_level(MasterLevel::new(500).unwrap());
+        assert_eq!(mapper.apply(input(85), MasterPan::CENTER), None);
+        assert_eq!(mapper.apply(input(86), MasterPan::CENTER), level(507));
+        assert_eq!(mapper.apply(input(85), MasterPan::CENTER), level(500));
+        mapper.sync_master_level(MasterLevel::new(300).unwrap());
+        assert_eq!(mapper.apply(input(84), MasterPan::CENTER), level(293));
+        assert_eq!(mapper.apply(input(0), MasterPan::CENTER), level(0));
+        assert_eq!(mapper.apply(input(127), MasterPan::CENTER), level(1000));
+        mapper.reset_physical_anchors();
+        assert_eq!(mapper.apply(input(12), MasterPan::CENTER), None);
     }
 
     #[test]

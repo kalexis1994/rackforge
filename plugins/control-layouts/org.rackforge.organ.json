@@ -61,7 +61,8 @@
       }
     },
     {
-      "slot": "control-2.8",
+      "slot": "control-1.9",
+      "fallback_slot": "control-2.8",
       "parameter_id": "drawbar-1",
       "mode": {
         "kind": "direct"

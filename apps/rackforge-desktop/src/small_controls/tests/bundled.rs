@@ -15,6 +15,49 @@ fn bundled() -> SurfaceProfile {
 }
 
 #[test]
+fn organ_ninth_fader_and_master_knob_are_independent_in_both_parts() {
+    use rackforge_controller_api::rackforge_parameter_input;
+    use rackforge_core::{
+        controller_layouts::{bundled_layouts, factory_maps, slotted_controllers},
+        parameter_link::ControlLayers,
+    };
+    use rackforge_session_api::RackForgeParameterId;
+
+    let surface = bundled();
+    let profile = surface.package.semantic_profile.as_ref().unwrap();
+    assert!(rackforge_parameter_input(profile, &[176, 113, 64]).is_none());
+    let master = rackforge_parameter_input(profile, &[176, 104, 1]).unwrap();
+    assert_eq!(master.parameter, RackForgeParameterId::MasterLevel);
+    let encoding = surface.policy.encoding(104).unwrap();
+    assert_eq!(encoding.delta(1), 1);
+    assert_eq!(encoding.delta(127), -1);
+
+    let maps = factory_maps(&slotted_controllers(None), &bundled_layouts())
+        .into_iter()
+        .map(|map| (map.controller_id.clone(), map))
+        .collect();
+    let mut schema = level_schema();
+    schema.parameters[0].id = "drawbar-1".into();
+    let bindings = SurfaceBindings::new(&surface, &maps, &[]);
+    let links = bindings.compile("org.rackforge.organ", "desktop.main", &schema);
+    let event = |cc| IngressMidiEvent {
+        source: surface.key,
+        packet: MidiPacket::new(0, &[176, cc, 127]).unwrap(),
+    };
+    assert_eq!(links.len(), 1);
+    assert!(links[0].hears(event(113)));
+    assert_eq!(links[0].link.transform.relative, None);
+    assert_eq!(links[0].layer(), MapLayer::Base);
+    let mut layers = ControlLayers::default();
+    layers.replace(vec![bindings.modifier().unwrap()]);
+    assert!(layers.observe(event(115), std::time::Instant::now()));
+    assert_eq!(
+        layers.layer_for(event(113), &links, |_| true),
+        MapLayer::Base
+    );
+}
+
+#[test]
 fn package_map_follows_the_bridge_with_stock_session_overrides() {
     let surface = bundled();
     let package = &surface.package;
@@ -149,6 +192,80 @@ fn inspect_small_controller_maps() -> anyhow::Result<()> {
         );
     }
     assert!(checked > 0);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires an installed factory map, RF-Organ and an embedded controller driver"]
+fn preview_organ_factory_map_upgrade() -> anyhow::Result<()> {
+    use rackforge_core::controller_map_store::ControllerMapStore;
+    use std::{fs, path::PathBuf};
+    let installed = PathBuf::from(std::env::var("RF_SMALL_INSPECT_ROOT")?);
+    let preview = tempfile::tempdir()?;
+    let surface = bundled();
+    let id = &surface.package.driver_id;
+    let data = preview.path().join("data");
+    for directory in ["controller-maps", "controller-maps/factory"] {
+        let file = format!("{directory}/{id}.json");
+        fs::create_dir_all(data.join(directory))?;
+        fs::copy(installed.join("data").join(&file), data.join(&file))?;
+    }
+    crate::ensure_bundled_controller(preview.path());
+    let store = ControllerMapStore::new(Some(&data));
+    crate::offer_factory_controller_maps(&store, &[], preview.path())?;
+    let maps = store.load_all()?;
+    let session: serde_json::Value =
+        serde_json::from_slice(&fs::read(installed.join("data/sessions/live.main.json"))?)?;
+    let links: Vec<ParameterLink> = serde_json::from_value(session["parameter_links"].clone())?;
+    let plugin = "org.rackforge.organ";
+    let packages = installed.join("plugin-store/packages").join(plugin);
+    let (version, folder) = fs::read_dir(packages)?
+        .flatten()
+        .filter_map(|dir| {
+            Some((
+                semver::Version::parse(dir.file_name().to_str()?).ok()?,
+                dir.path(),
+            ))
+        })
+        .max()
+        .expect("RF-Organ is installed");
+    let schema: ParameterSchema =
+        serde_json::from_slice(&fs::read(folder.join("metadata/parameters.json"))?)?;
+    let compiled = SurfaceBindings::new(&surface, &maps, &links).compile(
+        plugin,
+        "desktop.org.rackforge.organ",
+        &schema,
+    );
+    assert!(!compiled.iter().any(|link| {
+        link.layer() == MapLayer::Base
+            && matches!(
+                link.link.message,
+                ParameterLinkMessage::ControlChange {
+                    controller: 103 | 104
+                }
+            )
+    }));
+    for (offset, harmonic) in ["16", "5-1-3", "8", "4", "2-2-3", "2", "1-3-5", "1-1-3", "1"]
+        .iter()
+        .enumerate()
+    {
+        let id = format!("drawbar-{harmonic}");
+        let parameter = schema.parameters.iter().find(|p| p.id == id).unwrap();
+        let messages: Vec<_> = compiled
+            .iter()
+            .filter(|link| {
+                link.layer() == MapLayer::Base && link.parameter_index() == parameter.index
+            })
+            .map(|link| link.link.message.clone())
+            .collect();
+        assert_eq!(
+            messages,
+            [ParameterLinkMessage::ControlChange {
+                controller: 105 + offset as u8
+            }],
+            "{version} {id}"
+        );
+    }
     Ok(())
 }
 

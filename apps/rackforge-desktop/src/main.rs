@@ -2802,6 +2802,7 @@ impl DesktopApp {
                 self.midi_identity_reply(source, &reply)
             }
             DesktopControllerEvent::Disconnected => {
+                self.controller_parameter_mapper.reset_physical_anchors();
                 for index in 0..4 {
                     self.controller_button_down[index] = None;
                     self.controller_button_long_fired[index] = false;
@@ -2812,11 +2813,12 @@ impl DesktopApp {
                 self.status = "Controller disconnected · held notes stopped".into();
             }
             DesktopControllerEvent::RackForgeParameter(input) => {
-                let current_pan = self
-                    .session
-                    .read()
-                    .expect("session lock poisoned")
-                    .master_pan;
+                let current_pan = {
+                    let session = self.session.read().expect("session lock poisoned");
+                    self.controller_parameter_mapper
+                        .sync_master_level(session.master_level);
+                    session.master_pan
+                };
                 let Some(parameter) = self.controller_parameter_mapper.apply(input, current_pan)
                 else {
                     return;

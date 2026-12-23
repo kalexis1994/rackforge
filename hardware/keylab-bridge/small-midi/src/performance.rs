@@ -41,7 +41,7 @@ impl NoteBatch {
         );
         let lost = u16::from_le_bytes(reply[10..12].try_into()?);
         let mut messages = Vec::with_capacity(4);
-        for entry in reply[12..].chunks_exact(6) {
+        for entry in reply[12..].as_chunks::<6>().0 {
             let message: [u8; 3] = entry[..3].try_into()?;
             let [status, note, value] = message;
             let measurement = u16::from_le_bytes(entry[4..].try_into()?);

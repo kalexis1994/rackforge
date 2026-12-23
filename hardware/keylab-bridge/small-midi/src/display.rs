@@ -34,7 +34,7 @@ impl Panel {
         let lights = header.lights.map(|rgb| rgb.map(|channel| channel >> 2));
         let lights: [u8; 12] = lights.as_flattened().try_into()?;
         let mut packet = vec![0; 23];
-        for (page, bytes) in pixels.chunks_exact(128).enumerate() {
+        for (page, bytes) in pixels.as_chunks::<128>().0.iter().enumerate() {
             let start = page * 128;
             if self
                 .previous

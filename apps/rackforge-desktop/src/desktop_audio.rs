@@ -2604,9 +2604,10 @@ impl AudioProcessor {
                 let layer = control_layers.layer_for(ingress, parameter_links, |link| {
                     link.link.instance_id == voice.instance_id
                 });
-                for link in parameter_links.iter_mut().filter(|link| {
-                    link.link.instance_id == voice.instance_id
-                }) {
+                for link in parameter_links
+                    .iter_mut()
+                    .filter(|link| link.link.instance_id == voice.instance_id)
+                {
                     if link.layer() != layer {
                         link.release_inactive_pickup(ingress);
                         continue;
@@ -2742,9 +2743,9 @@ impl AudioProcessor {
             );
         }
         if !voice.process_faulted {
-            voice.small_readback.publish_requested(|index| {
-                voice.instance.0.get_parameter(index).ok()
-            });
+            voice
+                .small_readback
+                .publish_requested(|index| voice.instance.0.get_parameter(index).ok());
         }
         if voice.process_faulted && !was_faulted {
             eprintln!(

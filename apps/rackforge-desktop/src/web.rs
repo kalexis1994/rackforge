@@ -180,7 +180,7 @@ pub enum DesktopControlCall {
     #[cfg(desktop_host)]
     SmallDisconnected(Arc<crate::small_controls::SurfaceProfile>),
     #[cfg(desktop_host)]
-    SmallMidiLearn(rackforge_midi_api::MidiSourceDescriptor, [u8;3]),
+    SmallMidiLearn(rackforge_midi_api::MidiSourceDescriptor, [u8; 3]),
     SmallGestures {
         target: SmallTarget,
         viewport: rackforge_surface_runtime::small::Viewport,
@@ -905,10 +905,7 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
                 "/api/v1/controllers/{controller_id}/display-source",
                 axum::routing::put(small::change_source),
             )
-            .route(
-                "/api/v1/small/destinations",
-                get(small::destinations),
-            )
+            .route("/api/v1/small/destinations", get(small::destinations))
             .route(
                 "/api/v1/small/controller",
                 get(small::connect).layer(axum::Extension(small_cache.clone())),
@@ -3063,16 +3060,15 @@ mod tests {
                 panic!("Expected a pattern editor request")
             };
             let mut workspace = PatternWorkspace::default();
-            assert!(workspace.apply_input(Input::EncoderPress, &[], None).is_none());
+            assert!(
+                workspace
+                    .apply_input(Input::EncoderPress, &[], None)
+                    .is_none()
+            );
             response.send(workspace.screen(viewport, &[])).unwrap();
         });
-        let frame = small::navigate(
-            State(local),
-            cache,
-            query(""),
-            Json(small::Gesture::Push),
-        )
-        .await;
+        let frame =
+            small::navigate(State(local), cache, query(""), Json(small::Gesture::Push)).await;
         worker.join().unwrap();
         assert_eq!(frame.status(), StatusCode::OK);
     }
@@ -3092,12 +3088,8 @@ mod tests {
             )
         };
         for flags in [(true, false), (false, true)] {
-            let response = small::read(
-                State(local.clone()),
-                cache.clone(),
-                query(flags.0, flags.1),
-            )
-            .await;
+            let response =
+                small::read(State(local.clone()), cache.clone(), query(flags.0, flags.1)).await;
             assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         }
         assert!(receiver.try_recv().is_err());

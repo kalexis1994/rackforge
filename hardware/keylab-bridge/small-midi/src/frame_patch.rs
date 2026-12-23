@@ -7,10 +7,10 @@ pub(super) struct CommittedFrame {
     pixels: Option<[u8; 1024]>,
 }
 
-fn selected_pages(frame: &[u8]) -> impl Iterator<Item = (usize, &[u8])> {
+fn selected_pages(frame: &[u8]) -> impl Iterator<Item = (usize, &[u8; 128])> {
     (0..8)
         .filter(|page| frame[10] & (1 << page) != 0)
-        .zip(frame[23..].chunks_exact(128))
+        .zip(frame[23..].as_chunks::<128>().0)
 }
 
 impl CommittedFrame {
@@ -100,7 +100,7 @@ mod tests {
         let mut request = vec![0; 23];
         request[..4].copy_from_slice(b"RF\x01\x03");
         request[10] = mask;
-        for (i, page) in pixels.chunks_exact(128).enumerate() {
+        for (i, page) in pixels.as_chunks::<128>().0.iter().enumerate() {
             if mask & (1 << i) != 0 {
                 request.extend(page);
             }

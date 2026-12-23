@@ -131,10 +131,12 @@ fn color_blends_edges_using_the_final_palette_while_mono_keeps_its_ink() {
     let rgb = art.encode_with(PixelFormat::Rgb888, white_on_black);
     assert!(rgb.iter().any(|&value| value != 0 && value != 255));
     let packed = art.encode_with(PixelFormat::Rgb565Be, white_on_black);
-    for (pixel, word) in rgb.chunks_exact(3).zip(packed.chunks_exact(2)) {
+    let (pixels, _) = rgb.as_chunks::<3>();
+    let (words, _) = packed.as_chunks::<2>();
+    for (pixel, word) in pixels.iter().zip(words) {
         let value = pixel[0] as u16;
         assert_eq!(
-            word,
+            *word,
             ((value >> 3) << 11 | (value >> 2) << 5 | (value >> 3)).to_be_bytes()
         );
     }

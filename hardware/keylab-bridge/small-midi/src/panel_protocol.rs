@@ -11,6 +11,8 @@ pub const FRAME_BYTES: usize = LAMP_COUNT * 3;
 pub fn valid_frame(payload: &[u8]) -> bool {
     payload.len() == FRAME_BYTES
         && payload
-            .chunks_exact(3)
-            .all(|rgb| rgb == INHERIT || rgb.iter().all(|&c| c <= 63))
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .all(|rgb| *rgb == INHERIT || rgb.iter().all(|&c| c <= 63))
 }

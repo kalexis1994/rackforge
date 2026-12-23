@@ -361,7 +361,11 @@ mod tests {
         assert_eq!(controls.get(&112), Some(&roles::SYNTH_LFO_DEPTH));
         assert_eq!(controls.get(&104), Some(&roles::RACKFORGE_MASTER_LEVEL));
         assert!(!controls.contains_key(&113));
-        assert!(!controls.values().any(|role| *role == roles::RACKFORGE_MASTER_PAN));
+        assert!(
+            !controls
+                .values()
+                .any(|role| *role == roles::RACKFORGE_MASTER_PAN)
+        );
         assert_eq!(
             semantic
                 .controls

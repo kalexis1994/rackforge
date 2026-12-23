@@ -190,8 +190,8 @@ impl LiveSurface {
 fn respect_inactive_keys(colors: &mut Colors, soft_keys: &[u8; 12]) {
     // A profile may set a steady color or a blink pattern. A dark logical key
     // must still inherit the zero sent with the current display frame.
-    for (light, rgb) in colors[24..28].iter_mut().zip(soft_keys.chunks_exact(3)) {
-        if rgb == [0; 3] {
+    for (light, rgb) in colors[24..28].iter_mut().zip(soft_keys.as_chunks::<3>().0) {
+        if *rgb == [0; 3] {
             *light = INHERIT;
         }
     }

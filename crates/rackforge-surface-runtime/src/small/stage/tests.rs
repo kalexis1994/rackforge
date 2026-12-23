@@ -225,11 +225,9 @@ fn long_status_moves_only_between_the_context_and_the_mode_badge() {
         assert_eq!(pixels == *reference, offset == 0);
         let top = viewport.layout().top;
         assert_eq!(&pixels[top * 384..], &original[top * 384..]);
-        for (row, start) in pixels
-            .chunks_exact(384)
-            .zip(reference.chunks_exact(384))
-            .take(top)
-        {
+        let (rows, _) = pixels.as_chunks::<384>();
+        let (reference_rows, _) = reference.as_chunks::<384>();
+        for (row, start) in rows.iter().zip(reference_rows).take(top) {
             assert_eq!(&row[..55 * 3], &start[..55 * 3]);
             assert_eq!(&row[114 * 3..], &start[114 * 3..]);
         }

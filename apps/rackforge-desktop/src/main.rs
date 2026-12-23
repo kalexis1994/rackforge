@@ -334,8 +334,7 @@ fn compile_desktop_parameter_links(
     }
     for surface in surfaces.profiles() {
         let bindings = small_controls::SurfaceBindings::new(surface, controller_maps, links);
-        if let Some(modifier) = bindings.modifier()
-        {
+        if let Some(modifier) = bindings.modifier() {
             modifiers.push(modifier);
         }
         for plugin in plugins {
@@ -2556,11 +2555,17 @@ impl DesktopApp {
             let Some(report) = self.parameter_touch_report(&touch) else {
                 continue;
             };
-            self.menu.sync_instance_parameter(&report.instance_id, report.parameter.index, report.value);
+            self.menu.sync_instance_parameter(
+                &report.instance_id,
+                report.parameter.index,
+                report.value,
+            );
             last_report = Some((touch, report));
         }
         if let Some((touch, report)) = last_report {
-            let pickup = report.control.map(|_| (touch.value, f64::from(touch.parameter_position)));
+            let pickup = report
+                .control
+                .map(|_| (touch.value, f64::from(touch.parameter_position)));
             let feedback = ControlFeedback::parameter(
                 &report.parameter,
                 report.display_decimals,
@@ -2984,9 +2989,7 @@ impl DesktopApp {
     #[cfg(desktop_host)]
     fn apply_controller_master_value(&mut self, parameter: RackForgeParameterValue) {
         let result = match parameter {
-            RackForgeParameterValue::MasterLevel(level) => {
-                self.set_master_level(level, None)
-            }
+            RackForgeParameterValue::MasterLevel(level) => self.set_master_level(level, None),
             RackForgeParameterValue::MasterPan(pan) => self.set_master_pan(pan, None),
         };
         if let Err(error) = result {
@@ -5814,7 +5817,8 @@ impl DesktopApp {
         match result {
             Ok(value) => {
                 self.live_state_dirty = Some(Instant::now());
-                self.menu.sync_instance_parameter(instance_id.as_str(), parameter_index, value);
+                self.menu
+                    .sync_instance_parameter(instance_id.as_str(), parameter_index, value);
                 #[cfg(desktop_host)]
                 self.show_small_parameter(instance_id.as_str(), parameter_index, value);
                 ControlResponse::PluginParameterSet {

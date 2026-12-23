@@ -206,6 +206,53 @@ mod tests {
     }
 
     #[test]
+    fn part_replaces_register_colors_without_retriggering_a_held_pad() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            active: 1,
+            ..Default::default()
+        };
+        lights.colors[0] = ActionColor::Cyan;
+        actions.present(lights);
+        let press = [0x99, 40, 90];
+        let release = [0x89, 40, 0];
+        let mut batch = PerformanceBatch {
+            performance: vec![press],
+            ..Default::default()
+        };
+        actions.notes(&mut batch);
+        assert_eq!(actions.finish(&mut vec![]), [1]);
+        assert!(batch.performance.is_empty());
+        for (value, color, active, pad, part) in [
+            (127, ActionColor::Green, 0, [0, 7, 3], [48, 12, 63]),
+            (0, ActionColor::Cyan, 1, [0, 52, 63], [0, 9, 15]),
+        ] {
+            actions.switch(&profile, PART as u8 + 1);
+            lights.colors[0] = color;
+            lights.active = active;
+            actions.present(lights);
+            let mut colors = profile.colors(0, 0);
+            actions.illuminate(&profile, &mut colors);
+            assert_eq!(colors[28], pad);
+            assert_eq!(colors[PART], part);
+            assert_eq!(colors[20..28], [INHERIT; 8]);
+            batch.performance = vec![press];
+            actions.notes(&mut batch);
+            let mut controls = vec![];
+            assert!(actions.finish(&mut controls).is_empty());
+            assert_eq!(controls, [[0xb0, 115, value]]);
+        }
+        batch.performance = vec![release];
+        actions.notes(&mut batch);
+        assert!(batch.performance.is_empty());
+    }
+
+    #[test]
     fn cycling_filter_and_voice_colors_leave_the_chorus_and_part_unchanged() {
         let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
         let mut actions = Actions {

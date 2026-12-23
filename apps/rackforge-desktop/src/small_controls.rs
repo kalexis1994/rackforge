@@ -96,6 +96,7 @@ impl DesktopApp {
                     return false;
                 }
                 let alternate = value >= 64;
+                self.small_surfaces.set_alternate_layer(&profile, alternate);
                 self.show_controller_host_value(
                     if alternate { "Layer B" } else { "Layer A" }.into(),
                     super::ControlFeedback::layer(alternate),

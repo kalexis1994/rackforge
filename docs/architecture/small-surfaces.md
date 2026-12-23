@@ -105,6 +105,14 @@ Desktop resolves those IDs against the active PLAY instrument. An unknown
 assignment leaves its slot vacant. With no explicit array for an instrument,
 the plugin's action order supplies the defaults.
 
+An optional `actions.alternate_plugins` table supplies a second set of IDs
+for instruments listed in both `actions.plugins` and `layer.plugins`. Both
+banks use the same physical slot count and order. The accepted layer switch
+selects the targets, guide title and lights together. Desktop remembers this
+choice per connection even while the guide is closed and starts in A on
+reconnect. Instruments without a second set keep the same actions in both
+layers. The wire format stays the same.
+
 A driver that advertises `plugin_actions = true` in DisplayReady reads 32
 extra bytes after every header. A zero byte keeps the usual physical route.
 Bits 0–5 select green, cyan, amber, violet, blue or red (1–6). Bit 6 indicates

@@ -32,16 +32,26 @@ impl DesktopApp {
         }
     }
 
-    fn instrument_actions(&self, id: &InstanceId, layout: &ActionLayout) -> Option<ActionGuide> {
+    fn instrument_actions(
+        &self,
+        id: &InstanceId,
+        layout: &ActionLayout,
+        alternate: bool,
+    ) -> Option<ActionGuide> {
         let plugin = self.plugins.iter().find(|p| p.instance_id == id.as_str())?;
-        self.menu
-            .plugin_actions(id.as_str(), plugin.small_interface.as_ref()?, layout)
+        self.menu.plugin_actions_for_layer(
+            id.as_str(),
+            plugin.small_interface.as_ref()?,
+            layout,
+            alternate,
+        )
     }
 
     fn activate_slot(
         &mut self,
         id: &InstanceId,
         layout: &ActionLayout,
+        alternate: bool,
         guide: &mut ActionGuide,
         slot: u8,
     ) -> Option<()> {
@@ -51,7 +61,7 @@ impl DesktopApp {
         {
             self.status = message;
         }
-        *guide = self.instrument_actions(id, layout)?;
+        *guide = self.instrument_actions(id, layout, alternate)?;
         Some(())
     }
 
@@ -69,14 +79,15 @@ impl DesktopApp {
             return None;
         }
         let opening = request.previous.is_none();
-        let mut guide = self.instrument_actions(&id, layout)?;
+        let alternate = self.small_surfaces.alternate_layer(&request.profile);
+        let mut guide = self.instrument_actions(&id, layout, alternate)?;
         let mut selected = guide.select(request.previous.as_ref().map_or(0, |g| g.selected), 0);
         if !opening {
             for &slot in &request.actions {
                 if slot == 0 {
                     return None;
                 }
-                self.activate_slot(&id, layout, &mut guide, slot)?;
+                self.activate_slot(&id, layout, alternate, &mut guide, slot)?;
                 selected = slot;
             }
             for &input in &request.inputs {
@@ -85,7 +96,7 @@ impl DesktopApp {
                     Input::EncoderLeft | Input::Button2 => selected = guide.select(selected, -1),
                     Input::EncoderRight | Input::Button3 => selected = guide.select(selected, 1),
                     Input::EncoderPress | Input::Button1 => {
-                        self.activate_slot(&id, layout, &mut guide, selected)?;
+                        self.activate_slot(&id, layout, alternate, &mut guide, selected)?;
                     }
                     _ => {}
                 }

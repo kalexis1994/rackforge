@@ -131,8 +131,12 @@ fn small_reconnect_keeps_new_source_when_old_connection_closes() {
     let first = Arc::new(example_surface("test.keys", None));
     let second = Arc::new((*first).clone());
     assert!(active.attach(&first).unwrap());
+    active.set_alternate_layer(&first, true);
     assert!(!active.attach(&first).unwrap());
+    assert!(active.alternate_layer(&first));
     assert!(active.attach(&second).unwrap());
+    active.set_alternate_layer(&first, true);
+    assert!(!active.alternate_layer(&second));
     assert!(!active.detach(&first));
     let mut collision = example_surface("test.second", None);
     collision.key = first.key;

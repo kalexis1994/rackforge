@@ -682,6 +682,37 @@ fn instrument_actions_follow_ids_without_renumbering_missing_controls() {
     assert!(guide.edit(2).is_none());
     assert_eq!(guide.select(1, 1), 3);
     assert_eq!(guide.edit(3).unwrap().value, 0.);
+    let unchanged = menu
+        .plugin_actions_for_layer("one", &ui, &layout, true)
+        .unwrap();
+    assert_eq!(unchanged.lights(), guide.lights());
+    layout.alternate_plugins.insert(
+        "test".into(),
+        vec!["power".into(), "missing".into(), "voice".into()],
+    );
+    layout.validate().unwrap();
+    let bank_b = menu
+        .plugin_actions_for_layer("one", &ui, &layout, true)
+        .unwrap();
+    assert_eq!(bank_b.lights().active, 1);
+    assert_eq!(bank_b.edit(1).unwrap().index, 1);
+    assert!(bank_b.edit(2).is_none());
+    assert_eq!(bank_b.edit(3).unwrap().value, 20.);
+    assert!(
+        bank_b
+            .screen(Viewport::KEYLAB, 1)
+            .description()
+            .contains("Actions B")
+    );
+    let bank_a = menu.plugin_actions("one", &ui, &layout).unwrap();
+    assert_eq!(bank_a.lights(), guide.lights());
+    assert!(
+        bank_a
+            .screen(Viewport::KEYLAB, 1)
+            .description()
+            .contains("Actions A")
+    );
+    layout.alternate_plugins.clear();
     for (w, h) in [(128, 64), (240, 128), (480, 272)] {
         let screen = guide.screen(Viewport::new(w, h).unwrap(), 1);
         assert!(screen.description().contains("Pad 1"));

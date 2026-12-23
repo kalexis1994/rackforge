@@ -49,6 +49,16 @@ impl MappingPolicy {
         self.source_id("default")?;
         if let Some(actions) = &self.actions {
             actions.validate()?;
+            if actions.alternate_plugins.keys().any(|id| {
+                !self
+                    .layer
+                    .as_ref()
+                    .is_some_and(|layer| layer.plugins.contains_key(id))
+            }) {
+                return Err(
+                    "Alternate SMALL actions require a control layer for the plugin".into(),
+                );
+            }
         }
         if let Some(layer) = &self.layer {
             layer.validate()?;

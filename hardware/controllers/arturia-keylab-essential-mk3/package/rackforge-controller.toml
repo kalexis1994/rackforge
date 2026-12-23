@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.14.0"
+version = "0.15.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -607,6 +607,10 @@ controls = [
   { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
 ]
 [surfaces.display.mapping.actions.plugins]
+"org.rackforge.musette" = [
+  "clarinet", "celeste", "bassoon", "bandoneon",
+  "cello", "piccolo", "organ", "oboe", "cassotto", "free-bass"
+]
 "org.rackforge.rf-106" = [
   "pulse", "saw", "chorus-i", "chorus-ii",
   "pwm", "polarity", "vca", "high-pass", "glide", "voices"
@@ -624,17 +628,47 @@ controls = [
   "percussion", "harmonic", "volume", "decay", "upper-scanner", "lower-scanner"
 ]
 
+[surfaces.display.mapping.actions.alternate_plugins]
+"org.rackforge.musette" = [
+  "harmonium", "violin", "tremolo", "musette",
+  "accordion", "master", "bass-register", "key-touch", "microphones", "audience"
+]
+
 # Part alternates the first eight faders and knobs. Master controls stay fixed.
 [surfaces.display.mapping.layer]
 switch_cc = 115
 controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
 [surfaces.display.mapping.layer.base_fallbacks]
+"org.rackforge.musette" = [
+  { controller = 105, parameter = "pallet_opening" },
+  { controller = 106, parameter = "attack_kick" },
+  { controller = 107, parameter = "pallet_lift" },
+  { controller = 108, parameter = "pallet_closing" },
+  { controller = 109, parameter = "pad_seating" },
+  { controller = 110, parameter = "reed_drift" },
+  { controller = 111, parameter = "tremolo" },
+  { controller = 112, parameter = "bellows_volume" },
+  { controller = 96, parameter = "bellows_curve" },
+  { controller = 97, parameter = "bellows_ceiling" },
+  { controller = 98, parameter = "arm_speed" },
+  { controller = 99, parameter = "bellows_leak" },
+  { controller = 100, parameter = "bellows_travel" },
+  { controller = 101, parameter = "reversal_time" },
+  { controller = 102, parameter = "cassotto_resonance" },
+  { controller = 103, parameter = "cassotto_q" }
+]
 # Recover envelope controls only when both the knob and parameter are free.
 "org.rackforge.rf-106" = [
   { controller = 97, parameter = "env-attack" },
   { controller = 99, parameter = "env-decay" }
 ]
 [surfaces.display.mapping.layer.plugins]
+"org.rackforge.musette" = [
+  "room_level", "room_size", "room_hardness", "stereo_width",
+  "internal_balance", "clip_balance", "spots_ambience", "ortf_distance",
+  "internal_highpass", "clip_highpass", "spots_treble_distance", "spots_bass_distance",
+  "ortf_height", "ortf_pattern", "spaced_spacing", "single_distance"
+]
 "org.rackforge.rf-106" = [
   "portamento", "bender-dco-sensitivity", "bender-vcf-sensitivity", "lfo-trigger-sensitivity",
   "tuning", "dco-sub", "dco-noise", "vca-level",

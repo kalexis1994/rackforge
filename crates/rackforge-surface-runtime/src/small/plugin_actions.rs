@@ -99,7 +99,10 @@ struct Entry {
     edit: ActionEdit,
 }
 
-pub struct ActionGuide(Vec<Entry>);
+pub struct ActionGuide {
+    entries: Vec<Entry>,
+    title: &'static str,
+}
 
 impl Menu {
     pub fn plugin_actions(
@@ -108,6 +111,16 @@ impl Menu {
         ui: &PluginInterface,
         layout: &ActionLayout,
     ) -> Option<ActionGuide> {
+        self.plugin_actions_for_layer(instance, ui, layout, false)
+    }
+
+    pub fn plugin_actions_for_layer(
+        &self,
+        instance: &str,
+        ui: &PluginInterface,
+        layout: &ActionLayout,
+        alternate: bool,
+    ) -> Option<ActionGuide> {
         if self.active_plugin_instance_id.as_deref() != Some(instance)
             || self.parameter_target.is_some()
             || self.is_plugin_loading()
@@ -115,7 +128,12 @@ impl Menu {
             return None;
         }
         let schema = self.plugin_parameter_schema.as_ref()?;
-        let assignments = layout.plugins.get(&self.active_plugin_id);
+        let base = layout.plugins.get(&self.active_plugin_id);
+        let (assignments, title) = match layout.alternate_plugins.get(&self.active_plugin_id) {
+            Some(bank) if alternate => (Some(bank), "Actions B"),
+            Some(_) => (base, "Actions A"),
+            None => (base, "Actions"),
+        };
         let entries: Vec<_> = layout
             .controls
             .iter()
@@ -206,14 +224,14 @@ impl Menu {
                 })
             })
             .collect();
-        (!entries.is_empty()).then_some(ActionGuide(entries))
+        (!entries.is_empty()).then_some(ActionGuide { entries, title })
     }
 }
 
 impl ActionGuide {
     pub fn lights(&self) -> ActionLights {
         let mut masks = ActionLights::default();
-        for item in &self.0 {
+        for item in &self.entries {
             let bit = 1 << (item.slot - 1);
             masks.enabled |= bit;
             masks.colors[usize::from(item.slot - 1)] = item.color;
@@ -224,28 +242,30 @@ impl ActionGuide {
         masks
     }
     pub fn edit(&self, slot: u8) -> Option<ActionEdit> {
-        self.0
+        self.entries
             .iter()
             .find(|item| item.slot == slot)
             .map(|item| item.edit)
     }
     pub fn select(&self, slot: u8, delta: i32) -> u8 {
         let index = self
-            .0
+            .entries
             .iter()
             .position(|item| item.slot == slot)
             .unwrap_or(0);
-        self.0[(index as i64 + i64::from(delta)).rem_euclid(self.0.len() as i64) as usize].slot
+        self.entries
+            [(index as i64 + i64::from(delta)).rem_euclid(self.entries.len() as i64) as usize]
+            .slot
     }
     pub fn screen(&self, viewport: Viewport, slot: u8) -> SmallScreen {
         let selected = self
-            .0
+            .entries
             .iter()
             .position(|item| item.slot == slot)
             .unwrap_or(0);
         viewport
-            .list("Actions", selected, self.0.len(), |i| {
-                let entry = &self.0[i];
+            .list(self.title, selected, self.entries.len(), |i| {
+                let entry = &self.entries[i];
                 Row::new(format!("{} {}", entry.control, entry.action))
                     .value(&entry.state)
                     .active(entry.active)

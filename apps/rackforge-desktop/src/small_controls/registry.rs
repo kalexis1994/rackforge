@@ -5,12 +5,35 @@ use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Default)]
 pub(crate) struct ActiveSurfaces {
-    by_driver: BTreeMap<String, Arc<SurfaceProfile>>,
+    by_driver: BTreeMap<String, Connection>,
+}
+
+struct Connection {
+    profile: Arc<SurfaceProfile>,
+    alternate: bool,
 }
 
 impl ActiveSurfaces {
     pub fn profiles(&self) -> impl Iterator<Item = &SurfaceProfile> {
-        self.by_driver.values().map(Arc::as_ref)
+        self.by_driver
+            .values()
+            .map(|connection| connection.profile.as_ref())
+    }
+
+    pub fn set_alternate_layer(&mut self, profile: &Arc<SurfaceProfile>, alternate: bool) {
+        if let Some(connection) = self.by_driver.get_mut(&profile.package.driver_id)
+            && Arc::ptr_eq(&connection.profile, profile)
+        {
+            connection.alternate = alternate;
+        }
+    }
+
+    pub fn alternate_layer(&self, profile: &Arc<SurfaceProfile>) -> bool {
+        self.by_driver
+            .get(&profile.package.driver_id)
+            .is_some_and(|connection| {
+                Arc::ptr_eq(&connection.profile, profile) && connection.alternate
+            })
     }
 
     pub fn attach(&mut self, profile: &Arc<SurfaceProfile>) -> anyhow::Result<bool> {
@@ -18,7 +41,7 @@ impl ActiveSurfaces {
         if self
             .by_driver
             .get(id)
-            .is_some_and(|old| Arc::ptr_eq(old, profile))
+            .is_some_and(|old| Arc::ptr_eq(&old.profile, profile))
         {
             return Ok(false);
         }
@@ -29,7 +52,13 @@ impl ActiveSurfaces {
             "Conflicting SMALL source {}",
             profile.source.id
         );
-        self.by_driver.insert(id.clone(), Arc::clone(profile));
+        self.by_driver.insert(
+            id.clone(),
+            Connection {
+                profile: Arc::clone(profile),
+                alternate: false,
+            },
+        );
         Ok(true)
     }
 
@@ -38,7 +67,7 @@ impl ActiveSurfaces {
         if self
             .by_driver
             .get(id)
-            .is_some_and(|active| Arc::ptr_eq(active, profile))
+            .is_some_and(|active| Arc::ptr_eq(&active.profile, profile))
         {
             self.by_driver.remove(id);
             return true;

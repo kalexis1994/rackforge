@@ -11,6 +11,9 @@ pub struct ActionLayout {
     /// Otherwise use the instrument's suggested order.
     #[serde(default)]
     pub plugins: BTreeMap<String, Vec<String>>,
+    /// Optional second assignment for the same slots, selected by the control layer.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alternate_plugins: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,7 +46,12 @@ impl ActionLayout {
         {
             return Err("Invalid SMALL action controls".into());
         }
-        for (plugin, actions) in &self.plugins {
+        for (plugin, actions) in &self.alternate_plugins {
+            if self.plugins.get(plugin).map(Vec::len) != Some(actions.len()) {
+                return Err("Alternate SMALL actions require matching base slots".into());
+            }
+        }
+        for (plugin, actions) in self.plugins.iter().chain(&self.alternate_plugins) {
             let mut ids = BTreeSet::new();
             if !valid(plugin)
                 || actions.is_empty()

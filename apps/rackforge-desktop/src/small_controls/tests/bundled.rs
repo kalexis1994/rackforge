@@ -326,7 +326,11 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
     let surface = bundled();
     let layout = surface.policy.actions.as_ref().unwrap();
     assert!(!layout.plugins.is_empty());
-    for (id, actions) in &layout.plugins {
+    let banks = [(false, &layout.plugins), (true, &layout.alternate_plugins)];
+    for (alternate, (id, actions)) in banks
+        .into_iter()
+        .flat_map(|(alternate, bank)| bank.iter().map(move |assignment| (alternate, assignment)))
+    {
         let (_, root) = fs::read_dir(store.join(id))?
             .flatten()
             .filter_map(|dir| {
@@ -363,7 +367,7 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
         menu.sync_plugin_parameters(schema, values);
         for slot in 1..=actions.len() as u8 {
             let guide = menu
-                .plugin_actions("test", ui, layout)
+                .plugin_actions_for_layer("test", ui, layout, alternate)
                 .expect("No assigned actions");
             let edit = guide.edit(slot).expect("Missing target");
             plugin.instance.set_parameter(edit.index, edit.value)?;
@@ -373,7 +377,9 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
                 "{id} slot {slot}: {actual}"
             );
             menu.sync_instance_parameter("test", edit.index, actual);
-            let after = menu.plugin_actions("test", ui, layout).unwrap();
+            let after = menu
+                .plugin_actions_for_layer("test", ui, layout, alternate)
+                .unwrap();
             let mut lights = after.lights();
             assert_eq!(lights.enabled.count_ones() as usize, actions.len());
             if matches!(
@@ -399,6 +405,13 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
                 Some(lights)
             );
             let screen = after.screen(Viewport::KEYLAB, slot);
+            if layout.alternate_plugins.contains_key(id) {
+                assert!(screen.description().contains(if alternate {
+                    "Actions B"
+                } else {
+                    "Actions A"
+                }));
+            }
             println!(
                 "{} {} {:?} {}",
                 id,

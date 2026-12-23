@@ -135,6 +135,37 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
             label: "Bank".into(),
         }],
         plugins: Default::default(),
+        alternate_plugins: Default::default(),
     });
     assert!(policy.validate().is_err());
+}
+
+#[test]
+fn alternate_actions_require_matching_slots_and_layer() {
+    let mut policy: MappingPolicy = serde_json::from_str(
+        r#"{
+        "actions": {
+            "guide":"bank", "controls":[{"input":"pad","label":"Pad"}],
+            "plugins":{"p":["solo"]}, "alternate_plugins":{"p":["mute"]}
+        }
+    }"#,
+    )
+    .unwrap();
+    assert!(policy.validate().is_err());
+    policy.layer = Some(ControlLayer {
+        switch_cc: 115,
+        controls: vec![105],
+        plugins: [("p".into(), vec!["gain".into()])].into(),
+        base_fallbacks: Default::default(),
+    });
+    policy.validate().unwrap();
+    let layout = policy.actions.as_mut().unwrap();
+    for ids in [
+        vec![],
+        vec!["bad id".into()],
+        vec!["mute".into(), "pan".into()],
+    ] {
+        layout.alternate_plugins.insert("p".into(), ids);
+        assert!(layout.validate().is_err());
+    }
 }

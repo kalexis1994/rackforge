@@ -206,6 +206,47 @@ mod tests {
     }
 
     #[test]
+    fn operator_lights_are_independent_of_voice_mode_and_modulation() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            active: 0x3ff,
+            ..Default::default()
+        };
+        lights.colors[..6].fill(ActionColor::Cyan);
+        lights.colors[6..10].copy_from_slice(&[
+            ActionColor::Amber,
+            ActionColor::Violet,
+            ActionColor::Green,
+            ActionColor::Blue,
+        ]);
+        for operator in 0..6 {
+            lights.active = 0x3ff ^ (1 << operator);
+            actions.present(lights);
+            let mut colors = profile.colors(0, 0);
+            actions.illuminate(&profile, &mut colors);
+            for (index, &rgb) in colors[28..34].iter().enumerate() {
+                assert_eq!(
+                    rgb,
+                    if index == operator {
+                        [0, 6, 7]
+                    } else {
+                        [0, 52, 63]
+                    }
+                );
+            }
+            assert_eq!(colors[34..36], [[63, 25, 0], [46, 6, 63]]);
+            assert_eq!(colors[8..10], [[0, 63, 24], [5, 13, 63]]);
+            assert_eq!(colors[PART], [0, 9, 15]);
+            assert_eq!(colors[20..28], [INHERIT; 8]);
+        }
+    }
+
+    #[test]
     fn part_replaces_register_colors_without_retriggering_a_held_pad() {
         let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
         let mut actions = Actions {

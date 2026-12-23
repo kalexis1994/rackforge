@@ -375,7 +375,7 @@ uses the dim state. A press advances from the value reported by the plugin
 and wraps at the last step. Supply 2 to 32 steps. Unknown choices or a
 current value outside the cycle leave that physical slot unassigned.
 
-Use `value` for an absolute float target in native units. For instance,
+Use `value` for an absolute float or integer target in native units. For instance,
 `{"id":"tone-warm","label":"Warm","parameter":"brightness","value":0.30,"color":"amber"}`
 sets brightness to 0.30. The guide uses the control's display format, so
 a percent control shows 30%. The light tracks the live parameter within
@@ -383,6 +383,20 @@ half a step, including edits from knobs, faders and program changes.
 Distinct targets more than one step apart can share a parameter. Between
 presets all their lights dim. Combining `value` with `choice` or `alternate`
 is invalid. Out-of-range targets leave the corresponding slot unbound.
+
+Add `off_value` to turn a numeric target into a switch. For example,
+`{"id":"glide","label":"Glide","parameter":"portamento_time","value":50,"off_value":0}`
+sets the time to 50 when off. Any other live setting switches to zero on
+the next press. The light follows the live state even after a fader edit.
+The next activation uses the declared target.
+
+Numeric cycles use `value` in every step, for example
+`"cycle":[{"value":0.5},{"value":1},{"value":2}]`. Supply 2 to 32 increasing
+values in range. Integer targets must align with the declared grid. Float
+stops must be more than one parameter step apart to disambiguate rounding.
+Between stops the guide shows the current value in the action's base color.
+Pressing advances to the next higher stop and wraps after the last.
+Both cycles and switches display confirmed values in the parameter's units.
 
 Missing values, incompatible types and read-only
 parameters yield no binding. RackForge sends edits through the ordinary

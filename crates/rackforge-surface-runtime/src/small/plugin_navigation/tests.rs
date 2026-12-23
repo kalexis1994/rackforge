@@ -616,6 +616,89 @@ fn value_actions_follow_the_live_parameter_and_leave_unavailable_slots_unused() 
 }
 
 #[test]
+fn numeric_cycles_follow_faders_and_wrap_without_claiming_a_preset_between_stops() {
+    use rackforge_controller_api::small::{ActionColor, ActionLayout};
+    let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[
+        {"id":"level","label":"Level","parameter":"gain","color":"cyan",
+         "cycle":[{"value":0.2,"color":"blue"},{"value":0.5,"color":"green"},{"value":0.8,"color":"amber"}]},
+        {"id":"depth","label":"Depth","parameter":"gain","value":0.3,"off_value":0}
+    ]}"#;
+    let layout: ActionLayout = serde_json::from_str(
+        r#"{"guide":"bank","controls":[
+        {"input":"pad1","label":"Pad 1"},{"input":"pad2","label":"Pad 2"}]}"#,
+    )
+    .unwrap();
+    let ui = parse(spec).unwrap();
+    let mut menu = instrument();
+    for (current, next, color, active) in [
+        (0., 0.2, ActionColor::Cyan, 1),
+        (0.20000001, 0.5, ActionColor::Blue, 3),
+        (0.5, 0.8, ActionColor::Green, 2),
+        (0.65, 0.8, ActionColor::Cyan, 3),
+        (0.8, 0.2, ActionColor::Amber, 3),
+    ] {
+        menu.sync_instance_parameter("one", 0, current);
+        let guide = menu.plugin_actions("one", &ui, &layout).unwrap();
+        assert_eq!(guide.edit(1).unwrap().value, next);
+        assert_eq!(
+            guide.edit(2).unwrap().value,
+            if current == 0. { 0.3 } else { 0. }
+        );
+        assert_eq!(guide.lights().active, active);
+        assert_eq!(guide.lights().colors[0], color);
+    }
+    for invalid in [
+        spec.replace("0.8", "0.2"),
+        spec.replace(r#""value":0.8"#, r#""choice":2"#),
+        spec.replace(r#""off_value":0"#, r#""off_value":0.3"#),
+        spec.replace(r#""value":0.3,"#, ""),
+    ] {
+        assert!(parse(&invalid).is_err());
+    }
+}
+
+#[test]
+fn integer_actions_respect_signed_ranges_and_step_alignment() {
+    use rackforge_controller_api::small::ActionLayout;
+    let ui = parse(
+        r#"{"schema_version":2,"plugin_id":"test","actions":[
+        {"id":"lower","label":"Lower","parameter":"gain","value":-12},
+        {"id":"toggle","label":"Toggle","parameter":"gain","value":6,"off_value":0},
+        {"id":"cycle","label":"Cycle","parameter":"gain","cycle":[{"value":-12},{"value":12}]},
+        {"id":"fraction","label":"Fraction","parameter":"gain","value":0.5},
+        {"id":"misaligned","label":"Off Grid","parameter":"gain","value":5},
+        {"id":"outside","label":"Outside","parameter":"gain","cycle":[{"value":0},{"value":14}]}
+    ]}"#,
+    )
+    .unwrap();
+    let layout: ActionLayout = serde_json::from_str(
+        r#"{"guide":"bank","controls":[
+        {"input":"p1","label":"1"},{"input":"p2","label":"2"},{"input":"p3","label":"3"},
+        {"input":"p4","label":"4"},{"input":"p5","label":"5"},{"input":"p6","label":"6"}]}"#,
+    )
+    .unwrap();
+    let mut menu = instrument();
+    let mut schema = test_live_parameter_schema();
+    schema.parameters[0].kind = crate::ParameterKind::Integer {
+        minimum: -12,
+        maximum: 12,
+        default: 0,
+        step: 2,
+        unit: None,
+    };
+    menu.sync_plugin_parameters(schema, [(0, 0.)]);
+    let guide = menu.plugin_actions("one", &ui, &layout).unwrap();
+    assert_eq!(guide.lights().enabled, 7);
+    assert_eq!(guide.edit(1).unwrap().value, -12.);
+    assert_eq!(guide.edit(2).unwrap().value, 6.);
+    assert_eq!(guide.edit(3).unwrap().value, 12.);
+    menu.sync_instance_parameter("one", 0, -12.);
+    let guide = menu.plugin_actions("one", &ui, &layout).unwrap();
+    assert_eq!(guide.lights().active, 7);
+    assert_eq!(guide.edit(2).unwrap().value, 0.);
+}
+
+#[test]
 fn action_cycles_follow_live_enum_values_and_reject_ambiguous_steps() {
     use rackforge_controller_api::small::{ActionColor, ActionLayout};
     let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[

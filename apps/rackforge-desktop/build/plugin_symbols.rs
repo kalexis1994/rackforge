@@ -2,12 +2,18 @@
 //! No sibling checkout is required for a normal Desktop build.
 use std::{collections::BTreeSet, env, fmt::Write, fs, path::PathBuf};
 
+fn lookup(name: &str, result: &str, entries: &str) -> String {
+    if entries.is_empty() {
+        return format!("fn {name}(_: &str) -> Option<{result}> {{ None }}\n");
+    }
+    format!("fn {name}(id: &str) -> Option<{result}> {{ match id {{\n{entries}_ => None, }} }}\n")
+}
+
 pub fn generate() {
     const VARIABLE: &str = "RACKFORGE_BUNDLED_PLUGIN_SYMBOLS";
     println!("cargo:rerun-if-env-changed={VARIABLE}");
-    let mut source = String::from("fn bundled(id: &str) -> Option<PlaySymbol> { match id {\n");
-    let mut interfaces =
-        String::from("fn bundled_interface(id: &str) -> Option<&'static str> { match id {\n");
+    let mut symbols = String::new();
+    let mut interfaces = String::new();
     let mut ids = BTreeSet::new();
     if let Some(packages) = env::var_os(VARIABLE) {
         for package in env::split_paths(&packages) {
@@ -19,7 +25,7 @@ pub fn generate() {
                     .expect("invalid plugin manifest");
             let id = document["id"].as_str().expect("missing plugin ID");
             assert!(ids.insert(id.to_owned()), "duplicate symbol package {id}");
-            write!(source, "{id:?} => compile([").unwrap();
+            write!(symbols, "{id:?} => compile([").unwrap();
             let interface = root.join("metadata/small.json");
             let metadata = root.join("metadata");
             if metadata.is_dir() {
@@ -33,17 +39,16 @@ pub fn generate() {
             for tier in ["small", "medium", "large"] {
                 let path = directory.join(format!("symbol-{tier}.svg"));
                 if path.is_file() {
-                    write!(source, "Some(include_str!({path:?})),").unwrap();
+                    write!(symbols, "Some(include_str!({path:?})),").unwrap();
                 } else {
-                    source.push_str("None,");
+                    symbols.push_str("None,");
                 }
             }
-            source.push_str("]),\n");
+            symbols.push_str("]),\n");
         }
     }
-    source.push_str("_ => None, } }\n");
-    source.push_str(&interfaces);
-    source.push_str("_ => None, } }\n");
+    let mut source = lookup("bundled", "PlaySymbol", &symbols);
+    source.push_str(&lookup("bundled_interface", "&'static str", &interfaces));
     let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("plugin_symbols.rs");
     fs::write(output, source).expect("writing bundled plugin symbols");
 }

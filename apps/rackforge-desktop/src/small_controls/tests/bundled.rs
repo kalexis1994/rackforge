@@ -256,7 +256,7 @@ fn preview_organ_factory_map_upgrade() -> anyhow::Result<()> {
             .filter(|link| {
                 link.layer() == MapLayer::Base && link.parameter_index() == parameter.index
             })
-            .map(|link| link.link.message.clone())
+            .map(|link| link.link.message)
             .collect();
         assert_eq!(
             messages,

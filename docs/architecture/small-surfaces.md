@@ -126,6 +126,14 @@ Only physical polls accept them. Desktop owns the guide per connection and
 discards stale actions on changes of source, instrument or mode. A pad's
 release follows the owner of its press, including across guide transitions.
 
+A control can declare `reports_hold = true` to support momentary actions.
+On physical polls the driver sends `held_actions` as a 32-bit unsigned
+snapshot with bit 0 for slot 1. Omission means zero. Only enabled slots
+declared with this capability can be set. A bit keeps an existing press
+alive until release. Only an entry in `actions` can initiate a press.
+Drivers clear captured holds on discontinuity. Desktop releases its own
+gates on a layer change, guide exit, source change or disconnection.
+
 The optional `mapping.layer` table names an absolute latch CC, a list of
 control CCs and matching lists of parameter IDs per instrument. The
 driver sends the latch on the control channel before simultaneous moves.

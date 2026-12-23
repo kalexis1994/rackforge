@@ -21,9 +21,22 @@ pub struct ActionLayout {
 pub struct ActionControl {
     pub input: String,
     pub label: String,
+    /// The driver reports the physical down state in every frame while assigned.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reports_hold: bool,
 }
 
 impl ActionLayout {
+    pub fn hold_mask(&self) -> u32 {
+        self.controls
+            .iter()
+            .take(32)
+            .enumerate()
+            .fold(0, |mask, (i, control)| {
+                mask | (u32::from(control.reports_hold) << i)
+            })
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let valid = |id: &str| {
             !id.is_empty()

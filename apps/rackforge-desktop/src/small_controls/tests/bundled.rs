@@ -395,9 +395,21 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
                 let bit = 1u32 << (slot - 1);
                 assert_eq!(lights.active & bit != 0, actual >= 0.5);
                 assert_eq!((lights.active ^ guide.lights().active) & bit, bit);
-                let reverse = after.edit(slot).expect("Toggle must remain available");
-                assert_eq!(reverse.index, edit.index);
-                assert_eq!(reverse.value, 1.0 - actual);
+                let next = after.edit(slot).expect("Switch must remain available");
+                assert_eq!(next.index, edit.index);
+                if guide.is_momentary(slot) {
+                    assert_eq!((actual, next.value), (1., 1.));
+                    plugin.instance.set_parameter(edit.index, 0.)?;
+                    let released = plugin.instance.get_parameter(edit.index)?;
+                    assert_eq!(released, 0.);
+                    menu.sync_instance_parameter("test", edit.index, released);
+                    let idle = menu
+                        .plugin_actions_for_layer("test", ui, layout, alternate)
+                        .unwrap();
+                    assert_eq!(idle.lights().active & bit, 0);
+                } else {
+                    assert_eq!(next.value, 1.0 - actual);
+                }
             }
             lights.focus = slot;
             assert_eq!(

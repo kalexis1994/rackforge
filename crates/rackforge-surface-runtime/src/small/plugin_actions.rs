@@ -20,6 +20,8 @@ pub(super) struct ActionSpec {
     /// An absolute target in the parameter's native units.
     value: Option<f64>,
     off_value: Option<f64>,
+    #[serde(default)]
+    momentary: bool,
     cycle: Option<Cycle>,
 }
 
@@ -136,6 +138,7 @@ pub(super) fn validate(actions: &[ActionSpec]) -> Result<(), String> {
                 || a.label.len() > 32
                 || !ids.insert(&a.id)
                 || !a.valid_cycle()
+                || (a.momentary && (a.choice.is_some() || a.cycle.is_some() || a.value.is_some()))
                 || a.value
                     .is_some_and(|v| !v.is_finite() || a.choice.is_some())
                 || a.alternate.is_some() && (a.choice.is_none() || a.choice == a.alternate)
@@ -157,6 +160,7 @@ struct Entry {
     control: String,
     action: String,
     active: bool,
+    momentary: bool,
     color: ActionColor,
     state: String,
     edit: ActionEdit,
@@ -215,12 +219,18 @@ impl Menu {
                     .iter()
                     .find(|p| p.id == spec.parameter && !p.flags.read_only)?;
                 let current = *self.plugin_parameter_values.get(&p.index)?;
+                if spec.momentary
+                    && (!control.reports_hold || !matches!(p.kind, ParameterKind::Boolean { .. }))
+                {
+                    return None;
+                }
                 let (active, value, color) = spec.resolve(&p.kind, current)?;
                 Some(Entry {
                     slot: index as u8 + 1,
                     control: control.label.clone(),
                     action: spec.label.clone(),
                     active,
+                    momentary: spec.momentary,
                     color,
                     state: match &p.kind {
                         ParameterKind::Float { .. } | ParameterKind::Integer { .. } => {
@@ -249,11 +259,12 @@ impl Menu {
                                 .clone()
                         }
                         ParameterKind::Enum { .. } => if active { "SET" } else { "" }.into(),
+                        _ if spec.momentary => if active { "ON" } else { "HOLD" }.into(),
                         _ => if active { "ON" } else { "OFF" }.into(),
                     },
                     edit: ActionEdit {
                         index: p.index,
-                        value,
+                        value: if spec.momentary { 1. } else { value },
                     },
                 })
             })
@@ -263,6 +274,12 @@ impl Menu {
 }
 
 impl ActionGuide {
+    pub fn is_momentary(&self, slot: u8) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.slot == slot && entry.momentary)
+    }
+
     pub fn lights(&self) -> ActionLights {
         let mut masks = ActionLights::default();
         for item in &self.entries {

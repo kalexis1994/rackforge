@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.16.0"
+version = "0.17.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -600,13 +600,16 @@ legacy_cc = [
 [surfaces.display.mapping.actions]
 guide = "bank"
 controls = [
-  { input = "pad1", label = "Pad 1" }, { input = "pad2", label = "Pad 2" },
-  { input = "pad3", label = "Pad 3" }, { input = "pad4", label = "Pad 4" },
-  { input = "pad5", label = "Pad 5" }, { input = "pad6", label = "Pad 6" },
-  { input = "pad7", label = "Pad 7" }, { input = "pad8", label = "Pad 8" },
+  { input = "pad1", label = "Pad 1", reports_hold = true }, { input = "pad2", label = "Pad 2", reports_hold = true },
+  { input = "pad3", label = "Pad 3", reports_hold = true }, { input = "pad4", label = "Pad 4", reports_hold = true },
+  { input = "pad5", label = "Pad 5", reports_hold = true }, { input = "pad6", label = "Pad 6", reports_hold = true },
+  { input = "pad7", label = "Pad 7", reports_hold = true }, { input = "pad8", label = "Pad 8", reports_hold = true },
   { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
 ]
 [surfaces.display.mapping.actions.plugins]
+"org.rackforge.lab.rf-d-voice" = [
+  "osc-1", "osc-2", "osc-3", "noise", "external", "glide", "decay", "filter-mod", "wave-1", "wave-2"
+]
 "org.rackforge.rf7" = [
   "op-1", "op-2", "op-3", "op-4", "op-5", "op-6", "mono", "wheel", "glide", "foot"
 ]
@@ -632,6 +635,10 @@ controls = [
 ]
 
 [surfaces.display.mapping.actions.alternate_plugins]
+"org.rackforge.lab.rf-d-voice" = [
+  "osc-mod", "osc-3-key", "keys-third", "keys-two-thirds", "noise-color", "feedback", "s-trigger", "range-3",
+  "wave-3", "voices"
+]
 "org.rackforge.rf7" = [
   "oct-down", "oct-reset", "oct-up", "bend",
   "envelope", "brightness", "velocity", "lfo", "pressure", "breath"
@@ -678,6 +685,12 @@ controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
   { controller = 99, parameter = "env-decay" }
 ]
 [surfaces.display.mapping.layer.plugins]
+"org.rackforge.lab.rf-d-voice" = [
+  "tune", "osc2_frequency", "osc3_frequency", "output_level",
+  "headphones_level", "pitch_cv", "filter_cv", "loudness_cv",
+  "osc1_range", "osc2_range", "osc3_range", "modulation_mix",
+  "velocity_loudness", "pressure_filter", "cutoff", "emphasis"
+]
 "org.rackforge.rf7" = [
   "aftertouch_range", "breath_range", "foot_range", "wheel_range",
   "lfo_rate", "lfo_depth", "lfo_delay", "portamento_time",

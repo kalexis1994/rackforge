@@ -61,12 +61,23 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     assert_eq!(FrameHeader::decode(header.encode(), 2), None);
     assert_eq!(FrameHeader::decode(header.encode(), 3).unwrap(), header);
     let mut reply = FrameReply {
+        held_actions: 0,
         actions: vec![],
         sequence: 3,
         controls: vec![[176, 100, 9]],
         gestures: vec![Gesture::Key1],
     };
     assert!(reply.validate(&header).is_err());
+    reply.controls.clear();
+    assert!(
+        !serde_json::to_string(&reply)
+            .unwrap()
+            .contains("held_actions")
+    );
+    reply.held_actions = 1;
+    assert!(reply.validate(&header).is_err());
+    reply.held_actions = 0;
+    reply.controls.push([176, 100, 9]);
     header.poll_controls = true;
     reply.validate(&header).unwrap();
     for item in [
@@ -131,6 +142,7 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
     policy.actions = Some(ActionLayout {
         guide: "bank".into(),
         controls: vec![ActionControl {
+            reports_hold: false,
             input: "bank".into(),
             label: "Bank".into(),
         }],

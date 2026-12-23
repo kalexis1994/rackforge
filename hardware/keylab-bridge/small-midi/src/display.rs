@@ -157,12 +157,18 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
             stream::separate_expression(&mut controls, &mut batch);
             send_performance(&mut output, batch)?;
         }
-        let actions = endpoint
+        let (actions, held_actions) = endpoint
             .actions()
-            .map(|a| a.finish(&mut controls))
+            .map(|a| {
+                (
+                    a.finish(&mut controls),
+                    if live { a.held_actions() } else { 0 },
+                )
+            })
             .unwrap_or_default();
         let response = FrameReply {
             actions,
+            held_actions,
             sequence,
             gestures,
             controls,

@@ -181,6 +181,13 @@ pub struct FrameReply {
     pub controls: Vec<[u8; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<u8>,
+    /// Snapshot of held slots. A bit alone never starts an action.
+    #[serde(default, skip_serializing_if = "no_held_actions")]
+    pub held_actions: u32,
+}
+
+fn no_held_actions(mask: &u32) -> bool {
+    *mask == 0
 }
 
 impl FrameReply {
@@ -190,7 +197,7 @@ impl FrameReply {
             || self.gestures.len() > MAX_GESTURES
             || self.actions.len() > MAX_GESTURES
             || self.actions.iter().any(|&slot| slot > 32)
-            || (!header.poll_controls && !self.actions.is_empty())
+            || (!header.poll_controls && (!self.actions.is_empty() || self.held_actions != 0))
             || self.controls.len() > MAX_CONTROLS
             || (!header.poll_controls && !self.controls.is_empty())
         {

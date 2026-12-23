@@ -164,9 +164,11 @@ async fn drive(
                 // Gestures belong to the screen that produced their legends.
                 inputs.clear();
                 terminal.actions.clear();
+                terminal.held_actions = 0;
                 #[cfg(desktop_host)]
-                {
-                    guide = None;
+                if guide.is_some() {
+                    // Close through Desktop so it can release any gates owned by the guide.
+                    terminal.actions.push(0);
                 }
                 current = selected;
             }
@@ -176,9 +178,9 @@ async fn drive(
             #[cfg(desktop_host)]
             if let Some(lights) = &mut terminal.action_lights {
                 *lights = Default::default();
-                if current == Source::Session
-                    && let Some(session) = &session
-                    && (guide.is_some() || terminal.actions.contains(&0))
+                if let Some(session) = &session
+                    && (guide.is_some()
+                        || (current == Source::Session && terminal.actions.contains(&0)))
                 {
                     let (reply, response) = tokio::sync::oneshot::channel();
                     let request = crate::small_controls::actions::GuideRequest {
@@ -186,6 +188,7 @@ async fn drive(
                         viewport,
                         previous: guide.take(),
                         actions: std::mem::take(&mut terminal.actions),
+                        held_actions: terminal.held_actions,
                         inputs: std::mem::take(&mut inputs),
                         reply,
                     };

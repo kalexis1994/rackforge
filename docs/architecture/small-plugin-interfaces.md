@@ -398,6 +398,14 @@ Between stops the guide shows the current value in the action's base color.
 Pressing advances to the next higher stop and wraps after the last.
 Both cycles and switches display confirmed values in the parameter's units.
 
+For a momentary boolean, declare for example
+`{"id":"gate","label":"Gate","parameter":"gate","momentary":true}`.
+The physical control must report its held state. A press sets the parameter
+to true. Release restores false only for gates opened by this connection.
+A short tap or encoder click generates a pulse until the next guide update.
+The guide displays HOLD while idle. This option cannot be combined with
+absolute targets, cycles or enum choices.
+
 Missing values, incompatible types and read-only
 parameters yield no binding. RackForge sends edits through the ordinary
 parameter path and renders the confirmed state. Keep labels short for

@@ -616,6 +616,41 @@ fn value_actions_follow_the_live_parameter_and_leave_unavailable_slots_unused() 
 }
 
 #[test]
+fn momentary_actions_require_a_boolean_and_a_control_that_reports_release() {
+    use rackforge_controller_api::small::ActionLayout;
+    let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[
+        {"id":"gate","label":"Gate","parameter":"enabled","momentary":true}
+    ]}"#;
+    let ui = parse(spec).unwrap();
+    let mut menu = instrument();
+    let mut layout: ActionLayout = serde_json::from_str(
+        r#"{"guide":"bank","controls":[{"input":"pad","label":"Pad","reports_hold":true}]}"#,
+    )
+    .unwrap();
+    for current in [0., 1., 0.] {
+        menu.sync_instance_parameter("one", 1, current);
+        let guide = menu.plugin_actions("one", &ui, &layout).unwrap();
+        assert!(guide.is_momentary(1));
+        assert_eq!(guide.edit(1).unwrap().value, 1.);
+        assert_eq!(guide.lights().active, current as u32);
+        let label = if current == 1. { "ON" } else { "HOLD" };
+        assert!(
+            guide
+                .screen(Viewport::KEYLAB, 1)
+                .description()
+                .contains(label)
+        );
+    }
+    assert_eq!(layout.hold_mask(), 1);
+    let wrong = parse(&spec.replace("enabled", "gain")).unwrap();
+    assert!(menu.plugin_actions("one", &wrong, &layout).is_none());
+    assert!(parse(&spec.replace(r#""momentary":true"#, r#""momentary":true,"choice":0"#)).is_err());
+    layout.controls[0].reports_hold = false;
+    assert_eq!(layout.hold_mask(), 0);
+    assert!(menu.plugin_actions("one", &ui, &layout).is_none());
+}
+
+#[test]
 fn numeric_cycles_follow_faders_and_wrap_without_claiming_a_preset_between_stops() {
     use rackforge_controller_api::small::{ActionColor, ActionLayout};
     let spec = r#"{"schema_version":2,"plugin_id":"test","actions":[

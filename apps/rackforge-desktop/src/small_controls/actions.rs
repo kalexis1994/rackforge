@@ -8,8 +8,12 @@ use rackforge_surface_runtime::{
 };
 use std::sync::Arc;
 
+mod holds;
+pub(super) use holds::HeldActions;
+
 pub(crate) struct Guide {
     instance: InstanceId,
+    alternate: bool,
     selected: u8,
     pub screen: SmallScreen,
     pub lights: ActionLights,
@@ -20,15 +24,21 @@ pub(crate) struct GuideRequest {
     pub viewport: Viewport,
     pub previous: Option<Guide>,
     pub actions: Vec<u8>,
+    pub held_actions: u32,
     pub inputs: Vec<Input>,
     pub reply: tokio::sync::oneshot::Sender<Option<Guide>>,
 }
 
 impl DesktopApp {
     pub(crate) fn action_guide(&mut self, request: GuideRequest) {
-        if !request.reply.is_closed() {
-            let guide = self.resolve_actions(&request);
-            let _ = request.reply.send(guide);
+        let guide = if request.reply.is_closed() {
+            None
+        } else {
+            self.resolve_actions(&request)
+        };
+        let closed = guide.is_none();
+        if request.reply.send(guide).is_err() || closed {
+            self.release_action_holds(&request.profile, 0);
         }
     }
 
@@ -50,18 +60,27 @@ impl DesktopApp {
     fn activate_slot(
         &mut self,
         id: &InstanceId,
-        layout: &ActionLayout,
+        profile: &Arc<SurfaceProfile>,
         alternate: bool,
         guide: &mut ActionGuide,
         slot: u8,
     ) -> Option<()> {
         let edit = guide.edit(slot)?;
+        let momentary = guide.is_momentary(slot);
+        if momentary && guide.lights().active & (1 << (slot - 1)) != 0 {
+            // A gate that was already on belongs to another source.
+            return Some(());
+        }
         if let ControlResponse::Error { message, .. } =
             self.set_plugin_parameter(id, edit.index, edit.value)
         {
             self.status = message;
+        } else if momentary {
+            self.small_surfaces
+                .holds
+                .press(profile, id, slot, edit.index);
         }
-        *guide = self.instrument_actions(id, layout, alternate)?;
+        *guide = self.instrument_actions(id, profile.policy.actions.as_ref()?, alternate)?;
         Some(())
     }
 
@@ -80,14 +99,26 @@ impl DesktopApp {
         }
         let opening = request.previous.is_none();
         let alternate = self.small_surfaces.alternate_layer(&request.profile);
+        let changed_layer = request
+            .previous
+            .as_ref()
+            .is_some_and(|g| g.alternate != alternate);
+        self.release_action_holds(
+            &request.profile,
+            if changed_layer {
+                0
+            } else {
+                request.held_actions
+            },
+        );
         let mut guide = self.instrument_actions(&id, layout, alternate)?;
         let mut selected = guide.select(request.previous.as_ref().map_or(0, |g| g.selected), 0);
-        if !opening {
+        if !opening && request.actions.contains(&0) {
+            return None;
+        }
+        if !opening && !changed_layer {
             for &slot in &request.actions {
-                if slot == 0 {
-                    return None;
-                }
-                self.activate_slot(&id, layout, alternate, &mut guide, slot)?;
+                self.activate_slot(&id, &request.profile, alternate, &mut guide, slot)?;
                 selected = slot;
             }
             for &input in &request.inputs {
@@ -96,7 +127,7 @@ impl DesktopApp {
                     Input::EncoderLeft | Input::Button2 => selected = guide.select(selected, -1),
                     Input::EncoderRight | Input::Button3 => selected = guide.select(selected, 1),
                     Input::EncoderPress | Input::Button1 => {
-                        self.activate_slot(&id, layout, alternate, &mut guide, selected)?;
+                        self.activate_slot(&id, &request.profile, alternate, &mut guide, selected)?;
                     }
                     _ => {}
                 }
@@ -109,6 +140,7 @@ impl DesktopApp {
         );
         Some(Guide {
             instance: id,
+            alternate,
             selected,
             screen,
             lights: ActionLights {

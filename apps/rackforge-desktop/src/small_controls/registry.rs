@@ -6,6 +6,7 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Default)]
 pub(crate) struct ActiveSurfaces {
     by_driver: BTreeMap<String, Connection>,
+    pub(super) holds: super::actions::HeldActions,
 }
 
 struct Connection {

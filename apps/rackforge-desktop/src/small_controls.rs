@@ -53,6 +53,7 @@ impl DesktopApp {
     }
 
     pub(super) fn release_small_controls(&mut self, profile: Arc<SurfaceProfile>) {
+        self.release_action_holds(&profile, 0);
         if self.small_surfaces.detach(&profile)
             && let Err(error) = self.refresh_surface_links()
         {

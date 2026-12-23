@@ -13,6 +13,7 @@ pub(crate) struct Actions {
     lights: ActionLights,
     pending: Vec<u8>,
     captured: u8,
+    hold_mask: u32,
     musical: u8,
     layer_cc: Option<u8>,
     alternate: bool,
@@ -30,8 +31,13 @@ impl Actions {
         ensure!(guide < 24 && guide != PART, "Invalid guide switch");
         self.guide = Some(guide);
         self.layer_cc = layer;
+        self.hold_mask = layout.hold_mask();
         for control in &layout.controls {
             let i = index(&control.input)?;
+            ensure!(
+                !control.reports_hold || i >= FIRST_PAD,
+                "Only pads report holds"
+            );
             ensure!(
                 i != PART && !(24..FIRST_PAD).contains(&i),
                 "Reserved action input"
@@ -83,6 +89,18 @@ impl Actions {
             controls.insert(0, [0xb0, cc, if self.alternate { 127 } else { 0 }]);
         }
         std::mem::take(&mut self.pending)
+    }
+
+    pub fn held_actions(&self) -> u32 {
+        let mut held = 0;
+        for pad in 0..PAD_NOTES.len() {
+            if self.captured & (1 << pad) != 0
+                && let Some(slot) = self.slot(FIRST_PAD + pad)
+            {
+                held |= 1 << (slot - 1);
+            }
+        }
+        held & self.hold_mask
     }
     pub fn notes(&mut self, batch: &mut PerformanceBatch) {
         if batch.discontinuity {
@@ -203,6 +221,38 @@ mod tests {
         batch.performance = vec![release, press, release];
         actions.notes(&mut batch);
         assert_eq!(batch.performance, [press, release]);
+    }
+
+    #[test]
+    fn held_slot_follows_pad_ownership_until_release_or_discontinuity() {
+        let mut actions = Actions {
+            controls: vec![FIRST_PAD + 1, FIRST_PAD],
+            hold_mask: 2,
+            ..setup()
+        };
+        actions.present(ActionLights {
+            enabled: 3,
+            ..Default::default()
+        });
+        let mut batch = PerformanceBatch::default();
+        let note = PAD_NOTES[0];
+        for (message, held) in [
+            ([0x99, note, 100], 2),
+            ([0x99, PAD_NOTES[1], 100], 2),
+            ([0x99, note, 0], 0),
+            ([0x99, note, 100], 2),
+            ([0x89, note, 64], 0),
+            ([0x99, note, 100], 2),
+        ] {
+            batch.performance = vec![message];
+            actions.notes(&mut batch);
+            assert!(batch.performance.is_empty());
+            assert_eq!(actions.held_actions(), held);
+        }
+        batch.discontinuity = true;
+        actions.notes(&mut batch);
+        assert_eq!(actions.held_actions(), 0);
+        assert!(actions.finish(&mut vec![]).is_empty());
     }
 
     #[test]

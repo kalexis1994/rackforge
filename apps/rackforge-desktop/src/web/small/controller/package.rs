@@ -51,6 +51,8 @@ pub(super) struct Driver {
     pub controls: bool,
     pub action_lights: Option<ActionLights>,
     pub actions: Vec<u8>,
+    pub held_actions: u32,
+    hold_mask: u32,
     transport: Transport,
     format: PixelFormat,
     previous: Option<RetainedSurface>,
@@ -136,6 +138,12 @@ impl Driver {
             fps,
             action_lights: ready.plugin_actions.then(ActionLights::default),
             actions: Vec::new(),
+            held_actions: 0,
+            hold_mask: profile
+                .mapping
+                .as_ref()
+                .and_then(|mapping| mapping.actions.as_ref())
+                .map_or(0, |layout| layout.hold_mask()),
             controls: ready
                 .parameter_controls
                 .unwrap_or(profile.parameter_controls),
@@ -210,6 +218,12 @@ impl Driver {
                 .is_some_and(|lights| lights.accepts(slot))),
             "Unassigned controller action"
         );
+        let enabled = self.action_lights.map_or(0, |lights| lights.enabled);
+        ensure!(
+            reply.held_actions & !(enabled & self.hold_mask) == 0,
+            "Unassigned held action"
+        );
+        self.held_actions = reply.held_actions;
         self.actions = reply.actions;
         Ok((
             reply.gestures.into_iter().map(gesture).collect(),

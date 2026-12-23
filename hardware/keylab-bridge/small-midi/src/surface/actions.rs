@@ -419,6 +419,41 @@ mod tests {
     }
 
     #[test]
+    fn electric_piano_part_changes_pad_families_but_keeps_tremolo_and_cabinet_switches() {
+        let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
+        let mut actions = Actions {
+            controls: (28..36).chain([8, 9]).collect(),
+            ..setup()
+        };
+        // 200A Original has tremolo at 50%, direct output and volume at 80%.
+        let mut lights = ActionLights {
+            enabled: 0x3ff,
+            active: (1 << 2) | (1 << 4) | (1 << 8),
+            ..Default::default()
+        };
+        lights.colors[..4].fill(ActionColor::Cyan);
+        lights.colors[4..8].fill(ActionColor::Amber);
+        lights.colors[8..10].copy_from_slice(&[ActionColor::Cyan, ActionColor::Amber]);
+        actions.present(lights);
+        let mut colors = profile.colors(0, 0);
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[30], [0, 52, 63]);
+        assert_eq!(colors[32], [63, 25, 0]);
+        assert_eq!(colors[8..10], [[0, 52, 63], [7, 3, 0]]);
+        let before = colors;
+        actions.switch(&profile, 8);
+        lights.colors[..4].fill(ActionColor::Green);
+        lights.colors[4..8].fill(ActionColor::Cyan);
+        lights.active = (1 << 2) | (1 << 8);
+        actions.present(lights);
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[PART], [48, 12, 63]);
+        assert_eq!(colors[8..28], before[8..28]);
+        assert_eq!(colors[30], [0, 63, 24]);
+        assert_eq!(colors[32..36], [[0, 6, 7]; 4]);
+    }
+
+    #[test]
     fn piano_families_share_one_bright_selection_each_and_part_is_independent() {
         let profile = Profile::parse(include_str!("../../surface.txt")).unwrap();
         let mut actions = Actions {

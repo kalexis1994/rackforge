@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.17.0"
+version = "0.18.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -607,6 +607,10 @@ controls = [
   { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
 ]
 [surfaces.display.mapping.actions.plugins]
+"org.rackforge.rf-epiano" = [
+  "trem-off", "trem-light", "trem-original", "trem-cabinet",
+  "speaker-direct", "speaker-near", "speaker-far", "speaker-cabinet", "trem-switch", "speaker-switch"
+]
 "org.rackforge.lab.rf-d-voice" = [
   "osc-1", "osc-2", "osc-3", "noise", "external", "glide", "decay", "filter-mod", "wave-1", "wave-2"
 ]
@@ -635,6 +639,10 @@ controls = [
 ]
 
 [surfaces.display.mapping.actions.alternate_plugins]
+"org.rackforge.rf-epiano" = [
+  "level-soft", "level-back", "level-original", "level-lead",
+  "trem-subtle", "trem-medium", "trem-deep", "trem-full", "trem-switch", "speaker-switch"
+]
 "org.rackforge.lab.rf-d-voice" = [
   "osc-mod", "osc-3-key", "keys-third", "keys-two-thirds", "noise-color", "feedback", "s-trigger", "range-3",
   "wave-3", "voices"
@@ -653,6 +661,11 @@ controls = [
 switch_cc = 115
 controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
 [surfaces.display.mapping.layer.base_fallbacks]
+"org.rackforge.rf-epiano" = [
+  { controller = 96, parameter = "volume" },
+  { controller = 97, parameter = "tremolo" },
+  { controller = 98, parameter = "speaker" }
+]
 "org.rackforge.rf7" = [
   { controller = 110, parameter = "aftertouch_range" },
   { controller = 98, parameter = "breath_range" },
@@ -685,6 +698,8 @@ controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
   { controller = 99, parameter = "env-decay" }
 ]
 [surfaces.display.mapping.layer.plugins]
+# Three faders in B. The original three dials stay available for fine edits.
+"org.rackforge.rf-epiano" = ["volume", "tremolo", "speaker"]
 "org.rackforge.lab.rf-d-voice" = [
   "tune", "osc2_frequency", "osc3_frequency", "output_level",
   "headphones_level", "pitch_cv", "filter_cv", "loudness_cv",

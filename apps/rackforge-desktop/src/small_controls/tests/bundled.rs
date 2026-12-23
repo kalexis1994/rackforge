@@ -77,9 +77,20 @@ fn inspect_small_controller_maps() -> anyhow::Result<()> {
     let bindings = SurfaceBindings::new(&surface, &maps, &links);
     let profile = &surface.package;
     let mut checked = 0;
-    for plugin in &maps[&profile.driver_id].plugins {
-        let Ok(folders) = fs::read_dir(root.join("plugin-store/packages").join(&plugin.plugin_id))
-        else {
+    let mapped = maps[&profile.driver_id]
+        .plugins
+        .iter()
+        .map(|p| &p.plugin_id);
+    let defaults = surface
+        .policy
+        .layer
+        .iter()
+        .flat_map(|layer| layer.plugins.keys());
+    for plugin_id in mapped
+        .chain(defaults)
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let Ok(folders) = fs::read_dir(root.join("plugin-store/packages").join(plugin_id)) else {
             continue;
         };
         let Some((_, path)) = folders
@@ -99,8 +110,8 @@ fn inspect_small_controller_maps() -> anyhow::Result<()> {
             continue;
         }
         let schema: ParameterSchema = serde_json::from_slice(&fs::read(path)?)?;
-        let instance = format!("desktop.{}", plugin.plugin_id);
-        let compiled = bindings.compile(&plugin.plugin_id, &instance, &schema);
+        let instance = format!("desktop.{plugin_id}");
+        let compiled = bindings.compile(plugin_id, &instance, &schema);
         let mut targets = Vec::new();
         for cc in 0..120 {
             for link in compiled.iter().filter(|l| {
@@ -132,7 +143,7 @@ fn inspect_small_controller_maps() -> anyhow::Result<()> {
             .collect();
         println!(
             "{} {} | Fn {}",
-            plugin.plugin_id,
+            plugin_id,
             targets.join(" "),
             alternate.join(" ")
         );
@@ -257,7 +268,7 @@ fn base_fallbacks_require_both_a_free_control_and_a_free_parameter() {
 }
 
 #[test]
-fn part_selects_only_the_first_eight_pairs_and_rearms_pickup() {
+fn part_selects_only_assigned_controls_and_rearms_pickup() {
     let surface = bundled();
     let policy = surface.policy.layer.as_ref().unwrap();
     assert!(!policy.plugins.is_empty());
@@ -280,9 +291,10 @@ fn check_part_switch(plugin: &str) {
     let maps = Default::default();
     let bindings = SurfaceBindings::new(&surface, &maps, &[]);
     let mut links = bindings.compile(plugin, "desktop.main", &schema);
+    let assigned = &policy.controls[..policy.plugins[plugin].len()];
     assert_eq!(
         links.iter().filter(|l| l.layer() == MapLayer::Fn).count(),
-        16
+        assigned.len()
     );
     let mut layers = ControlLayers::default();
     layers.replace(vec![bindings.modifier().unwrap()]);
@@ -294,10 +306,10 @@ fn check_part_switch(plugin: &str) {
     assert!(base.apply(event(105, 60), |_| Some(60.)).is_some());
     assert!(layers.observe(event(115, 127), std::time::Instant::now()));
     for cc in (96..=104).chain(105..=113) {
-        let expected = if matches!(cc, 104 | 113) {
-            MapLayer::Base
-        } else {
+        let expected = if assigned.contains(&cc) {
             MapLayer::Fn
+        } else {
+            MapLayer::Base
         };
         assert_eq!(layers.layer_for(event(cc, 12), &links, |_| true), expected);
     }

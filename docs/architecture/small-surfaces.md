@@ -135,7 +135,9 @@ Drivers clear captured holds on discontinuity. Desktop releases its own
 gates on a layer change, guide exit, source change or disconnection.
 
 The optional `mapping.layer` table names an absolute latch CC, a list of
-control CCs and matching lists of parameter IDs per instrument. The
+control CCs and ordered lists of parameter IDs per instrument. A list
+can cover just the first N controls. It must contain at least one target
+and cannot exceed the number of controls. The remaining CCs stay on Base. The
 driver sends the latch on the control channel before simultaneous moves.
 Desktop compiles these defaults into vacant Fn slots. The user's modifier
 takes precedence. Unassigned controls retain their base action. After a

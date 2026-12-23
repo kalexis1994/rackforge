@@ -165,7 +165,7 @@ pub struct BaseFallback {
 }
 
 /// A physical latch publishes a dedicated CC with its absolute state.
-/// Targets are public parameter IDs, indexed in the order of the source CCs.
+/// Targets follow the source CC order. A shorter list leaves the tail on Base.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ControlLayer {
@@ -190,7 +190,7 @@ impl ControlLayer {
         }
         for (id, parameters) in &self.plugins {
             if id.trim().is_empty()
-                || parameters.len() != self.controls.len()
+                || !(1..=self.controls.len()).contains(&parameters.len())
                 || parameters.iter().any(|p| {
                     p.trim().is_empty() || p.len() > 128 || p.chars().any(char::is_control)
                 })

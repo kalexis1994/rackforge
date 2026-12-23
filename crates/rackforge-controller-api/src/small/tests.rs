@@ -153,6 +153,21 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
 }
 
 #[test]
+fn alternate_controls_accept_only_nonempty_prefixes() {
+    let mut layer = ControlLayer {
+        switch_cc: 115,
+        controls: vec![105, 106, 96],
+        plugins: [("p".into(), vec!["gain".into()])].into(),
+        base_fallbacks: Default::default(),
+    };
+    layer.validate().unwrap();
+    for invalid in [vec![], vec![String::new()], vec!["gain".into(); 4]] {
+        layer.plugins.insert("p".into(), invalid);
+        assert!(layer.validate().is_err());
+    }
+}
+
+#[test]
 fn alternate_actions_require_matching_slots_and_layer() {
     let mut policy: MappingPolicy = serde_json::from_str(
         r#"{

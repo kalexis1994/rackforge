@@ -139,6 +139,7 @@ impl Menu {
                 title: section.title.clone(),
                 short_title: section.short_title.clone(),
                 diagram: section.diagram,
+                rotary_controls: section.uses_rotary_controls(),
                 levels,
                 steps,
             }),

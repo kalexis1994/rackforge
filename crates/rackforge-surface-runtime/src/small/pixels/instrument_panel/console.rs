@@ -79,7 +79,7 @@ impl Canvas {
         }
     }
 
-    fn console_caption(&mut self, area: Area, text: &str, ink: Role, face: Face) {
+    pub(super) fn console_caption(&mut self, area: Area, text: &str, ink: Role, face: Face) {
         if self.viewport.spacious() {
             self.typeset(area, text, face, ink, Align::Center);
             return;
@@ -98,7 +98,9 @@ impl Canvas {
         let length = super::super::footer::condensed_width(&compact);
         if text.len() * 6 > area.width + 1
             && length <= area.width
-            && compact.bytes().all(|c| c.is_ascii_alphanumeric())
+            && compact
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'%'))
         {
             self.condensed_text(
                 area.x + (area.width - length) / 2,

@@ -2,14 +2,36 @@
 use super::{Area, Canvas, Diagram, Panel, Role};
 use std::f64::consts::TAU;
 
+/// Normalized cycles illustrate the active shapes, not a sampled audio signal.
+fn mixed_wave(t: f64, rate: f64, saw: f64, pulse: f64, width: f64, triangle: f64) -> f64 {
+    let phase = (t * (1. + 2. * rate)).fract();
+    let ramp = 2. * phase - 1.;
+    let square = if phase < width { 1. } else { -1. };
+    let mix = saw * ramp + pulse * square + triangle * (1. - 2. * ramp.abs());
+    0.5 + 0.44 * mix / (saw + pulse + triangle).max(1.)
+}
+
 fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
     let level = |i: usize| panel.levels[i].at(1000) as f64 / 1000.;
     match panel.diagram {
-        Diagram::Drawbars
+        Diagram::Analog
+        | Diagram::Drawbars
         | Diagram::Rockers
         | Diagram::Scanner
         | Diagram::Rotor
         | Diagram::Dials => unreachable!("console panels have no trace"),
+        Diagram::WaveBank | Diagram::WaveLfo => {
+            let (pulse, width, triangle) = if panel.diagram == Diagram::WaveLfo {
+                (level(3), 0.5, level(2))
+            } else {
+                (
+                    level(2),
+                    level(3),
+                    panel.levels.get(4).map_or(0., |p| p.at(1) as f64),
+                )
+            };
+            mixed_wave(t, level(0), level(1), pulse, width, triangle)
+        }
         Diagram::Oscillator => {
             let phase = (t * 2.).fract();
             let pulse = if phase < 0.5 - 0.44 * level(0) {

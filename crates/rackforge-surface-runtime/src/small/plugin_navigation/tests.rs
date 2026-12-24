@@ -642,6 +642,23 @@ fn preview_instrument_sections() {
             )
             .unwrap();
         }
+        if ui.sections[i].uses_rotary_controls() {
+            for binding in &ui.sections[i].controls {
+                enter(&mut menu, &ui, &[EncoderPress]);
+                assert_eq!(
+                    menu.page,
+                    Page::PluginParameterValue,
+                    "{}",
+                    binding.parameter
+                );
+                assert_eq!(
+                    menu.current_plugin_parameters()[menu.plugin_parameter_index].id,
+                    binding.parameter
+                );
+                enter(&mut menu, &ui, &[Button4, EncoderRight]);
+                assert_eq!(menu.page, Page::PluginLibrary);
+            }
+        }
         menu.apply_small_input(Button3, |_| Some(&ui));
     }
 }

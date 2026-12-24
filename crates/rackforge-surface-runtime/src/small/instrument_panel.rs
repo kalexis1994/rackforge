@@ -9,6 +9,8 @@ pub(super) struct Section {
     pub title: String,
     pub short_title: Option<String>,
     pub diagram: Diagram,
+    #[serde(default)]
+    pub rotary_controls: bool,
     pub controls: Vec<Binding>,
 }
 
@@ -22,6 +24,9 @@ pub(super) struct Binding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Diagram {
+    Analog,
+    WaveBank,
+    WaveLfo,
     Oscillator,
     LowPass,
     Adsr,
@@ -39,10 +44,21 @@ pub(crate) struct Panel {
     pub(super) title: String,
     pub(super) short_title: Option<String>,
     pub(super) diagram: Diagram,
+    pub(super) rotary_controls: bool,
     pub(super) levels: Vec<Position>,
     pub(super) steps: Vec<usize>,
     pub index: usize,
     pub count: usize,
+}
+
+impl Section {
+    pub(super) fn uses_rotary_controls(&self) -> bool {
+        self.rotary_controls
+            || matches!(
+                self.diagram,
+                Diagram::WaveBank | Diagram::WaveLfo | Diagram::Analog
+            )
+    }
 }
 
 pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
@@ -52,6 +68,8 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
     }
     for section in sections {
         let range = match section.diagram {
+            Diagram::WaveBank => 4..=5,
+            Diagram::WaveLfo => 4..=4,
             Diagram::Scanner => 3..=3,
             Diagram::Drawbars | Diagram::Rockers | Diagram::Rotor | Diagram::Dials => 2..=4,
             Diagram::Adsr => 4..=6,
@@ -60,7 +78,16 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
             _ => 2..=6,
         };
         let mut seen = std::collections::BTreeSet::new();
-        if !range.contains(&section.controls.len())
+        if (section.rotary_controls
+            && !matches!(
+                section.diagram,
+                Diagram::Adsr
+                    | Diagram::LowPass
+                    | Diagram::Oscillator
+                    | Diagram::Modulation
+                    | Diagram::Stereo
+            ))
+            || !range.contains(&section.controls.len())
             || !clean(&section.title)
             || section.title.len() > 16
             || section

@@ -134,6 +134,21 @@ Example section from an envelope panel
 }
 ```
 
+## Analog synth sections
+
+Use `analog` for a full-width strip of two to six knobs and latching buttons.
+A two-state control becomes a button. Filter and ADSR sections can set
+`rotary_controls` to true to keep the same hardware style beside the plot.
+
+| Diagram | Parameters in binding order |
+| --- | --- |
+| wave_bank | Frequency, saw enabled, pulse enabled, pulse width, optional triangle enabled |
+| wave_lfo | Rate, saw enabled, triangle enabled, square enabled |
+
+The plot combines the enabled shapes with equal weight. It shows a normalized
+cycle count and a flat line when all shapes are off. It is a visual guide,
+independent of the audio thread. Use short labels on dense strips.
+
 ## Console sections
 
 An instrument section may supply a short_title of up to eight bytes for

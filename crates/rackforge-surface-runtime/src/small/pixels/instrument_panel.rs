@@ -8,6 +8,7 @@ use crate::small::{
     instrument_panel::{Diagram, Panel},
 };
 
+mod analog;
 mod console;
 mod scope;
 
@@ -37,6 +38,10 @@ impl Canvas {
             self.console_panel(home, panel);
             return;
         }
+        if panel.diagram == Diagram::Analog {
+            self.analog_strip(home, panel, 0, Role::Value);
+            return;
+        }
         let large = self.viewport.spacious();
         let pad = if large { (w / 40).clamp(4, 10) } else { 2 };
         let caption = if large { (h / 5).clamp(12, 19) } else { 10 };
@@ -47,6 +52,8 @@ impl Canvas {
             (w * 41 / 100).min(w - 4 - home.tiles.len() * 14)
         };
         let accent = match panel.diagram {
+            Diagram::WaveBank => Role::Value,
+            Diagram::WaveLfo => Role::Edit,
             Diagram::Oscillator => Role::Brand,
             Diagram::LowPass => Role::Value,
             Diagram::Adsr => Role::Peak,
@@ -81,6 +88,10 @@ impl Canvas {
             self.portrait_text(pad, split - pad, bottom - caption + 1, &selected.value, 1);
         }
         let left = split + pad;
+        if panel.rotary_controls {
+            self.analog_strip(home, panel, left, accent);
+            return;
+        }
         let span = w - left - pad;
         let count = home.tiles.len();
         for (i, tile) in home.tiles.iter().enumerate() {

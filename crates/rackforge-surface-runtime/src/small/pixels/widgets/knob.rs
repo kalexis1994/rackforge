@@ -10,6 +10,16 @@ impl Canvas {
         position: Position,
         origin: Position,
     ) {
+        self.accented_knob(area, position, origin, Role::Brand);
+    }
+
+    pub(in crate::small::pixels) fn accented_knob(
+        &mut self,
+        area: Area,
+        position: Position,
+        origin: Position,
+        accent: Role,
+    ) {
         // Sample round contours at physical resolution on high-density panels.
         let scale = self.grid.scale;
         let radius = ((area.width.min(area.height) * scale - 1) / 2).min(44 * scale) as i32;
@@ -70,7 +80,7 @@ impl Canvas {
                     continue;
                 }
                 let ink = if bearing >= start.min(end) && bearing <= start.max(end) {
-                    Role::Brand
+                    accent
                 } else {
                     let division = bearing / (extent / 6.0);
                     if (division - division.round()).abs() * extent / 6.0 * radius as f64 <= 0.58 {

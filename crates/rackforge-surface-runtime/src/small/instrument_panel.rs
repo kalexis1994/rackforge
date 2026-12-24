@@ -24,6 +24,8 @@ pub(super) struct Binding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Diagram {
+    Illustrated,
+    Bellows,
     Analog,
     WaveBank,
     WaveLfo,
@@ -70,7 +72,7 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
         let range = match section.diagram {
             Diagram::WaveBank => 4..=5,
             Diagram::WaveLfo => 4..=4,
-            Diagram::Scanner => 3..=3,
+            Diagram::Scanner | Diagram::Illustrated | Diagram::Bellows => 3..=3,
             Diagram::Drawbars | Diagram::Rockers | Diagram::Rotor | Diagram::Dials => 2..=4,
             Diagram::Adsr => 4..=6,
             Diagram::Oscillator => 3..=6,

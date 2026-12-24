@@ -600,6 +600,33 @@ fn instrument_sections_separate_page_turns_from_control_focus() {
 }
 
 #[test]
+fn bellows_bind_direction_and_travel_to_the_drawing() {
+    let spec = r#"{"schema_version":2,"plugin_id":"test","home":{"layout":"instrument","sections":[
+        {"title":"Air","diagram":"bellows","controls":[{"parameter":"enabled","label":"Dir"},{"parameter":"shape","label":"Air"},{"parameter":"gain","label":"Travel"}]},
+        {"title":"Tone","diagram":"illustrated","controls":[{"parameter":"shape","label":"Type"},{"parameter":"enabled","label":"On"},{"parameter":"gain","label":"Level"}]}
+    ]}}"#;
+    let ui = parse(spec).unwrap();
+    let mut menu = instrument();
+    let image = |menu: &Menu| {
+        let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
+        let bytes = screen.artwork().encode(PixelFormat::MonoPages);
+        bytes
+            .chunks_exact(128)
+            .flat_map(|row| row[..40].iter().copied())
+            .collect::<Vec<_>>()
+    };
+    enter(&mut menu, &ui, &[EncoderPress]);
+    let initial = image(&menu);
+    menu.sync_instance_parameter("one", 1, 0.);
+    let reversed = image(&menu);
+    assert_ne!(initial, reversed);
+    menu.sync_instance_parameter("one", 0, 1.);
+    assert_ne!(reversed, image(&menu));
+    assert_eq!(enter(&mut menu, &ui, &[Button3]).title, "Tone");
+    assert_eq!(menu.take_command(), None);
+}
+
+#[test]
 #[ignore = "renders an external instrument package into a local preview directory"]
 fn preview_instrument_sections() {
     use std::{fs, path::PathBuf};
@@ -642,7 +669,13 @@ fn preview_instrument_sections() {
             )
             .unwrap();
         }
-        if ui.sections[i].uses_rotary_controls() {
+        if ui.sections[i].uses_rotary_controls()
+            || matches!(
+                ui.sections[i].diagram,
+                crate::small::instrument_panel::Diagram::Illustrated
+                    | crate::small::instrument_panel::Diagram::Bellows
+            )
+        {
             for binding in &ui.sections[i].controls {
                 enter(&mut menu, &ui, &[EncoderPress]);
                 assert_eq!(

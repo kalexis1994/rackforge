@@ -10,6 +10,7 @@ use crate::small::{
 
 mod analog;
 mod console;
+mod illustrated;
 mod scope;
 
 impl Canvas {
@@ -24,6 +25,10 @@ impl Canvas {
             },
             &format!("{}/{}", panel.index + 1, panel.count),
         );
+        if matches!(panel.diagram, Diagram::Illustrated | Diagram::Bellows) && w >= 100 && h >= 30 {
+            self.illustrated_panel(home, panel);
+            return;
+        }
         if w < 118 || h < 34 {
             self.ink = Role::Label;
             self.portrait_text(0, w, y + (h - 14) / 2, &selected.label, 1);

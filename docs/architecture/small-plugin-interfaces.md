@@ -134,6 +134,18 @@ Example section from an envelope panel
 }
 ```
 
+## Illustrated instrument sections
+
+Use `illustrated` with three editable controls. The first control supplies
+the artwork through its page frames. Enum frames follow schema choice order,
+even when choice values are not consecutive. The image stays visible when
+the encoder focuses the other two rows. A split point in MIDI notes appears
+as a note name. Small displays use condensed lettering for long registrations.
+
+Use `bellows` with direction (pull then push), air valve and travel. The arrows
+show the direction and the folds reflect the travel setting. Neither measures
+real-time pressure. The three controls use the same editor as other sections.
+
 ## Analog synth sections
 
 Use `analog` for a full-width strip of two to six knobs and latching buttons.

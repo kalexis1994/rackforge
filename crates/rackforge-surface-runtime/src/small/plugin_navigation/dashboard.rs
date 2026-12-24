@@ -104,6 +104,11 @@ impl Menu {
             if let Some(page) = ui.page(&descriptor.page) {
                 page.format_value(descriptor, current, &mut value);
             }
+            if matches!(&descriptor.kind, crate::ParameterKind::Float {unit: Some(unit), ..} if unit == "note")
+                && (0.0..=127.0).contains(&current)
+            {
+                value = crate::midi_note_name(current.round() as u8);
+            }
             let destination = self.parameter_destination(&descriptor.page, Some(&descriptor.id))?;
             let drawbars = if slot == 0 && section.diagram == Diagram::Drawbars {
                 let Destination::Parameter { index, .. } = destination else {
@@ -148,7 +153,7 @@ impl Menu {
             memory: None,
             knobs: vec![],
             illustration_rows: vec![],
-            symbol: if section.diagram == Diagram::Rotor {
+            symbol: if matches!(section.diagram, Diagram::Rotor | Diagram::Illustrated) {
                 self.live_program_symbol(ui, &section.controls[0].parameter)
                     .cloned()
                     .unwrap_or_default()

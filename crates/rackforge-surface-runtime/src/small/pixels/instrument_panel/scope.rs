@@ -14,7 +14,9 @@ fn mixed_wave(t: f64, rate: f64, saw: f64, pulse: f64, width: f64, triangle: f64
 fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
     let level = |i: usize| panel.levels[i].at(1000) as f64 / 1000.;
     match panel.diagram {
-        Diagram::Analog
+        Diagram::Illustrated
+        | Diagram::Bellows
+        | Diagram::Analog
         | Diagram::Drawbars
         | Diagram::Rockers
         | Diagram::Scanner

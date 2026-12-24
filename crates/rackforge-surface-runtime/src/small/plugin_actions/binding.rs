@@ -67,6 +67,12 @@ fn valid_target(action: &ActionTarget) -> bool {
         && valid_text(&action.label)
         && action.label.len() <= 32
         && action.valid_cycle()
+        && (action.capture.is_empty()
+            || (action.choice.is_some()
+                && action.capture.len() <= 16
+                && action.capture.iter().enumerate().all(|(i, id)| {
+                    valid_text(id) && id != &action.parameter && !action.capture[..i].contains(id)
+                })))
         && (!action.momentary
             || (action.choice.is_none() && action.cycle.is_none() && action.value.is_none()))
         && action

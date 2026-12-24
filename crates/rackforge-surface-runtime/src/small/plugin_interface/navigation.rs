@@ -65,6 +65,11 @@ pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, Strin
     let Some(HomeSpec::Dashboard { components }) = home else {
         return Ok(Vec::new());
     };
+    let max_indicators = if matches!(components.first(), Some(Component::Drawbars { .. })) {
+        3
+    } else {
+        2
+    };
     let mut indicators = BTreeSet::new();
     let mut banks = BTreeSet::new();
     let mut knobs = BTreeSet::new();
@@ -116,7 +121,7 @@ pub(super) fn components(home: Option<HomeSpec>) -> Result<Vec<Component>, Strin
             }
         };
         if !supported
-            || indicators.len() + banks.len() > 2
+            || indicators.len() + banks.len() > max_indicators
             || knobs.len() > 32
             || (!knobs.is_empty() && (!indicators.is_empty() || !banks.is_empty()))
         {

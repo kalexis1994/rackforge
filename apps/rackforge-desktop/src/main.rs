@@ -8367,6 +8367,22 @@ fn start_desktop_audio(
     )
 }
 
+/// A bundle digest identifies content. Its lexical order says nothing about age.
+/// Keep newer releases and independently installed builds at the same version.
+fn keep_installed_controller(current: &str, bundled: &str) -> bool {
+    use semver::Version;
+    let (Ok(current), Ok(bundled)) = (Version::parse(current), Version::parse(bundled)) else {
+        return true;
+    };
+    match current.cmp_precedence(&bundled) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => {
+            current.build == bundled.build || !current.build.as_str().starts_with("bundled.")
+        }
+    }
+}
+
 /// Install the bundled package using the same manifest as the controller catalog.
 fn ensure_bundled_controller(rackforge_root: &Path) {
     if !cfg!(feature = "bundled-controller") {
@@ -8423,12 +8439,7 @@ fn ensure_bundled_controller(rackforge_root: &Path) {
                 record.id == manifest.id
                     && (!record.enabled
                         || record.trust != rackforge_controller_package::PackageTrust::Official
-                        || semver::Version::parse(&record.version)
-                            .and_then(|current| {
-                                semver::Version::parse(&manifest.version)
-                                    .map(|bundled| current >= bundled)
-                            })
-                            .unwrap_or(true))
+                        || keep_installed_controller(&record.version, &manifest.version))
             })
         })
         .unwrap_or(false);

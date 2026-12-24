@@ -16,6 +16,8 @@ mod instrument_tests;
 #[cfg(test)]
 mod interaction_tests;
 mod keys;
+mod layer_guide;
+pub use layer_guide::{LayerCursor, LayerTarget};
 mod live;
 mod loading;
 mod mixer;

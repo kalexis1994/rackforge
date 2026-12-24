@@ -6,9 +6,35 @@ use rackforge_controller_api::small::{ActionColor, ActionLayout, ActionLights, P
 
 const PART: usize = 7;
 const FIRST_PAD: usize = 28;
+/// Decide on release so opening help never fires a short press first.
+#[derive(Default)]
+pub(crate) struct GuideButton {
+    down: bool,
+    pub(crate) held: bool,
+}
+
+impl GuideButton {
+    fn tapped(&mut self, event: u8) -> bool {
+        use crate::panel_protocol::{HOLD, RELEASE};
+        match event & 0xc0 {
+            0 => self.down = true,
+            HOLD if self.down => self.held = true,
+            RELEASE => {
+                let tap = self.down && !self.held;
+                *self = Self::default();
+                return tap;
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Actions {
     guide: Option<usize>,
+    pub(crate) bank_button: GuideButton,
+    pub(crate) layer_button: GuideButton,
     controls: Vec<usize>,
     lights: ActionLights,
     pending: Vec<u8>,
@@ -60,19 +86,24 @@ impl Actions {
             .filter(|&slot| self.lights.accepts(slot))
     }
     pub fn switch(&mut self, profile: &Profile, event: u8) {
-        if event & 0xc0 != 0 {
+        let Some(i) = (event & 63).checked_sub(1).map(usize::from) else {
             return;
-        }
-        let i = usize::from(event - 1);
+        };
         if i >= 24 || profile.reserved(i) {
             return;
         }
         if Some(i) == self.guide {
-            self.enqueue(0);
+            if self.bank_button.tapped(event) {
+                self.enqueue(0);
+            }
         } else if i == PART && self.layer_cc.is_some() {
-            self.alternate = !self.alternate;
-            self.publish_layer = true;
-        } else if let Some(slot) = self.slot(i) {
+            if self.layer_button.tapped(event) {
+                self.alternate = !self.alternate;
+                self.publish_layer = true;
+            }
+        } else if event & 0xc0 == 0
+            && let Some(slot) = self.slot(i)
+        {
             self.enqueue(slot);
         }
     }
@@ -174,6 +205,7 @@ fn action_color(family: ActionColor, active: bool, focused: bool) -> [u8; 3] {
         ActionColor::Violet => [46, 6, 63],
         ActionColor::Blue => [5, 13, 63],
         ActionColor::Red => [63, 2, 5],
+        ActionColor::White => [63; 3],
     };
     rgb.map(|c| match (active, focused) {
         (false, false) => c / 8,
@@ -194,6 +226,47 @@ mod tests {
             layer_cc: Some(115),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn layer_help_does_not_switch_banks_or_publish_a_layer_change() {
+        let mut actions = setup();
+        let profile = Profile::default();
+        let mut cc = vec![];
+        for alternate in [false, true] {
+            actions.switch(&profile, 8);
+            assert!(actions.finish(&mut cc).is_empty());
+            actions.switch(&profile, 8 | HOLD);
+            assert!(actions.layer_button.held);
+            assert!(!actions.bank_button.held);
+            actions.switch(&profile, 8 | RELEASE);
+            assert!(!actions.layer_button.held);
+            assert_eq!(actions.alternate, alternate);
+            assert!(actions.finish(&mut cc).is_empty());
+            assert!(cc.is_empty());
+            actions.switch(&profile, 8);
+            actions.switch(&profile, 8 | RELEASE);
+            actions.finish(&mut cc);
+            assert_eq!(cc, [[176, 115, if alternate { 0 } else { 127 }]]);
+            cc.clear();
+        }
+    }
+
+    #[test]
+    fn help_is_momentary_and_a_short_release_alone_changes_bank() {
+        let mut actions = setup();
+        let profile = Profile::default();
+        actions.switch(&profile, 2);
+        assert!(actions.pending.is_empty());
+        actions.switch(&profile, HOLD | 2);
+        assert!(actions.bank_button.held);
+        actions.switch(&profile, RELEASE | 2);
+        assert!(!actions.bank_button.held);
+        assert!(actions.pending.is_empty());
+        actions.switch(&profile, 2);
+        actions.switch(&profile, RELEASE | 2);
+        actions.switch(&profile, RELEASE | 2);
+        assert_eq!(actions.pending, [0]);
     }
 
     #[test]
@@ -324,6 +397,7 @@ mod tests {
             (0, ActionColor::Cyan, 1, [0, 52, 63], [0, 9, 15]),
         ] {
             actions.switch(&profile, PART as u8 + 1);
+            actions.switch(&profile, (PART as u8 + 1) | RELEASE);
             lights.colors[0] = color;
             lights.active = active;
             actions.present(lights);
@@ -449,6 +523,7 @@ mod tests {
         assert_eq!(colors[33], [46, 6, 63]);
         assert_eq!(colors[34], [5, 0, 7]);
         actions.switch(&profile, 8);
+        actions.switch(&profile, 8 | RELEASE);
         lights.colors[..4].fill(ActionColor::Amber);
         lights.colors[4..8].fill(ActionColor::Green);
         lights.colors[9] = ActionColor::Green;
@@ -484,6 +559,7 @@ mod tests {
         assert_eq!(colors[8..10], [[0, 52, 63], [7, 3, 0]]);
         let before = colors;
         actions.switch(&profile, 8);
+        actions.switch(&profile, 8 | RELEASE);
         lights.colors[..4].fill(ActionColor::Green);
         lights.colors[4..8].fill(ActionColor::Cyan);
         lights.active = (1 << 2) | (1 << 8);
@@ -521,6 +597,7 @@ mod tests {
         assert_eq!(colors[20..28], [INHERIT; 8]);
         let previous = colors;
         actions.switch(&profile, 8);
+        actions.switch(&profile, 8 | RELEASE);
         actions.illuminate(&profile, &mut colors);
         assert_eq!(colors[PART], [48, 12, 63]);
         assert_eq!(colors[8..], previous[8..]);
@@ -535,11 +612,16 @@ mod tests {
         };
         let mut lights = ActionLights {
             enabled: 0x3ff,
-            active: 0xe8,
+            active: 0xe5,
             focus: 5,
             ..Default::default()
         };
-        lights.colors[..4].fill(ActionColor::Cyan);
+        lights.colors[..4].copy_from_slice(&[
+            ActionColor::White,
+            ActionColor::Red,
+            ActionColor::Blue,
+            ActionColor::Violet,
+        ]);
         lights.colors[4..8].fill(ActionColor::Amber);
         lights.colors[8..10].fill(ActionColor::Violet);
         let mut previous = None;
@@ -547,6 +629,8 @@ mod tests {
             actions.present(lights);
             let mut colors = profile.colors(tick, 0);
             actions.illuminate(&profile, &mut colors);
+            assert_eq!(colors[28], [63; 3]);
+            assert_eq!(colors[30], [5, 13, 63]);
             // The transport stays dark and the LCD buttons inherit SMALL.
             assert_eq!(colors[20..28], [INHERIT; 8]);
             if let Some(before) = previous {
@@ -567,7 +651,7 @@ mod tests {
     fn switch_edges_are_distinct_and_personal_chords_win() {
         let mut actions = setup();
         let profile = Profile::parse("tap bank+play = previous").unwrap();
-        for edge in [2, 8, 8 | HOLD, 8 | RELEASE, 9] {
+        for edge in [2, 8, 8 | RELEASE, 9] {
             actions.switch(&profile, edge);
         }
         let mut cc = vec![];
@@ -584,7 +668,7 @@ mod tests {
         assert_eq!(colors[8], [0, 7, 3]);
         assert_eq!(colors[7], [48, 12, 63]);
         let profile = Profile::default();
-        for edge in [9, 9 | RELEASE, 2, 8] {
+        for edge in [9, 9 | RELEASE, 2, 2 | RELEASE, 8, 8 | RELEASE] {
             actions.switch(&profile, edge);
         }
         assert_eq!(actions.finish(&mut cc), [2, 0]);

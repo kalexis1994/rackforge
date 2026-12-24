@@ -61,7 +61,7 @@ impl Canvas {
             let h = top + (row + 1) * height / rows - y - 1;
             let w = width - left;
             let focused = row + first_indicator == home.selected;
-            if self.viewport.spacious() {
+            if self.viewport.spacious() && h >= 22 {
                 let inset = (h / 10).clamp(2, 6);
                 let panel = Area {
                     x: left,
@@ -102,6 +102,16 @@ impl Canvas {
             }
             self.ink = if focused { Role::Focus } else { Role::Strip };
             self.fill(left, y, w, h);
+            if h < 16 {
+                self.ink = if focused { Role::OnFocus } else { Role::Value };
+                let caption = match tile.value.to_ascii_lowercase().as_str() {
+                    "on" => format!("{} +", tile.label),
+                    "off" => format!("{} -", tile.label),
+                    _ => tile.value.clone(),
+                };
+                self.portrait_text(left, w, y + h.saturating_sub(7) / 2, &caption, 1);
+                continue;
+            }
             let scale = if h >= 36 && tile.value.chars().count() * 12 <= w {
                 2
             } else {

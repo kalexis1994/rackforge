@@ -6,6 +6,7 @@ use serde::Deserialize;
 use std::collections::BTreeSet;
 mod binding;
 pub(super) use binding::{ActionSpec, validate};
+mod capture;
 mod numeric;
 use numeric::ValueStep;
 
@@ -24,6 +25,8 @@ struct ActionTarget {
     #[serde(default)]
     momentary: bool,
     cycle: Option<Cycle>,
+    #[serde(default)]
+    capture: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,6 +147,7 @@ struct Entry {
     color: ActionColor,
     state: String,
     edit: ActionEdit,
+    capture: Vec<capture::Stop>,
 }
 
 pub struct ActionGuide {
@@ -168,6 +172,17 @@ impl Menu {
         layout: &ActionLayout,
         alternate: bool,
     ) -> Option<ActionGuide> {
+        self.plugin_actions_for_bank(instance, ui, layout, alternate, false)
+    }
+
+    pub fn plugin_actions_for_bank(
+        &self,
+        instance: &str,
+        ui: &PluginInterface,
+        layout: &ActionLayout,
+        alternate: bool,
+        second: bool,
+    ) -> Option<ActionGuide> {
         if self.active_plugin_instance_id.as_deref() != Some(instance)
             || self.parameter_target.is_some()
             || self.is_plugin_loading()
@@ -181,18 +196,28 @@ impl Menu {
             Some(_) => (base, "Actions A"),
             None => (base, "Actions"),
         };
+        let bank = layout.second_bank.get(&self.active_plugin_id);
+        let title = if bank.is_some() {
+            if second { "Bank 2" } else { "Bank 1" }
+        } else {
+            title
+        };
         let entries: Vec<_> = layout
             .controls
             .iter()
             .take(32)
             .enumerate()
             .filter_map(|(index, control)| {
-                let spec = match assignments {
-                    Some(ids) => {
-                        let id = ids.get(index)?;
-                        ui.actions.iter().find(|a| &a.id == id)?
+                let spec = if second && let Some(id) = bank.and_then(|ids| ids.get(index)) {
+                    ui.actions.iter().find(|a| &a.id == id)?
+                } else {
+                    match assignments {
+                        Some(ids) => {
+                            let id = ids.get(index)?;
+                            ui.actions.iter().find(|a| &a.id == id)?
+                        }
+                        None => ui.actions.get(index)?,
                     }
-                    None => ui.actions.get(index)?,
                 };
                 let spec = spec.target(self)?;
                 let p = schema
@@ -206,7 +231,18 @@ impl Menu {
                     return None;
                 }
                 let (active, value, color) = spec.resolve(&p.kind, current)?;
+                let mut capture = Vec::new();
+                if !spec.capture.is_empty() && spec.choice.map(f64::from) == Some(value) {
+                    for id in &spec.capture {
+                        let parameter = schema
+                            .parameters
+                            .iter()
+                            .find(|p| p.id == *id && !p.flags.read_only)?;
+                        capture.push(capture::Stop::new(parameter.index, &parameter.kind)?);
+                    }
+                }
                 Some(Entry {
+                    capture,
                     slot: index as u8 + 1,
                     control: control.label.clone(),
                     action: spec.label.clone(),
@@ -290,6 +326,23 @@ impl ActionGuide {
             .slot
     }
     pub fn screen(&self, viewport: Viewport, slot: u8) -> SmallScreen {
+        self.list_screen(viewport, slot, 0)
+    }
+
+    /// The help overlay lasts only while the hardware guide button is held.
+    pub fn help_screen(&self, viewport: Viewport, slot: u8, notes: u32) -> SmallScreen {
+        use super::SoftKey;
+        let mut screen = self.list_screen(viewport, slot, notes);
+        screen.keys = [
+            SoftKey::Unavailable,
+            SoftKey::Up,
+            SoftKey::Down,
+            SoftKey::Unavailable,
+        ];
+        screen
+    }
+
+    fn list_screen(&self, viewport: Viewport, slot: u8, notes: u32) -> SmallScreen {
         let selected = self
             .entries
             .iter()
@@ -298,6 +351,9 @@ impl ActionGuide {
         viewport
             .list(self.title, selected, self.entries.len(), |i| {
                 let entry = &self.entries[i];
+                if notes & (1 << (entry.slot - 1)) != 0 {
+                    return Row::new(format!("{} Note", entry.control));
+                }
                 Row::new(format!("{} {}", entry.control, entry.action))
                     .value(&entry.state)
                     .active(entry.active)

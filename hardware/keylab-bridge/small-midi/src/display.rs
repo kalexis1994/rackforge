@@ -167,6 +167,15 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
             })
             .unwrap_or_default();
         let response = FrameReply {
+            guide_held: header.poll_controls
+                && endpoint.actions().is_some_and(|a| a.bank_button.held),
+            layer_held: header.poll_controls
+                && endpoint.actions().is_some_and(|a| a.layer_button.held),
+            positions: if header.poll_controls && lights.enabled != 0 {
+                endpoint.positions()
+            } else {
+                Vec::new()
+            },
             actions,
             held_actions,
             sequence,

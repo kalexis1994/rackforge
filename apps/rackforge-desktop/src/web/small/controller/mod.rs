@@ -152,6 +152,8 @@ async fn drive(
     }
     #[cfg(desktop_host)]
     let mut guide = None;
+    #[cfg(desktop_host)]
+    let mut layer_cursor = rackforge_surface_runtime::small::LayerCursor::default();
     let mut inputs = Vec::new();
     loop {
         interval.tick().await;
@@ -165,11 +167,8 @@ async fn drive(
                 inputs.clear();
                 terminal.actions.clear();
                 terminal.held_actions = 0;
-                #[cfg(desktop_host)]
-                if guide.is_some() {
-                    // Close through Desktop so it can release any gates owned by the guide.
-                    terminal.actions.push(0);
-                }
+                terminal.guide_held = false;
+                terminal.layer_held = false;
                 current = selected;
             }
         }
@@ -179,16 +178,30 @@ async fn drive(
             if let Some(lights) = &mut terminal.action_lights {
                 *lights = Default::default();
                 if let Some(session) = &session
-                    && (guide.is_some()
-                        || (current == Source::Session && terminal.actions.contains(&0)))
+                    && (guide.is_some() || current == Source::Session)
                 {
                     let (reply, response) = tokio::sync::oneshot::channel();
+                    let layer_help = if terminal.layer_held
+                        && !terminal.guide_held
+                        && let Some(layer) = &session.profile.policy.layer
+                        && !layer.guide_groups.is_empty()
+                    {
+                        layer_cursor.browse(&layer.guide_groups, &inputs);
+                        Some(layer_cursor)
+                    } else {
+                        layer_cursor = Default::default();
+                        None
+                    };
                     let request = crate::small_controls::actions::GuideRequest {
                         profile: session.profile.clone(),
                         viewport,
                         previous: guide.take(),
+                        session_visible: current == Source::Session,
+                        help: terminal.guide_held,
+                        layer_help,
                         actions: std::mem::take(&mut terminal.actions),
                         held_actions: terminal.held_actions,
+                        positions: std::mem::take(&mut terminal.positions),
                         inputs: std::mem::take(&mut inputs),
                         reply,
                     };
@@ -196,11 +209,12 @@ async fn drive(
                         .channel
                         .send(super::DesktopControlCall::SmallActions(Box::new(request)))
                         .map_err(|_| anyhow!("Desktop control channel closed"))?;
-                    guide = response.await?;
+                    let (next, screen) = response.await?;
+                    guide = next;
                     if let Some(g) = &guide {
                         *lights = g.lights;
-                        overlay = Some(g.screen.clone());
                     }
+                    overlay = screen;
                 }
             }
             let mut screen = match overlay {
@@ -211,6 +225,14 @@ async fn drive(
             };
             screen.set_animation_time(cache.animation_start.get_or_init(Instant::now).elapsed());
             let (gestures, messages) = terminal.sync(screen, poll).await?;
+            #[cfg(desktop_host)]
+            if terminal.layer_held
+                && let Some(layer) = session
+                    .as_ref()
+                    .and_then(|s| s.profile.policy.layer.as_ref())
+            {
+                layer_cursor.follow(&layer.guide_groups, &messages);
+            }
             #[cfg(desktop_host)]
             if let Some(session) = &session
                 && (!registered || !messages.is_empty())

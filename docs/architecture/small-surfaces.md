@@ -115,16 +115,39 @@ layers. The wire format stays the same.
 
 A driver that advertises `plugin_actions = true` in DisplayReady reads 32
 extra bytes after every header. A zero byte keeps the usual physical route.
-Bits 0–5 select green, cyan, amber, violet, blue or red (1–6). Bit 6 indicates
+Bits 0–5 select green, cyan, amber, violet, blue, red or white (1–7). Bit 6 indicates
 an active function and bit 7 identifies the single focused input. Only slots
 declared by the layout may light. The driver owns brightness and calibration.
 The original frame remains unchanged on connections without this negotiation.
 
 The optional FrameReply `actions` array holds up to 32 ordered presses.
-Zero toggles the guide. Slots 1–32 refer to enabled entries on that frame.
+A zero from a short guide press switches banks on release. A long press
+instead sets `guide_held` on every poll until release. The overlay is
+read-only and does not change the underlying navigation stack. The driver
+reports the release even if there are no other inputs. The optional
+`actions.second_bank` table overrides a prefix of physical slots by plugin ID,
+independently of the control layer. An instrument with two banks starts on
+bank one. For one bank, the driver routes pads to notes until the first tap.
+Slots 1–32 refer to enabled entries on that frame.
 Only physical polls accept them. Desktop owns the guide per connection and
 discards stale actions on changes of source, instrument or mode. A pad's
 release follows the owner of its press, including across guide transitions.
+
+A package may describe `layer.guide_groups` using a label, a short prefix
+and an ordered list of CCs for each group. These lists describe the full
+physical rows, including controls that keep their base assignments.
+The layer switch reports `layer_held` during a long press. Only a short
+press emits the layer CC, on release. In Play, the guide resolves the
+current instrument's assignments, including session overrides, layer
+fallbacks and master controls. One list interleaves groups by physical
+position, skipping missing positions. Encoder turns and Up/Down navigate
+the entire list. The cursor follows incoming control movements without
+replaying them. The action guide remains scoped to the current bank.
+
+An optional `positions` array carries up to 16 absolute seven-bit positions
+in physical order. It is a snapshot, never a list of MIDI edits. Desktop
+only applies positions on an explicit capture action with the correct
+count in the base layer.
 
 A control can declare `reports_hold = true` to support momentary actions.
 On physical polls the driver sends `held_actions` as a 32-bit unsigned

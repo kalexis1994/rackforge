@@ -51,7 +51,10 @@ pub(super) struct Driver {
     pub controls: bool,
     pub action_lights: Option<ActionLights>,
     pub actions: Vec<u8>,
+    pub positions: Vec<u8>,
     pub held_actions: u32,
+    pub guide_held: bool,
+    pub layer_held: bool,
     hold_mask: u32,
     transport: Transport,
     format: PixelFormat,
@@ -138,7 +141,10 @@ impl Driver {
             fps,
             action_lights: ready.plugin_actions.then(ActionLights::default),
             actions: Vec::new(),
+            positions: Vec::new(),
             held_actions: 0,
+            guide_held: false,
+            layer_held: false,
             hold_mask: profile
                 .mapping
                 .as_ref()
@@ -223,8 +229,11 @@ impl Driver {
             reply.held_actions & !(enabled & self.hold_mask) == 0,
             "Unassigned held action"
         );
+        self.guide_held = reply.guide_held;
+        self.layer_held = reply.layer_held;
         self.held_actions = reply.held_actions;
         self.actions = reply.actions;
+        self.positions = reply.positions;
         Ok((
             reply.gestures.into_iter().map(gesture).collect(),
             reply.controls,

@@ -1,7 +1,8 @@
 //! The host renders SMALL. A controller owns physical transfer, input and feedback.
 mod actions;
 pub use actions::{
-    ActionColor, ActionControl, ActionLayout, ActionLights, BaseFallback, ControlLayer,
+    ActionColor, ActionControl, ActionLayout, ActionLights, BaseFallback, ControlGroup,
+    ControlLayer,
 };
 mod mapping;
 mod performance;
@@ -179,6 +180,15 @@ pub struct FrameReply {
     pub sequence: u32,
     pub gestures: Vec<Gesture>,
     pub controls: Vec<[u8; 3]>,
+    /// Current physical positions in bank order. Never replay these as MIDI.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<u8>,
+    /// True only while the dedicated help switch is held past its threshold.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guide_held: bool,
+    /// The layer switch has crossed its hold threshold and is still down.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub layer_held: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub actions: Vec<u8>,
     /// Snapshot of held slots. A bit alone never starts an action.
@@ -198,6 +208,10 @@ impl FrameReply {
             || self.actions.len() > MAX_GESTURES
             || self.actions.iter().any(|&slot| slot > 32)
             || (!header.poll_controls && (!self.actions.is_empty() || self.held_actions != 0))
+            || self.positions.len() > 16
+            || self.positions.iter().any(|&value| value > 127)
+            || (!header.poll_controls
+                && (self.guide_held || self.layer_held || !self.positions.is_empty()))
             || self.controls.len() > MAX_CONTROLS
             || (!header.poll_controls && !self.controls.is_empty())
         {

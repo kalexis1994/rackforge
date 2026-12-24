@@ -66,6 +66,10 @@ impl Session {
         Ok(reply)
     }
 
+    pub fn fader_positions(&self) -> Vec<u8> {
+        self.controls.fader_positions()
+    }
+
     pub fn notes(&mut self) -> Result<rackforge_controller_api::small::PerformanceBatch> {
         let mut batch = self.controls.notes(&mut self.device)?;
         self.surface.actions.notes(&mut batch);

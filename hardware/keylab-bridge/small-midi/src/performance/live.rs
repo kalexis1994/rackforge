@@ -16,6 +16,18 @@ pub(crate) struct LiveControls {
 }
 
 impl LiveControls {
+    /// The same deadband and endpoint calibration as ordinary fader messages.
+    /// Capturing a silent connection must not emit any control changes.
+    pub(crate) fn fader_positions(&self) -> Vec<u8> {
+        self.analog.map_or_else(Vec::new, |raw| {
+            raw[..9]
+                .iter()
+                .enumerate()
+                .map(|(i, &v)| normalized(i, v) as u8)
+                .collect()
+        })
+    }
+
     pub(crate) fn armed(&self) -> bool {
         self.armed
     }
@@ -137,6 +149,23 @@ fn scale(raw: u16, low: u16, high: u16, maximum: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_includes_untouched_faders_without_replaying_them_as_motion() {
+        let mut controls = LiveControls::default();
+        assert!(controls.fader_positions().is_empty());
+        let mut packet = Vec::new();
+        let mut raw = [0; 12];
+        raw[1] = 2048;
+        raw[8] = 4095;
+        controls.positions(raw, &mut packet);
+        assert!(packet.is_empty());
+        assert_eq!(controls.fader_positions(), [0, 64, 0, 0, 0, 0, 0, 0, 127]);
+        raw[0] = 4095;
+        controls.positions(raw, &mut packet);
+        assert_eq!(controls.fader_positions()[0], 127);
+        assert_eq!(packet.len(), 3);
+    }
 
     #[test]
     fn faders_ignore_initial_positions_noise_and_unconfigured_pedal() {

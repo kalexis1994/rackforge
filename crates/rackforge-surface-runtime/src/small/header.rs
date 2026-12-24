@@ -79,6 +79,15 @@ pub struct ControlFeedback {
 }
 
 impl ControlFeedback {
+    pub fn bank(label: &str, second: bool) -> Self {
+        Self {
+            name: "Bank".into(),
+            value: label.into(),
+            position: Position::from_fraction(if second { 1.0 } else { 0.0 }),
+            pickup: None,
+            fn_layer: false,
+        }
+    }
     pub fn layer(alternate: bool) -> Self {
         Self {
             name: "Layer".into(),

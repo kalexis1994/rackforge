@@ -165,7 +165,7 @@ impl PluginInterface {
             || doc.programs.is_some();
         if !matches!(doc.schema_version, 1 | 2)
             || doc.plugin_id != plugin_id
-            || doc.live_parameters.len() > 8
+            || doc.live_parameters.len() > 16
             || doc
                 .live_parameters
                 .iter()

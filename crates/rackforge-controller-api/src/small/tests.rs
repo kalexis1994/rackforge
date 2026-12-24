@@ -61,6 +61,9 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     assert_eq!(FrameHeader::decode(header.encode(), 2), None);
     assert_eq!(FrameHeader::decode(header.encode(), 3).unwrap(), header);
     let mut reply = FrameReply {
+        positions: Vec::new(),
+        guide_held: false,
+        layer_held: false,
         held_actions: 0,
         actions: vec![],
         sequence: 3,
@@ -69,6 +72,15 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     };
     assert!(reply.validate(&header).is_err());
     reply.controls.clear();
+    reply.guide_held = true;
+    assert!(reply.validate(&header).is_err());
+    reply.guide_held = false;
+    reply.layer_held = true;
+    assert!(reply.validate(&header).is_err());
+    reply.layer_held = false;
+    reply.positions = vec![127; 9];
+    assert!(reply.validate(&header).is_err());
+    reply.positions.clear();
     assert!(
         !serde_json::to_string(&reply)
             .unwrap()
@@ -79,6 +91,11 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     reply.held_actions = 0;
     reply.controls.push([176, 100, 9]);
     header.poll_controls = true;
+    for invalid in [vec![128], vec![0; 17]] {
+        reply.positions = invalid;
+        assert!(reply.validate(&header).is_err());
+    }
+    reply.positions = vec![127; 9];
     reply.validate(&header).unwrap();
     for item in [
         [144, 60, 127],
@@ -122,6 +139,18 @@ fn small_mapping_rejects_colliding_controls_and_preserves_other_ports() {
 }
 
 #[test]
+fn white_uses_the_next_free_color_code() {
+    let mut lights = ActionLights {
+        enabled: 3,
+        ..Default::default()
+    };
+    lights.colors[0] = ActionColor::Red;
+    lights.colors[1] = ActionColor::White;
+    assert_eq!(&lights.encode()[..2], &[6, 7]);
+    assert_eq!(ActionLights::decode(lights.encode(), 2), Some(lights));
+}
+
+#[test]
 fn guide_masks_cannot_authorize_unknown_inputs() {
     let lights = ActionLights {
         enabled: 5,
@@ -133,7 +162,7 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
     let mut malformed = lights.encode();
     malformed[1] = 64;
     assert!(ActionLights::decode(malformed, 3).is_none());
-    malformed[1] = 7;
+    malformed[1] = 8;
     assert!(ActionLights::decode(malformed, 3).is_none());
     malformed[1] = 129;
     malformed[2] = 130;
@@ -150,6 +179,7 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
             }],
             plugins: Default::default(),
             alternate_plugins: Default::default(),
+            second_bank: Default::default(),
         }),
         ..Default::default()
     };
@@ -157,9 +187,26 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
 }
 
 #[test]
+fn guide_groups_include_shared_controls_but_never_the_layer_switch() {
+    let mut layer: ControlLayer = serde_json::from_str(
+        r#"{
+        "switch_cc":115,"controls":[105,106],"plugins":{},
+        "guide_groups":[{"label":"Faders","prefix":"F","controllers":[105,106,113]}]
+    }"#,
+    )
+    .unwrap();
+    layer.validate().unwrap();
+    for invalid in [vec![], vec![105, 105], vec![115], vec![120]] {
+        layer.guide_groups[0].controllers = invalid;
+        assert!(layer.validate().is_err());
+    }
+}
+
+#[test]
 fn alternate_controls_accept_only_nonempty_prefixes() {
     let mut layer = ControlLayer {
         switch_cc: 115,
+        guide_groups: vec![],
         controls: vec![105, 106, 96],
         plugins: [("p".into(), vec!["gain".into()])].into(),
         base_fallbacks: Default::default(),
@@ -185,6 +232,7 @@ fn alternate_actions_require_matching_slots_and_layer() {
     assert!(policy.validate().is_err());
     policy.layer = Some(ControlLayer {
         switch_cc: 115,
+        guide_groups: vec![],
         controls: vec![105],
         plugins: [("p".into(), vec!["gain".into()])].into(),
         base_fallbacks: Default::default(),

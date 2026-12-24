@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.20.0"
+version = "0.23.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -597,6 +597,8 @@ controls = [
   { input = "pad5", label = "Pad 5", reports_hold = true }, { input = "pad6", label = "Pad 6", reports_hold = true },
   { input = "pad7", label = "Pad 7", reports_hold = true }, { input = "pad8", label = "Pad 8", reports_hold = true },
   { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
+  { input = "program", label = "Prog" }, { input = "save", label = "Save" },
+  { input = "scale", label = "Scale" },
 ]
 [surfaces.display.mapping.actions.plugins]
 "org.rackforge.rftines" = [
@@ -630,8 +632,15 @@ controls = [
   "lid-low", "lid-short", "lid-half", "lid-full", "grand-action", "upright-action"
 ]
 "org.rackforge.organ" = [
-  "rotary-off", "rotary-brake", "rotary-slow", "rotary-fast",
-  "percussion", "harmonic", "volume", "decay", "upper-scanner", "lower-scanner"
+  "rotary-power", "rotary-brake", "rotary-speed", "rotary-fast-hold",
+  "percussion", "harmonic", "volume", "decay", "upper-scanner", "lower-scanner",
+  "drawbar-live", "drawbar-sync", "scanner-cycle"
+]
+
+[surfaces.display.mapping.actions.second_bank]
+"org.rackforge.organ" = [
+  "scanner-v1", "scanner-v2", "scanner-v3", "upper-scanner",
+  "scanner-c1", "scanner-c2", "scanner-c3", "lower-scanner"
 ]
 
 [surfaces.display.mapping.actions.alternate_plugins]
@@ -659,8 +668,15 @@ controls = [
 # Part alternates the first eight faders and knobs. The ninth pair stays on the base layer.
 [surfaces.display.mapping.layer]
 switch_cc = 115
+guide_groups = [
+  { label = "Faders", prefix = "F", controllers = [105,106,107,108,109,110,111,112,113] },
+  { label = "Knobs", prefix = "K", controllers = [96,97,98,99,100,101,102,103,104] },
+]
 controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
 [surfaces.display.mapping.layer.base_fallbacks]
+"org.rackforge.organ" = [
+  { controller = 103, parameter = "rotary-amp-drive" },
+]
 "org.rackforge.rftines" = [
   { controller = 105, parameter = "bass" },
   { controller = 106, parameter = "treble" },

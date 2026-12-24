@@ -48,6 +48,58 @@ fn enter(menu: &mut Menu, ui: &PluginInterface, inputs: &[Input]) -> SmallScreen
 }
 
 #[test]
+#[ignore = "requires the installed drawbar instrument metadata"]
+fn inspect_drawbar_dashboard() -> Result<(), Box<dyn std::error::Error>> {
+    let path = std::path::PathBuf::from(std::env::var("RF_ORGAN_PACKAGE")?).join("metadata");
+    let id = "org.rackforge.organ";
+    let ui = PluginInterface::parse(
+        &std::fs::read_to_string(path.join("small.json"))?,
+        id,
+        &PlaySymbol::default(),
+    )?;
+    let json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path.join("parameters.json"))?)?;
+    let mut menu = Menu::default();
+    menu.set_play_plugins(vec![PlayPlugin::new("one", id, "RF-Organ")], Some("one"));
+    menu.sync_active_plugin("one", id, "RF-Organ", vec![], None);
+    let defaults = json["parameters"].as_array().unwrap().iter().map(|p| {
+        let value = &p["kind"]["default"];
+        (
+            p["index"].as_u64().unwrap() as u32,
+            value.as_f64().unwrap_or(if value.as_bool() == Some(true) {
+                1.
+            } else {
+                0.
+            }),
+        )
+    });
+    menu.sync_plugin_parameters(serde_json::from_value(json.clone())?, defaults);
+    menu.page = Page::Play;
+    let preset = enter(&mut menu, &ui, &[EncoderPress]);
+    let Body::PluginHome(home) = &preset.body else {
+        panic!("{}", preset.description())
+    };
+    assert_eq!(home.tiles.len(), 4);
+    assert_eq!(home.tiles[0].drawbars.as_ref().unwrap().stops.len(), 9);
+    assert_eq!(home.tiles[1].value, "Preset");
+    menu.sync_instance_parameter("one", 101, 1.);
+    let live = enter(&mut menu, &ui, &[]);
+    assert!(live.description().contains("Live"));
+    assert_ne!(
+        preset.artwork().encode(PixelFormat::MonoPages),
+        live.artwork().encode(PixelFormat::MonoPages)
+    );
+    for (w, h) in [(128, 64), (240, 128), (480, 272)] {
+        let screen = menu.render_small_with_interface(Viewport::new(w, h).unwrap(), |_| Some(&ui));
+        assert_eq!(
+            screen.artwork().encode(PixelFormat::MonoPages).len(),
+            w * h / 8
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn program_knobs_follow_the_live_instance_and_preserve_the_edit_target() {
     let spec = r#"{"schema_version":2,"plugin_id":"test",
       "home":{"layout":"dashboard","components":[{"type":"program"},
@@ -827,6 +879,61 @@ fn action_cycles_follow_live_enum_values_and_reject_ambiguous_steps() {
     assert!(parse(&spec.replace(r#""cycle":"#, r#""choice":10,"cycle":"#)).is_err());
     assert!(parse(&spec.replace(r#""cycle":"#, r#""value":1,"cycle":"#)).is_err());
     assert!(parse(&spec.replace(r#"{"choice":10},"#, "")).is_err());
+}
+
+#[test]
+fn physical_pad_bank_overrides_only_the_assigned_slots_in_both_parts() {
+    use rackforge_controller_api::small::ActionLayout;
+    let menu = instrument();
+    let ui = parse(
+        r#"{"schema_version":2,"plugin_id":"test","actions":[
+        {"id":"power","label":"Power","parameter":"enabled"},
+        {"id":"voice","label":"Voice","parameter":"shape","choice":20}
+    ]}"#,
+    )
+    .unwrap();
+    let mut layout: ActionLayout = serde_json::from_str(
+        r#"{"guide":"bank",
+        "controls":[{"input":"pad1","label":"Pad 1"},{"input":"scale","label":"Scale"}],
+        "plugins":{"test":["voice","power"]},
+        "alternate_plugins":{"test":["power","voice"]},
+        "second_bank":{"test":["power"]}}"#,
+    )
+    .unwrap();
+    layout.validate().unwrap();
+    for part in [false, true] {
+        let base = menu
+            .plugin_actions_for_bank("one", &ui, &layout, part, false)
+            .unwrap();
+        let second = menu
+            .plugin_actions_for_bank("one", &ui, &layout, part, true)
+            .unwrap();
+        assert_eq!(second.edit(1).unwrap().index, 1);
+        assert_eq!(second.edit(2).unwrap().index, base.edit(2).unwrap().index);
+        for (guide, title) in [(&base, "Bank 1"), (&second, "Bank 2")] {
+            let mut slot = 1;
+            for expected in [1, 2] {
+                let page = guide.help_screen(Viewport::KEYLAB, slot, 0);
+                assert_eq!(page.title, title);
+                assert!(matches!(page.body, Body::List { total: 2, .. }));
+                assert_eq!(slot, expected);
+                slot = guide.select(slot, 1);
+            }
+            assert_eq!(slot, 1);
+        }
+        let help = second.help_screen(Viewport::KEYLAB, 1, 0);
+        assert!(help.description().contains("Pad 1 Power"));
+        assert!(help.description().contains("ON"));
+        let notes = second.help_screen(Viewport::KEYLAB, 1, 1);
+        assert!(notes.description().contains("Pad 1 Note"));
+        assert!(!notes.description().contains("Pad 1 Power"));
+    }
+    layout
+        .second_bank
+        .get_mut("test")
+        .unwrap()
+        .extend(["other".into(), "extra".into()]);
+    assert!(layout.validate().is_err());
 }
 
 #[test]

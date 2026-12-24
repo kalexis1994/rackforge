@@ -1596,6 +1596,20 @@ impl DesktopAudio {
         receive_control_response(receiver, "read plugin parameters")
     }
 
+    pub fn apply_position_bank(
+        &self,
+        instance_id: &str,
+        edits: Vec<(u32, f64)>,
+    ) -> Result<Vec<(u32, f64)>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send_command(AudioCommand::ApplyPositionBank {
+            instance_id: instance_id.into(),
+            edits,
+            reply,
+        })?;
+        receive_control_response(receiver, "apply physical control bank")
+    }
+
     pub fn set_plugin_parameter(
         &self,
         instance_id: &str,
@@ -1964,6 +1978,11 @@ enum AudioCommand {
         instance_id: String,
         reply: SyncSender<Result<(ParameterSchema, Vec<PluginParameterValue>), String>>,
     },
+    ApplyPositionBank {
+        instance_id: String,
+        edits: Vec<(u32, f64)>,
+        reply: SyncSender<Result<Vec<(u32, f64)>, String>>,
+    },
     SetPluginParameter {
         instance_id: String,
         parameter_index: u32,
@@ -2171,6 +2190,42 @@ struct AudioVoice {
 }
 
 impl AudioVoice {
+    // Validate the complete operation before changing the selector. The UI
+    // supplies the storage and receives the same buffer with canonical values.
+    fn apply_position_bank(&mut self, edits: &mut [(u32, f64)]) -> Result<(), String> {
+        if !(2..=17).contains(&edits.len())
+            || edits.iter().enumerate().any(|(i, &(index, value))| {
+                edits[..i].iter().any(|&(previous, _)| previous == index)
+                    || !self.parameters.parameters.iter().any(|parameter| {
+                        parameter.index == index
+                            && !parameter.flags.read_only
+                            && matches!(
+                                parameter.kind,
+                                ParameterKind::Enum { .. } | ParameterKind::Integer { .. }
+                            )
+                            && parameter_value_is_valid(&parameter.kind, value)
+                    })
+            })
+        {
+            return Err("Invalid controller position bank".into());
+        }
+        self.mirror_control(|instance| {
+            for &(index, value) in edits.iter() {
+                instance.set_parameter(index, value)?;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .map_err(|e| e.to_string())?;
+        for (index, value) in edits {
+            *value = self
+                .instance
+                .0
+                .get_parameter(*index)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Applies one control-plane operation to the coordinator and mirrors
     /// the identical canonical input to every unit instance.
     fn mirror_control<E>(
@@ -3153,6 +3208,32 @@ impl AudioProcessor {
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
                             Ok((schema, values))
+                        });
+                    let _ = reply.try_send(result);
+                }
+                AudioCommand::ApplyPositionBank {
+                    instance_id,
+                    mut edits,
+                    reply,
+                } => {
+                    let result = self
+                        .voices
+                        .iter_mut()
+                        .find(|voice| voice.instance_id == instance_id)
+                        .ok_or_else(|| format!("unknown audio plugin instance {instance_id}"))
+                        .and_then(|voice| {
+                            voice.apply_position_bank(&mut edits)?;
+                            for &(index, value) in &edits {
+                                self.live_parameter_writer.try_record(
+                                    voice.live_parameter_target,
+                                    index,
+                                    value,
+                                );
+                                for link in &mut self.parameter_links {
+                                    link.observe_parameter(&instance_id, index, value);
+                                }
+                            }
+                            Ok(edits)
                         });
                     let _ = reply.try_send(result);
                 }

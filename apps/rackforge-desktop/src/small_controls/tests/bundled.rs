@@ -15,6 +15,21 @@ fn bundled() -> SurfaceProfile {
 }
 
 #[test]
+fn bundled_driver_updates_follow_release_precedence_and_content_identity() {
+    use crate::keep_installed_controller as keep;
+    let previous = "0.20.0+bundled.2473ec6aa116";
+    let replacement = "0.20.0+bundled.1ce962a1b79a";
+    assert!(!keep(previous, replacement));
+    assert!(!keep(replacement, previous));
+    assert!(keep(replacement, replacement));
+    assert!(keep("0.20.0", replacement));
+    assert!(keep("0.20.0+independent", replacement));
+    assert!(keep("0.21.0+bundled.0000", replacement));
+    assert!(!keep(previous, "0.21.0+bundled.0000"));
+    assert!(!keep("0.20.0-rc.1", replacement));
+}
+
+#[test]
 fn organ_ninth_fader_and_master_knob_are_independent_in_both_parts() {
     use rackforge_controller_api::rackforge_parameter_input;
     use rackforge_core::{
@@ -210,7 +225,21 @@ fn preview_organ_factory_map_upgrade() -> anyhow::Result<()> {
         fs::create_dir_all(data.join(directory))?;
         fs::copy(installed.join("data").join(&file), data.join(&file))?;
     }
+    // Exercise an upgrade from the currently active driver, not just an empty store.
+    let packages =
+        rackforge_controller_package::PackageStore::new(preview.path().join("controllers"));
+    let current = rackforge_controller_package::PackageStore::new(installed.join("controllers"))
+        .resolve(id)?;
+    packages.install_directory(current.package.root(), current.record.trust)?;
     crate::ensure_bundled_controller(preview.path());
+    let upgraded = packages.resolve(id)?;
+    let target = rackforge_controller_package::development_target();
+    let binary = fs::read(upgraded.package.resolve_entrypoint(target)?)?;
+    assert!(Some(binary.as_slice()) == crate::BUNDLED_CONTROLLER_DRIVER);
+    let surface = resolve_surface(upgraded.package.manifest().profile()).unwrap();
+    let layout = surface.policy.actions.as_ref().unwrap();
+    assert_eq!(layout.second_bank["org.rackforge.organ"].len(), 8);
+    assert_eq!(layout.plugins["org.rackforge.organ"].len(), 13);
     let store = ControllerMapStore::new(Some(&data));
     crate::offer_factory_controller_maps(&store, &[], preview.path())?;
     let maps = store.load_all()?;
@@ -240,11 +269,17 @@ fn preview_organ_factory_map_upgrade() -> anyhow::Result<()> {
         link.layer() == MapLayer::Base
             && matches!(
                 link.link.message,
-                ParameterLinkMessage::ControlChange {
-                    controller: 103 | 104
-                }
+                ParameterLinkMessage::ControlChange { controller: 104 }
             )
     }));
+    let drive = schema
+        .parameters
+        .iter()
+        .find(|p| p.id == "rotary-amp-drive")
+        .unwrap();
+    assert!(compiled.iter().any(|link| link.layer() == MapLayer::Base
+        && link.parameter_index() == drive.index
+        && link.link.message == ParameterLinkMessage::ControlChange { controller: 103 }));
     for (offset, harmonic) in ["16", "5-1-3", "8", "4", "2-2-3", "2", "1-3-5", "1-1-3", "1"]
         .iter()
         .enumerate()
@@ -455,10 +490,15 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
     let surface = bundled();
     let layout = surface.policy.actions.as_ref().unwrap();
     assert!(!layout.plugins.is_empty());
+    let selected = std::env::var("RF_SMALL_INSPECT_PLUGIN").ok();
+    if let Some(id) = selected.as_ref() {
+        assert!(layout.plugins.contains_key(id), "Unknown instrument {id}");
+    }
     let banks = [(false, &layout.plugins), (true, &layout.alternate_plugins)];
     for (alternate, (id, actions)) in banks
         .into_iter()
         .flat_map(|(alternate, bank)| bank.iter().map(move |assignment| (alternate, assignment)))
+        .filter(|(_, (id, _))| selected.as_ref().is_none_or(|filter| filter == *id))
     {
         let (_, root) = fs::read_dir(store.join(id))?
             .flatten()
@@ -494,6 +534,105 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
             }
         }
         menu.sync_plugin_parameters(schema, values);
+        if id == "org.rackforge.organ" {
+            use rackforge_controller_api::small::ActionColor::{Blue, Green, Red, Violet, White};
+            // Read all linked indicators from the running instrument after each gesture.
+            plugin.instance.set_parameter(16, 0.)?;
+            menu.sync_instance_parameter("test", 16, 0.);
+            for (slot, mode, active, speed) in [
+                (3, 2., 0b0101, Blue),
+                (4, 3., 0b1101, Green),
+                (0, 2., 0b0101, Blue), // release the momentary override
+                (3, 3., 0b0101, Green),
+                (2, 1., 0b0011, Blue),
+                (2, 3., 0b0101, Green),
+                (1, 0., 0b0000, Blue),
+                (1, 3., 0b0101, Green),
+                (3, 2., 0b0101, Blue),
+            ] {
+                let guide = menu.plugin_actions("test", ui, layout).unwrap();
+                assert!(guide.is_momentary(4));
+                let edit = guide.edit(if slot == 0 { 4 } else { slot }).unwrap();
+                plugin
+                    .instance
+                    .set_parameter(edit.index, if slot == 0 { 0. } else { edit.value })?;
+                for index in [16, 102, 103, 104] {
+                    menu.sync_instance_parameter(
+                        "test",
+                        index,
+                        plugin.instance.get_parameter(index)?,
+                    );
+                }
+                assert_eq!(plugin.instance.get_parameter(16)?, mode, "gesture {slot}");
+                let lights = menu.plugin_actions("test", ui, layout).unwrap().lights();
+                assert_eq!(lights.active & 15, active, "gesture {slot}");
+                assert_eq!(lights.colors[..4], [White, Red, speed, Violet]);
+            }
+            let positions = [0, 16, 32, 48, 64, 79, 95, 111, 127];
+            let guide = menu.plugin_actions("test", ui, layout).unwrap();
+            assert!(guide.capture(11, &[0; 8]).is_none());
+            assert!(guide.capture(12, &[128; 9]).is_none());
+            assert!(guide.with_positions(8).unwrap().edit(11).is_none());
+            let mut original = vec![];
+            for slot in [11, 11, 12] {
+                let guide = menu
+                    .plugin_actions("test", ui, layout)
+                    .unwrap()
+                    .with_positions(9)
+                    .unwrap();
+                let edit = guide.edit(slot).unwrap();
+                if edit.value == 0. {
+                    assert!(guide.capture(slot, &positions).is_none());
+                    plugin.instance.set_parameter(edit.index, edit.value)?;
+                    for &(index, value) in &original {
+                        assert_eq!(plugin.instance.get_parameter(index)?, value);
+                    }
+                } else {
+                    let batch = guide.capture(slot, &positions).unwrap();
+                    assert_eq!(batch.len(), 10);
+                    for &(index, _) in &batch[1..] {
+                        original.push((index, plugin.instance.get_parameter(index)?));
+                    }
+                    for &(index, value) in &batch {
+                        plugin.instance.set_parameter(index, value)?;
+                    }
+                    for (step, &(index, _)) in batch[1..].iter().enumerate() {
+                        assert_eq!(plugin.instance.get_parameter(index)?, step as f64);
+                    }
+                }
+                let mode = plugin.instance.get_parameter(edit.index)?;
+                assert_eq!(mode, if edit.value == 1. { 1. } else { 0. });
+                menu.sync_instance_parameter("test", edit.index, mode);
+            }
+            for part in [false, true] {
+                for (slot, mode) in [(1, 1), (2, 2), (3, 3), (5, 4), (6, 5), (7, 6)] {
+                    let guide = menu
+                        .plugin_actions_for_bank("test", ui, layout, part, true)
+                        .unwrap();
+                    let edit = guide.edit(slot).unwrap();
+                    assert_eq!(edit.value, f64::from(mode));
+                    plugin.instance.set_parameter(edit.index, edit.value)?;
+                    menu.sync_instance_parameter(
+                        "test",
+                        edit.index,
+                        plugin.instance.get_parameter(edit.index)?,
+                    );
+                    let guide = menu
+                        .plugin_actions_for_bank("test", ui, layout, part, true)
+                        .unwrap();
+                    assert_eq!(guide.lights().active & 0x77, 1 << (slot - 1));
+                    let help = guide.help_screen(Viewport::KEYLAB, slot, 0);
+                    assert!(help.description().contains("Bank 2"));
+                    assert_eq!(help.artwork().encode(PixelFormat::MonoPages).len(), 1024);
+                    for (pad, switch) in [(4, 9), (8, 10)] {
+                        assert_eq!(
+                            guide.edit(pad).unwrap().index,
+                            guide.edit(switch).unwrap().index
+                        );
+                    }
+                }
+            }
+        }
         for slot in 1..=actions.len() as u8 {
             let guide = menu
                 .plugin_actions_for_layer("test", ui, layout, alternate)
@@ -502,7 +641,14 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
             plugin.instance.set_parameter(edit.index, edit.value)?;
             let actual = plugin.instance.get_parameter(edit.index)?;
             assert!(
-                (actual - edit.value).abs() < 0.0001,
+                (actual
+                    - if actions[usize::from(slot - 1)] == "drawbar-sync" {
+                        0.
+                    } else {
+                        edit.value
+                    })
+                .abs()
+                    < 0.0001,
                 "{id} slot {slot}: {actual}"
             );
             menu.sync_instance_parameter("test", edit.index, actual);

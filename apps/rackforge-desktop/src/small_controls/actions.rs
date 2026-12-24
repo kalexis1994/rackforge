@@ -9,13 +9,20 @@ use rackforge_surface_runtime::{
 use std::sync::Arc;
 
 mod holds;
+mod layer_help;
 pub(super) use holds::HeldActions;
+
+#[derive(Clone, Copy)]
+struct Bank {
+    alternate: bool,
+    second: bool,
+}
 
 pub(crate) struct Guide {
     instance: InstanceId,
     alternate: bool,
     selected: u8,
-    pub screen: SmallScreen,
+    second: bool,
     pub lights: ActionLights,
 }
 
@@ -23,21 +30,39 @@ pub(crate) struct GuideRequest {
     pub profile: Arc<SurfaceProfile>,
     pub viewport: Viewport,
     pub previous: Option<Guide>,
+    pub session_visible: bool,
+    pub help: bool,
+    pub layer_help: Option<rackforge_surface_runtime::small::LayerCursor>,
     pub actions: Vec<u8>,
+    pub positions: Vec<u8>,
     pub held_actions: u32,
     pub inputs: Vec<Input>,
-    pub reply: tokio::sync::oneshot::Sender<Option<Guide>>,
+    pub reply: tokio::sync::oneshot::Sender<(Option<Guide>, Option<SmallScreen>)>,
 }
 
 impl DesktopApp {
     pub(crate) fn action_guide(&mut self, request: GuideRequest) {
-        let guide = if request.reply.is_closed() {
-            None
-        } else {
-            self.resolve_actions(&request)
+        if request.reply.is_closed() || !request.session_visible {
+            self.release_action_holds(&request.profile, 0);
+            let _ = request.reply.send((None, None));
+            return;
+        }
+        let (guide, overlay) = match self.resolve_actions(&request) {
+            Some((guide, screen)) => (Some(guide), screen),
+            None => {
+                self.release_action_holds(&request.profile, 0);
+                (None, None)
+            }
         };
-        let closed = guide.is_none();
-        if request.reply.send(guide).is_err() || closed {
+        let overlay = overlay.or_else(|| self.layer_help_screen(&request));
+        let screen = overlay.unwrap_or_else(|| {
+            self.apply_small_gestures(
+                crate::web::SmallTarget::Session,
+                request.viewport,
+                &request.inputs,
+            )
+        });
+        if request.reply.send((guide, Some(screen))).is_err() {
             self.release_action_holds(&request.profile, 0);
         }
     }
@@ -46,14 +71,15 @@ impl DesktopApp {
         &self,
         id: &InstanceId,
         layout: &ActionLayout,
-        alternate: bool,
+        bank: Bank,
     ) -> Option<ActionGuide> {
         let plugin = self.plugins.iter().find(|p| p.instance_id == id.as_str())?;
-        self.menu.plugin_actions_for_layer(
+        self.menu.plugin_actions_for_bank(
             id.as_str(),
             plugin.small_interface.as_ref()?,
             layout,
-            alternate,
+            bank.alternate,
+            bank.second,
         )
     }
 
@@ -61,8 +87,9 @@ impl DesktopApp {
         &mut self,
         id: &InstanceId,
         profile: &Arc<SurfaceProfile>,
-        alternate: bool,
+        bank: Bank,
         guide: &mut ActionGuide,
+        positions: &[u8],
         slot: u8,
     ) -> Option<()> {
         let edit = guide.edit(slot)?;
@@ -71,7 +98,21 @@ impl DesktopApp {
             // A gate that was already on belongs to another source.
             return Some(());
         }
-        if let ControlResponse::Error { message, .. } =
+        if let Some(batch) = guide.capture(slot, positions) {
+            match self.audio.as_ref()?.apply_position_bank(id.as_str(), batch) {
+                Ok(values) => {
+                    self.live_state_dirty = Some(std::time::Instant::now());
+                    self.show_small_parameter(id.as_str(), edit.index, edit.value);
+                    for (index, value) in values {
+                        self.menu.sync_instance_parameter(id.as_str(), index, value);
+                    }
+                }
+                Err(error) => {
+                    self.status = error.to_string();
+                    return None;
+                }
+            }
+        } else if let ControlResponse::Error { message, .. } =
             self.set_plugin_parameter(id, edit.index, edit.value)
         {
             self.status = message;
@@ -80,11 +121,13 @@ impl DesktopApp {
                 .holds
                 .press(profile, id, slot, edit.index);
         }
-        *guide = self.instrument_actions(id, profile.policy.actions.as_ref()?, alternate)?;
+        *guide = self
+            .instrument_actions(id, profile.policy.actions.as_ref()?, bank)?
+            .with_positions(positions.len())?;
         Some(())
     }
 
-    fn resolve_actions(&mut self, request: &GuideRequest) -> Option<Guide> {
+    fn resolve_actions(&mut self, request: &GuideRequest) -> Option<(Guide, Option<SmallScreen>)> {
         let layout = request.profile.policy.actions.as_ref()?;
         self.refresh_small_readback();
         let id = {
@@ -103,6 +146,19 @@ impl DesktopApp {
             .previous
             .as_ref()
             .is_some_and(|g| g.alternate != alternate);
+        let plugin = self.plugins.iter().find(|p| p.instance_id == id.as_str())?;
+        let dual = layout.second_bank.contains_key(&plugin.plugin_id);
+        // Instruments with two explicit banks start on the first bank.
+        // Others retain the default MIDI note route until the first tap.
+        let mut bank = Bank {
+            alternate,
+            second: request.previous.as_ref().map_or(!dual, |g| g.second),
+        };
+        let positions = if alternate {
+            &[][..]
+        } else {
+            request.positions.as_slice()
+        };
         self.release_action_holds(
             &request.profile,
             if changed_layer {
@@ -111,42 +167,76 @@ impl DesktopApp {
                 request.held_actions
             },
         );
-        let mut guide = self.instrument_actions(&id, layout, alternate)?;
+        // Resolve feedback and any new press against the released gate.
+        let mut guide = self
+            .instrument_actions(&id, layout, bank)?
+            .with_positions(positions.len())?;
         let mut selected = guide.select(request.previous.as_ref().map_or(0, |g| g.selected), 0);
-        if !opening && request.actions.contains(&0) {
-            return None;
-        }
         if !opening && !changed_layer {
+            // A tap and a pad can arrive in one poll. Apply them in reported order.
             for &slot in &request.actions {
-                self.activate_slot(&id, &request.profile, alternate, &mut guide, slot)?;
-                selected = slot;
-            }
-            for &input in &request.inputs {
-                match input {
-                    Input::Button4 | Input::Button4Long => return None,
-                    Input::EncoderLeft | Input::Button2 => selected = guide.select(selected, -1),
-                    Input::EncoderRight | Input::Button3 => selected = guide.select(selected, 1),
-                    Input::EncoderPress | Input::Button1 => {
-                        self.activate_slot(&id, &request.profile, alternate, &mut guide, selected)?;
-                    }
-                    _ => {}
+                if slot == 0 {
+                    self.release_action_holds(&request.profile, 0);
+                    bank.second = !bank.second;
+                    guide = self
+                        .instrument_actions(&id, layout, bank)?
+                        .with_positions(positions.len())?;
+                    selected = guide.select(0, 0);
+                    let label = match (dual, bank.second) {
+                        (true, true) => "2",
+                        (true, false) => "1",
+                        (false, true) => "Notes",
+                        (false, false) => "Actions",
+                    };
+                    self.show_controller_host_value(
+                        format!("Bank {label}"),
+                        crate::ControlFeedback::bank(label, bank.second),
+                    );
+                } else if guide.edit(slot).is_some()
+                    && (dual || !bank.second || layout.hold_mask() & (1 << (slot - 1)) == 0)
+                {
+                    self.activate_slot(&id, &request.profile, bank, &mut guide, positions, slot)?;
+                    selected = slot;
                 }
             }
         }
-        let mut screen = guide.screen(request.viewport, selected);
-        screen.stage = Some(
-            self.web_servers
-                .controller_stage(self.small_stage(), request.viewport),
-        );
-        Some(Guide {
-            instance: id,
-            alternate,
-            selected,
-            screen,
-            lights: ActionLights {
-                focus: selected,
-                ..guide.lights()
+        let notes = !dual && bank.second;
+        let mut lights = guide.lights();
+        if notes {
+            lights.enabled &= !layout.hold_mask();
+            lights.active &= lights.enabled;
+        }
+        let screen = request.help.then(|| {
+            for &input in &request.inputs {
+                match input {
+                    Input::EncoderLeft | Input::Button2 => selected = guide.select(selected, -1),
+                    Input::EncoderRight | Input::Button3 => selected = guide.select(selected, 1),
+                    _ => {}
+                }
+            }
+            if lights.accepts(selected) {
+                lights.focus = selected;
+            }
+            let mut screen = guide.help_screen(
+                request.viewport,
+                selected,
+                if notes { layout.hold_mask() } else { 0 },
+            );
+            screen.stage = Some(
+                self.web_servers
+                    .controller_stage(self.small_stage(), request.viewport),
+            );
+            screen
+        });
+        Some((
+            Guide {
+                instance: id,
+                alternate,
+                second: bank.second,
+                selected,
+                lights,
             },
-        })
+            screen,
+        ))
     }
 }

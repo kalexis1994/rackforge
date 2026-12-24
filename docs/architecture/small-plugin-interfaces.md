@@ -320,7 +320,7 @@ and `cargo test --locked -p rackforge-desktop small_symbols` for host checks.
 
 ## Live instrument feedback
 
-Schema 2 can list up to eight distinct public parameter IDs in
+Schema 2 can list up to sixteen distinct public parameter IDs in
 `live_parameters`. Use this for a value the instrument changes internally.
 For example, RF-Organ declares `"live_parameters": ["rotary-mode"]`.
 Its parameter getter reports the engaged cabinet mode after processing
@@ -370,6 +370,12 @@ choice and may override the action color. For example,
 }
 ```
 
+An enum action can add a `capture` list of 1–16 distinct writable integer
+parameter IDs. Selecting its primary choice applies the selector and the
+snapshot of physical positions in one audio block. Each position maps to
+the nearest step of the corresponding range. The alternate choice needs
+no snapshot, so a temporary override can always be released.
+
 The guide displays the current choice name and color. The default choice
 uses the dim state. A press advances from the value reported by the plugin
 and wraps at the last step. Supply 2 to 32 steps. Unknown choices or a
@@ -402,7 +408,7 @@ For a momentary boolean, declare for example
 `{"id":"gate","label":"Gate","parameter":"gate","momentary":true}`.
 The physical control must report its held state. A press sets the parameter
 to true. Release restores false only for gates opened by this connection.
-A short tap or encoder click generates a pulse until the next guide update.
+A short pad tap generates a pulse until the next display update.
 The guide displays HOLD while idle. This option cannot be combined with
 absolute targets, cycles or enum choices.
 

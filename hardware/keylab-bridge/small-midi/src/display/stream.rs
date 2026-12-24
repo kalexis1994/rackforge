@@ -14,6 +14,9 @@ pub(super) trait DisplayEndpoint {
     fn actions(&mut self) -> Option<&mut crate::surface::actions::Actions> {
         None
     }
+    fn positions(&self) -> Vec<u8> {
+        Vec::new()
+    }
     fn physical(&self) -> bool {
         false
     }
@@ -28,6 +31,9 @@ impl DisplayEndpoint for Session {
     }
     fn actions(&mut self) -> Option<&mut crate::surface::actions::Actions> {
         Some(&mut self.surface.actions)
+    }
+    fn positions(&self) -> Vec<u8> {
+        self.fader_positions()
     }
     fn physical(&self) -> bool {
         true

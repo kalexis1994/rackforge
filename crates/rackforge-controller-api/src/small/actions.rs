@@ -14,6 +14,9 @@ pub struct ActionLayout {
     /// Optional second assignment for the same slots, selected by the control layer.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub alternate_plugins: BTreeMap<String, Vec<String>>,
+    /// A second set of action IDs for the first physical slots. Independent of Part.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub second_bank: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -64,7 +67,21 @@ impl ActionLayout {
                 return Err("Alternate SMALL actions require matching base slots".into());
             }
         }
-        for (plugin, actions) in self.plugins.iter().chain(&self.alternate_plugins) {
+        for (plugin, actions) in &self.second_bank {
+            if self
+                .plugins
+                .get(plugin)
+                .is_none_or(|base| actions.len() > base.len())
+            {
+                return Err("Second bank requires matching base slots".into());
+            }
+        }
+        for (plugin, actions) in self
+            .plugins
+            .iter()
+            .chain(&self.alternate_plugins)
+            .chain(&self.second_bank)
+        {
             let mut ids = BTreeSet::new();
             if !valid(plugin)
                 || actions.is_empty()
@@ -89,16 +106,18 @@ pub enum ActionColor {
     Violet,
     Blue,
     Red,
+    White,
 }
 
 impl ActionColor {
-    const COLORS: [Self; 6] = [
+    const COLORS: [Self; 7] = [
         Self::Green,
         Self::Cyan,
         Self::Amber,
         Self::Violet,
         Self::Blue,
         Self::Red,
+        Self::White,
     ];
 }
 
@@ -164,12 +183,23 @@ pub struct BaseFallback {
     pub parameter: String,
 }
 
+/// One ordered row of physical controls, including those shared between layers.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ControlGroup {
+    pub label: String,
+    pub prefix: String,
+    pub controllers: Vec<u8>,
+}
+
 /// A physical latch publishes a dedicated CC with its absolute state.
 /// Targets follow the source CC order. A shorter list leaves the tail on Base.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct ControlLayer {
     pub switch_cc: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guide_groups: Vec<ControlGroup>,
     pub controls: Vec<u8>,
     pub plugins: BTreeMap<String, Vec<String>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -187,6 +217,23 @@ impl ControlLayer {
             || self.plugins.len() > 128
         {
             return Err("Invalid layer controller addresses".into());
+        }
+        let mut addresses = BTreeSet::from([self.switch_cc]);
+        if self.guide_groups.len() > 8
+            || self.guide_groups.iter().any(|group| {
+                group.label.trim().is_empty()
+                    || group.label.chars().any(char::is_control)
+                    || group.label.len() > 20
+                    || !(1..=3).contains(&group.prefix.len())
+                    || !group.prefix.bytes().all(|c| c.is_ascii_alphanumeric())
+                    || !(1..=32).contains(&group.controllers.len())
+                    || group
+                        .controllers
+                        .iter()
+                        .any(|&cc| cc >= 120 || !addresses.insert(cc))
+            })
+        {
+            return Err("Invalid layer guide groups".into());
         }
         for (id, parameters) in &self.plugins {
             if id.trim().is_empty()

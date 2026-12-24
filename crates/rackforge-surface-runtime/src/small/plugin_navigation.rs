@@ -15,6 +15,7 @@ pub(crate) struct PluginNavigation {
     home_index: usize,
     menu_index: Option<usize>,
     direct_page: bool,
+    program_origin: Option<Page>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +52,37 @@ impl Menu {
         }
     }
 
+    /// A controller shortcut targets the current standalone instrument only.
+    /// Keep its editor and Home focus intact until a sound is confirmed.
+    pub fn open_small_programs(&mut self) {
+        if self.plugin_play_context != PluginPlayContext::Standalone
+            || self.parameter_target.is_some()
+            || self.active_plugin_instance_id.is_none()
+            || self.is_plugin_loading()
+            || self.plugin_sounds.is_empty()
+        {
+            return;
+        }
+        match self.page {
+            Page::PluginLibrary
+            | Page::PluginParameters
+            | Page::PluginParameterPages
+            | Page::PluginParameterValue
+            | Page::PluginPresets => {
+                self.small_plugin.program_origin = Some(self.page);
+                let active = self.plugin_active_sound_id.clone();
+                self.focus_plugin_play_sound(active.as_deref());
+                self.page = Page::PluginPlay;
+            }
+            Page::PluginPrograms | Page::PluginPlay => {
+                if let Some(origin) = self.small_plugin.program_origin.take() {
+                    self.page = origin;
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// Use the same instance lookup for every gesture and for the rendered frame.
     pub fn apply_small_input<'a>(
         &mut self,
@@ -76,6 +108,32 @@ impl Menu {
         let Some(action) = input.default_navigation() else {
             return self.apply_input(input);
         };
+        if self.small_plugin.program_origin.is_some() {
+            match (self.page, action) {
+                (Page::PluginPlay, Action::Select) => {
+                    self.apply_input(input);
+                    if matches!(
+                        self.pending_command,
+                        Some(crate::MenuCommand::SelectSound { .. })
+                    ) {
+                        self.small_plugin.program_origin = None;
+                        self.small_plugin.menu_open = false;
+                        self.small_plugin.direct_page = false;
+                        self.plugin_parameter_editor = None;
+                        self.page = Page::PluginLibrary;
+                    }
+                    return;
+                }
+                (Page::PluginPrograms, Action::Back) | (Page::PluginPlay, Action::Back)
+                    if self.page == Page::PluginPrograms || self.plugin_banks().len() <= 1 =>
+                {
+                    self.open_small_programs();
+                    return;
+                }
+                (Page::PluginPrograms | Page::PluginPlay, _) => {}
+                _ => self.small_plugin.program_origin = None,
+            }
+        }
         if self.page == Page::PluginParameters
             && self.small_plugin.direct_page
             && action == Action::Back

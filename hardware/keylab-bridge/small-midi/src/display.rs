@@ -167,6 +167,10 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
             })
             .unwrap_or_default();
         let response = FrameReply {
+            open_programs: endpoint
+                .actions()
+                .is_some_and(|a| std::mem::take(&mut a.open_programs))
+                && header.poll_controls,
             guide_held: header.poll_controls
                 && endpoint.actions().is_some_and(|a| a.bank_button.held),
             layer_held: header.poll_controls

@@ -183,6 +183,9 @@ pub struct FrameReply {
     /// Current physical positions in bank order. Never replay these as MIDI.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub positions: Vec<u8>,
+    /// Open the playing instrument's programs without issuing a plugin action.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_programs: bool,
     /// True only while the dedicated help switch is held past its threshold.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub guide_held: bool,
@@ -211,7 +214,10 @@ impl FrameReply {
             || self.positions.len() > 16
             || self.positions.iter().any(|&value| value > 127)
             || (!header.poll_controls
-                && (self.guide_held || self.layer_held || !self.positions.is_empty()))
+                && (self.open_programs
+                    || self.guide_held
+                    || self.layer_held
+                    || !self.positions.is_empty()))
             || self.controls.len() > MAX_CONTROLS
             || (!header.poll_controls && !self.controls.is_empty())
         {

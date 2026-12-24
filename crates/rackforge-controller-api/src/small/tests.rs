@@ -62,6 +62,7 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     assert_eq!(FrameHeader::decode(header.encode(), 3).unwrap(), header);
     let mut reply = FrameReply {
         positions: Vec::new(),
+        open_programs: false,
         guide_held: false,
         layer_held: false,
         held_actions: 0,
@@ -72,6 +73,9 @@ fn stale_frames_and_unsolicited_input_are_rejected() {
     };
     assert!(reply.validate(&header).is_err());
     reply.controls.clear();
+    reply.open_programs = true;
+    assert!(reply.validate(&header).is_err());
+    reply.open_programs = false;
     reply.guide_held = true;
     assert!(reply.validate(&header).is_err());
     reply.guide_held = false;

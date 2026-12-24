@@ -53,6 +53,7 @@ pub(super) struct Driver {
     pub actions: Vec<u8>,
     pub positions: Vec<u8>,
     pub held_actions: u32,
+    pub open_programs: bool,
     pub guide_held: bool,
     pub layer_held: bool,
     hold_mask: u32,
@@ -143,6 +144,7 @@ impl Driver {
             actions: Vec::new(),
             positions: Vec::new(),
             held_actions: 0,
+            open_programs: false,
             guide_held: false,
             layer_held: false,
             hold_mask: profile
@@ -229,6 +231,7 @@ impl Driver {
             reply.held_actions & !(enabled & self.hold_mask) == 0,
             "Unassigned held action"
         );
+        self.open_programs = reply.open_programs;
         self.guide_held = reply.guide_held;
         self.layer_held = reply.layer_held;
         self.held_actions = reply.held_actions;

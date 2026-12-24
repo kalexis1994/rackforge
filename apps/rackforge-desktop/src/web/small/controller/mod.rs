@@ -167,6 +167,7 @@ async fn drive(
                 inputs.clear();
                 terminal.actions.clear();
                 terminal.held_actions = 0;
+                terminal.open_programs = false;
                 terminal.guide_held = false;
                 terminal.layer_held = false;
                 current = selected;
@@ -197,6 +198,7 @@ async fn drive(
                         viewport,
                         previous: guide.take(),
                         session_visible: current == Source::Session,
+                        open_programs: std::mem::take(&mut terminal.open_programs),
                         help: terminal.guide_held,
                         layer_help,
                         actions: std::mem::take(&mut terminal.actions),

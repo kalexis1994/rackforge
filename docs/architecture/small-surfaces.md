@@ -120,6 +120,12 @@ an active function and bit 7 identifies the single focused input. Only slots
 declared by the layout may light. The driver owns brightness and calibration.
 The original frame remains unchanged on connections without this negotiation.
 
+A physical poll may report a one-shot open_programs flag on release.
+This opens the active Play instrument's program browser independently of
+its action slots. Repeating the shortcut cancels. Confirmation returns to
+the instrument Home or its standard menu. On KeyLab a long Prog press
+instead invokes the assigned plugin action, if present.
+
 The optional FrameReply `actions` array holds up to 32 ordered presses.
 A zero from a short guide press switches banks on release. A long press
 instead sets `guide_held` on every poll until release. The overlay is

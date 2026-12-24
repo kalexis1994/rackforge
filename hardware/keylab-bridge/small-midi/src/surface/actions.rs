@@ -4,6 +4,7 @@ use crate::performance_protocol::PAD_NOTES;
 use anyhow::{Context, Result, ensure};
 use rackforge_controller_api::small::{ActionColor, ActionLayout, ActionLights, PerformanceBatch};
 
+const PROGRAM: usize = 6;
 const PART: usize = 7;
 const FIRST_PAD: usize = 28;
 /// Decide on release so opening help never fires a short press first.
@@ -33,6 +34,8 @@ impl GuideButton {
 #[derive(Default)]
 pub(crate) struct Actions {
     guide: Option<usize>,
+    program_button: GuideButton,
+    pub(crate) open_programs: bool,
     pub(crate) bank_button: GuideButton,
     pub(crate) layer_button: GuideButton,
     controls: Vec<usize>,
@@ -95,6 +98,15 @@ impl Actions {
         if Some(i) == self.guide {
             if self.bank_button.tapped(event) {
                 self.enqueue(0);
+            }
+        } else if i == PROGRAM {
+            let held = self.program_button.held;
+            self.open_programs |= self.program_button.tapped(event);
+            if !held
+                && self.program_button.held
+                && let Some(slot) = self.slot(i)
+            {
+                self.enqueue(slot);
             }
         } else if i == PART && self.layer_cc.is_some() {
             if self.layer_button.tapped(event) {
@@ -225,6 +237,32 @@ mod tests {
             controls: vec![28, 8],
             layer_cc: Some(115),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn program_tap_is_global_and_hold_only_fires_the_assigned_action_once() {
+        let mut actions = setup();
+        let profile = Profile::default();
+        actions.controls.push(PROGRAM);
+        for enabled in [0, 4] {
+            actions.present(ActionLights {
+                enabled,
+                ..Default::default()
+            });
+            actions.switch(&profile, 7);
+            assert!(!actions.open_programs && actions.pending.is_empty());
+            actions.switch(&profile, 7 | RELEASE);
+            assert!(std::mem::take(&mut actions.open_programs));
+            assert!(actions.pending.is_empty());
+            for event in [7, 7 | HOLD, 7 | HOLD, 7 | RELEASE] {
+                actions.switch(&profile, event);
+            }
+            assert!(!actions.open_programs);
+            assert_eq!(
+                actions.finish(&mut vec![]),
+                if enabled == 0 { vec![] } else { vec![3] }
+            );
         }
     }
 

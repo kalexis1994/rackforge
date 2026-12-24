@@ -31,6 +31,7 @@ pub(crate) struct GuideRequest {
     pub viewport: Viewport,
     pub previous: Option<Guide>,
     pub session_visible: bool,
+    pub open_programs: bool,
     pub help: bool,
     pub layer_help: Option<rackforge_surface_runtime::small::LayerCursor>,
     pub actions: Vec<u8>,
@@ -55,6 +56,15 @@ impl DesktopApp {
             }
         };
         let overlay = overlay.or_else(|| self.layer_help_screen(&request));
+        if request.open_programs
+            && overlay.is_none()
+            && self
+                .session
+                .read()
+                .is_ok_and(|s| s.active_mode == SurfaceMode::Play)
+        {
+            self.menu.open_small_programs();
+        }
         let screen = overlay.unwrap_or_else(|| {
             self.apply_small_gestures(
                 crate::web::SmallTarget::Session,

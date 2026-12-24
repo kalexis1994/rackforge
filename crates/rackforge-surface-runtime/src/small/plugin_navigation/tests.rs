@@ -442,6 +442,50 @@ fn home_follows_live_choice_order_without_changing_program_art() {
 }
 
 #[test]
+fn program_shortcut_focuses_active_sound_and_preserves_home_and_cancel_origin() {
+    let ui = parse(SPEC).unwrap();
+    let mut menu = instrument();
+    menu.plugin_sounds
+        .insert(0, PlaySound::new("new", "New", "Factory", ""));
+    let home = enter(&mut menu, &ui, &[EncoderPress, EncoderRight]);
+    menu.open_small_programs();
+    assert_eq!(menu.page, Page::PluginPlay);
+    assert_eq!(menu.plugin_play_index, 1);
+    assert_eq!(home, enter(&mut menu, &ui, &[EncoderLeft, Button4]));
+    assert_eq!(menu.take_command(), None);
+    enter(&mut menu, &ui, &[EncoderPress]);
+    assert_eq!(menu.page, Page::PluginParameters);
+    menu.open_small_programs();
+    menu.open_small_programs();
+    assert_eq!(menu.page, Page::PluginParameters);
+    menu.open_small_programs();
+    assert_eq!(home, enter(&mut menu, &ui, &[EncoderLeft, EncoderPress]));
+    assert_eq!(
+        menu.take_command(),
+        Some(crate::MenuCommand::SelectSound { id: "new".into() })
+    );
+}
+
+#[test]
+fn shortcut_works_without_a_dashboard_and_leaves_other_contexts_alone() {
+    let mut menu = instrument();
+    menu.open_small_programs();
+    assert_eq!(menu.page, Page::Play);
+    menu.apply_small_input(Button1, |_| None);
+    menu.plugin_sounds
+        .push(PlaySound::new("other", "Other", "Other", ""));
+    menu.open_small_programs();
+    assert_eq!(menu.page, Page::PluginPlay);
+    menu.apply_small_input(Button4, |_| None);
+    assert_eq!(menu.page, Page::PluginPrograms);
+    menu.apply_small_input(Button4, |_| None);
+    assert_eq!(menu.page, Page::PluginLibrary);
+    menu.plugin_play_context = PluginPlayContext::RackSlot;
+    menu.open_small_programs();
+    assert_eq!(menu.page, Page::PluginLibrary);
+}
+
+#[test]
 fn program_browser_keeps_the_active_sound_until_confirmation() {
     let ui = parse(PROGRAMS).unwrap();
     let mut menu = instrument();

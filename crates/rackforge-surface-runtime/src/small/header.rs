@@ -15,6 +15,7 @@ pub enum Section {
     Audio,
     Wifi,
     Plugin,
+    ProgramBrowser,
     Program,
     Effects,
     Gallery,
@@ -44,8 +45,9 @@ impl Section {
             | SystemWifiBusy
             | SystemWifiResult => Self::Wifi,
             PluginLibrary | PluginPresets | PluginPresetName | PluginPresetBusy
-            | PluginPresetResult | PluginPrograms | PluginPlay | PluginParameterPages
-            | PluginParameters | PluginParameterValue => Self::Plugin,
+            | PluginPresetResult | PluginParameterPages | PluginParameters
+            | PluginParameterValue => Self::Plugin,
+            PluginPrograms | PluginPlay => Self::ProgramBrowser,
             ProgramEditorRoot
             | ProgramEditorSection
             | ProgramEditorField

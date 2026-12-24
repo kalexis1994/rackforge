@@ -239,7 +239,7 @@ fn preview_organ_factory_map_upgrade() -> anyhow::Result<()> {
     let surface = resolve_surface(upgraded.package.manifest().profile()).unwrap();
     let layout = surface.policy.actions.as_ref().unwrap();
     assert_eq!(layout.second_bank["org.rackforge.organ"].len(), 8);
-    assert_eq!(layout.plugins["org.rackforge.organ"].len(), 13);
+    assert_eq!(layout.plugins["org.rackforge.organ"].len(), 12);
     let store = ControllerMapStore::new(Some(&data));
     crate::offer_factory_controller_maps(&store, &[], preview.path())?;
     let maps = store.load_all()?;
@@ -534,6 +534,30 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
             }
         }
         menu.sync_plugin_parameters(schema, values);
+        if matches!(id.as_str(), "org.rackforge.rf-106" | "org.rackforge.organ") {
+            menu.sync_active_mode(rackforge_surface_runtime::ActiveMode::Play);
+            menu.show_small_active_mode();
+            let initial = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(ui));
+            assert!(matches!(
+                initial.body,
+                rackforge_surface_runtime::small::Body::PluginHome(_)
+            ));
+        }
+        if id == "org.rackforge.rf-106" {
+            assert!(layout.actions_only.contains(id));
+            assert!(!layout.second_bank.contains_key(id));
+            let guide = menu.plugin_actions("test", ui, layout).unwrap();
+            assert_eq!(guide.lights().enabled & 0xff, 0xff);
+            for slot in 1..=8 {
+                assert!(guide.edit(slot).is_some());
+                assert!(
+                    !guide
+                        .help_screen(Viewport::KEYLAB, slot, 0)
+                        .description()
+                        .contains("Notes")
+                );
+            }
+        }
         if id == "org.rackforge.organ" {
             use rackforge_controller_api::small::ActionColor::{Blue, Green, Red, Violet, White};
             // Read all linked indicators from the running instrument after each gesture.
@@ -570,40 +594,27 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
             }
             let positions = [0, 16, 32, 48, 64, 79, 95, 111, 127];
             let guide = menu.plugin_actions("test", ui, layout).unwrap();
+            assert!(
+                layout
+                    .controls
+                    .iter()
+                    .all(|control| control.input != "program")
+            );
+            assert_eq!(layout.controls[10].input, "save");
             assert!(guide.capture(11, &[0; 8]).is_none());
-            assert!(guide.capture(12, &[128; 9]).is_none());
+            assert!(guide.capture(11, &[128; 9]).is_none());
+            let batch = guide.capture(11, &positions).unwrap();
+            assert_eq!(batch.len(), 10);
+            assert_eq!(batch[0], (101, 2.));
             assert!(guide.with_positions(8).unwrap().edit(11).is_none());
-            let mut original = vec![];
-            for slot in [11, 11, 12] {
-                let guide = menu
-                    .plugin_actions("test", ui, layout)
-                    .unwrap()
-                    .with_positions(9)
-                    .unwrap();
-                let edit = guide.edit(slot).unwrap();
-                if edit.value == 0. {
-                    assert!(guide.capture(slot, &positions).is_none());
-                    plugin.instance.set_parameter(edit.index, edit.value)?;
-                    for &(index, value) in &original {
-                        assert_eq!(plugin.instance.get_parameter(index)?, value);
-                    }
-                } else {
-                    let batch = guide.capture(slot, &positions).unwrap();
-                    assert_eq!(batch.len(), 10);
-                    for &(index, _) in &batch[1..] {
-                        original.push((index, plugin.instance.get_parameter(index)?));
-                    }
-                    for &(index, value) in &batch {
-                        plugin.instance.set_parameter(index, value)?;
-                    }
-                    for (step, &(index, _)) in batch[1..].iter().enumerate() {
-                        assert_eq!(plugin.instance.get_parameter(index)?, step as f64);
-                    }
-                }
-                let mode = plugin.instance.get_parameter(edit.index)?;
-                assert_eq!(mode, if edit.value == 1. { 1. } else { 0. });
-                menu.sync_instance_parameter("test", edit.index, mode);
+            for &(index, value) in &batch {
+                plugin.instance.set_parameter(index, value)?;
+                menu.sync_instance_parameter("test", index, plugin.instance.get_parameter(index)?);
             }
+            for (step, &(index, _)) in batch[1..].iter().enumerate() {
+                assert_eq!(plugin.instance.get_parameter(index)?, step as f64);
+            }
+            assert_eq!(plugin.instance.get_parameter(101)?, 0.);
             for part in [false, true] {
                 for (slot, mode) in [(1, 1), (2, 2), (3, 3), (5, 4), (6, 5), (7, 6)] {
                     let guide = menu

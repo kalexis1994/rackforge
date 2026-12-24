@@ -24,6 +24,7 @@ pub struct PluginInterface {
     pages: BTreeMap<String, PluginPage>,
     pub(super) symbol: PlaySymbol,
     pub(super) home: Vec<Component>,
+    pub(super) sections: Vec<super::instrument_panel::Section>,
     pub(super) menu: Vec<MenuItem>,
     programs: Option<programs::ProgramBrowser>,
 }
@@ -180,7 +181,13 @@ impl PluginInterface {
         super::plugin_actions::validate(&doc.actions)?;
         let mut pages = BTreeMap::new();
         let mut artwork = illustrations::Catalog::compile(doc.symbols)?;
-        let home = navigation::components(doc.home)?;
+        let (home, sections) = match doc.home {
+            Some(navigation::HomeSpec::Instrument { sections }) => {
+                super::instrument_panel::validate(&sections)?;
+                (Vec::new(), sections)
+            }
+            dashboard => (navigation::components(dashboard)?, Vec::new()),
+        };
         let menu = navigation::items(doc.menu, &mut artwork)?;
         let programs = doc
             .programs
@@ -246,6 +253,7 @@ impl PluginInterface {
             actions: doc.actions,
             pages,
             home,
+            sections,
             menu,
             programs,
             symbol: symbol.clone(),

@@ -29,6 +29,7 @@ mod pixels;
 mod play;
 mod plugin_actions;
 pub use plugin_actions::{ActionEdit, ActionGuide};
+mod instrument_panel;
 mod plugin_interface;
 mod plugin_navigation;
 mod program_card;

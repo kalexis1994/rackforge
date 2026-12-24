@@ -7670,6 +7670,11 @@ impl Menu {
         let (Some(instance_id), Some(value)) = (self.parameter_instance_id(), value) else {
             return;
         };
+        // The live editor already sends changes on each step. Closing an
+        // unchanged control must not mark the sound as edited.
+        if self.plugin_parameter_value(parameter) == value {
+            return;
+        }
         self.plugin_parameter_values.insert(parameter.index, value);
         self.pending_command = Some(MenuCommand::SetPluginParameter {
             instance_id,

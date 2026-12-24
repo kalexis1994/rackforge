@@ -14,7 +14,12 @@ pub(crate) struct ChoiceCondition {
 #[derive(Deserialize)]
 #[serde(tag = "layout", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum HomeSpec {
-    Dashboard { components: Vec<Component> },
+    Dashboard {
+        components: Vec<Component>,
+    },
+    Instrument {
+        sections: Vec<crate::small::instrument_panel::Section>,
+    },
 }
 
 #[derive(Debug, Deserialize)]

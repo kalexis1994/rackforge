@@ -4,6 +4,7 @@ use crate::small::{PlaySymbol, Position, Widget};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginHome {
+    pub(crate) panel: Option<crate::small::instrument_panel::Panel>,
     pub(crate) memory: Option<crate::small::program_card::ProgramMemory>,
     pub(crate) selected: usize,
     pub(crate) symbol: PlaySymbol,
@@ -66,6 +67,58 @@ impl PluginHome {
 }
 
 impl Menu {
+    fn instrument_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
+        use crate::small::instrument_panel::{Panel, position};
+        let index = self.small_plugin.section_index.min(ui.sections.len() - 1);
+        let section = &ui.sections[index];
+        let schema = self.plugin_parameter_schema.as_ref()?;
+        let mut tiles = Vec::new();
+        let mut levels = Vec::new();
+        let mut steps = Vec::new();
+        for (slot, control) in section.controls.iter().enumerate() {
+            let descriptor = schema
+                .parameters
+                .iter()
+                .find(|p| p.id == control.parameter && !p.flags.read_only)?;
+            let current = self.plugin_parameter_value(descriptor);
+            levels.push(position(descriptor, current)?);
+            steps.push(match &descriptor.kind {
+                crate::ParameterKind::Boolean { .. } => 2,
+                crate::ParameterKind::Enum { choices, .. } if choices.len() <= 5 => choices.len(),
+                _ => 0,
+            });
+            let mut value =
+                crate::little_parameter_display(descriptor, current, schema.display_decimals);
+            if let Some(page) = ui.page(&descriptor.page) {
+                page.format_value(descriptor, current, &mut value);
+            }
+            tiles.push(Tile {
+                slot,
+                label: control.label.clone(),
+                value,
+                drawbars: None,
+                switches: None,
+                destination: self.parameter_destination(&descriptor.page, Some(&descriptor.id))?,
+            });
+        }
+        Some(PluginHome {
+            panel: Some(Panel {
+                index,
+                count: ui.sections.len(),
+                title: section.title.clone(),
+                diagram: section.diagram,
+                levels,
+                steps,
+            }),
+            selected: self.small_plugin.home_index.min(tiles.len() - 1),
+            tiles,
+            memory: None,
+            knobs: vec![],
+            illustration_rows: vec![],
+            symbol: PlaySymbol::default(),
+        })
+    }
+
     fn switch_bank_tile(&self, slot: usize, page: &str, label: &str) -> Option<Tile> {
         let controls = self.parameters_on_page(page);
         if !(2..=8).contains(&controls.len())
@@ -134,6 +187,9 @@ impl Menu {
     }
 
     pub(super) fn plugin_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
+        if !ui.sections.is_empty() {
+            return self.instrument_dashboard(ui);
+        }
         let mut symbol = ui.symbol.clone();
         let mut rows = Vec::new();
         let mut knobs = Vec::new();
@@ -261,6 +317,7 @@ impl Menu {
             return None;
         }
         Some(PluginHome {
+            panel: None,
             knobs,
             illustration_rows: rows,
             memory,

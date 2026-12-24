@@ -36,6 +36,7 @@ pub(crate) struct Actions {
     guide: Option<usize>,
     program_button: GuideButton,
     pub(crate) open_programs: bool,
+    pub(crate) program_light: rackforge_controller_api::small::ProgramLight,
     pub(crate) bank_button: GuideButton,
     pub(crate) layer_button: GuideButton,
     controls: Vec<usize>,
@@ -68,7 +69,7 @@ impl Actions {
                 "Only pads report holds"
             );
             ensure!(
-                i != PART && !(24..FIRST_PAD).contains(&i),
+                i != PROGRAM && i != PART && !(24..FIRST_PAD).contains(&i),
                 "Reserved action input"
             );
             self.controls.push(i);
@@ -101,13 +102,8 @@ impl Actions {
             }
         } else if i == PROGRAM {
             let held = self.program_button.held;
-            self.open_programs |= self.program_button.tapped(event);
-            if !held
-                && self.program_button.held
-                && let Some(slot) = self.slot(i)
-            {
-                self.enqueue(slot);
-            }
+            let tapped = self.program_button.tapped(event);
+            self.open_programs |= tapped || (!held && self.program_button.held);
         } else if i == PART && self.layer_cc.is_some() {
             if self.layer_button.tapped(event) {
                 self.alternate = !self.alternate;
@@ -204,6 +200,14 @@ impl Actions {
                 );
             }
         }
+        if !profile.reserved(PROGRAM) {
+            use rackforge_controller_api::small::ProgramLight;
+            match self.program_light {
+                ProgramLight::Browsing => colors[PROGRAM] = [0, 52, 63],
+                ProgramLight::Available => colors[PROGRAM] = [0, 7, 10],
+                _ => {}
+            }
+        }
     }
 }
 
@@ -241,28 +245,39 @@ mod tests {
     }
 
     #[test]
-    fn program_tap_is_global_and_hold_only_fires_the_assigned_action_once() {
+    fn program_light_follows_navigation_without_a_plugin_slot() {
+        use rackforge_controller_api::small::ProgramLight;
+        let profile = Profile::default();
+        let mut actions = setup();
+        for (state, expected) in [
+            (ProgramLight::Off, INHERIT),
+            (ProgramLight::Available, [0, 7, 10]),
+            (ProgramLight::Browsing, [0, 52, 63]),
+            (ProgramLight::Available, [0, 7, 10]),
+        ] {
+            actions.program_light = state;
+            let mut colors = profile.colors(0, 0);
+            actions.illuminate(&profile, &mut colors);
+            assert_eq!(colors[PROGRAM], expected);
+            assert!(actions.slot(PROGRAM).is_none());
+        }
+    }
+
+    #[test]
+    fn program_opens_once_per_press_and_never_sends_a_plugin_action() {
         let mut actions = setup();
         let profile = Profile::default();
-        actions.controls.push(PROGRAM);
-        for enabled in [0, 4] {
-            actions.present(ActionLights {
-                enabled,
-                ..Default::default()
-            });
-            actions.switch(&profile, 7);
-            assert!(!actions.open_programs && actions.pending.is_empty());
-            actions.switch(&profile, 7 | RELEASE);
-            assert!(std::mem::take(&mut actions.open_programs));
-            assert!(actions.pending.is_empty());
-            for event in [7, 7 | HOLD, 7 | HOLD, 7 | RELEASE] {
+        for events in [
+            vec![7, 7 | RELEASE],
+            vec![7, 7 | HOLD, 7 | HOLD, 7 | RELEASE],
+        ] {
+            let mut opens = 0;
+            for event in events {
                 actions.switch(&profile, event);
+                opens += usize::from(std::mem::take(&mut actions.open_programs));
             }
-            assert!(!actions.open_programs);
-            assert_eq!(
-                actions.finish(&mut vec![]),
-                if enabled == 0 { vec![] } else { vec![3] }
-            );
+            assert_eq!(opens, 1);
+            assert!(actions.pending.is_empty());
         }
     }
 

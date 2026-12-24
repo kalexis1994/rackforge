@@ -103,6 +103,7 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
     }
     let ready = DisplayReady {
         plugin_actions: action_count != 0,
+        program_feedback: action_count != 0,
         driver: driver.into(),
         layout: SMALL_V1.into(),
         width: caps[6].into(),
@@ -125,6 +126,7 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
     {
         if let Some(actions) = endpoint.actions() {
             actions.present(lights);
+            actions.program_light = header.program_light;
         }
         let sequence = header.sequence;
         let packet = panel.present(&header, pixels)?;
@@ -199,6 +201,7 @@ fn polls_do_not_advance_the_device_sequence_and_leds_are_independent() {
     let mut header = FrameHeader {
         sequence: 1,
         poll_controls: false,
+        program_light: Default::default(),
         lights: [[0; 3]; 4],
     };
     let mut pixels = [0; 1024];

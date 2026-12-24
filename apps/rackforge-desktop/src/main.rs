@@ -1147,11 +1147,10 @@ impl DesktopApp {
             eprintln!("LIVE_RESTORE_FAILED reason={error}");
             app.status = format!("The LIVE target could not be loaded again: {error}");
         }
-        // LITTLE opens on what is playing: the LIVE lists need the library
-        // and the LIVE position before the screen can go there.
+        // Restore the LIVE position before choosing the initial controller screen.
         let performance = app.performance_snapshot();
         app.menu.sync_performance_snapshot(performance);
-        app.menu.show_active_mode();
+        app.menu.show_small_active_mode();
         Ok(app)
     }
 
@@ -1267,10 +1266,9 @@ impl DesktopApp {
             state.revision = Revision::new(state.revision.get().saturating_add(1));
         }
         self.menu = menu;
-        // The rebuilt menu opens on what is playing, not on its home page.
         let performance = self.performance_snapshot();
         self.menu.sync_performance_snapshot(performance);
-        self.menu.show_active_mode();
+        self.menu.show_small_active_mode();
         self.plugins = plugins;
         #[cfg(desktop_host)]
         if let Some(audio) = replacement_audio {

@@ -97,6 +97,43 @@ assumes the instrument has a `rotary` parameter page with `speed` and `mix`.
   including batches, and `render_small_with_interface` with the same lookup.
   Native LITTLE input continues to use `apply_input`.
 
+## Paged instrument Home
+
+Version 2 also accepts a Home with layout "instrument" and 2–12 sections.
+Each section declares a title, diagram and up to six controls. A control
+binds an existing writable parameter ID to a short label. Use up to three
+ASCII capitals for compact six-control panels. Buttons 2 and 3 cycle sections.
+Turn the encoder to focus a control and press it to visit its parameter page.
+Back returns to the same section. Menu and Programs remain host destinations.
+Changing sections leaves physical control assignments untouched.
+
+Diagrams use normalized values in binding order. They illustrate settings
+and do not sample audio. The required leading controls are listed below.
+Additional bindings appear beside them in the same bank.
+
+| Diagram | Leading controls |
+| --- | --- |
+| oscillator | Pulse width, pulse enabled, saw enabled |
+| low_pass | Cutoff, resonance |
+| adsr | Attack, decay, sustain, release |
+| modulation | Rate, delay |
+| stereo | Chorus mode |
+
+Example section from an envelope panel
+
+```json
+{
+  "title": "ENV",
+  "diagram": "adsr",
+  "controls": [
+    {"parameter": "env-attack", "label": "A"},
+    {"parameter": "env-decay", "label": "D"},
+    {"parameter": "env-sustain", "label": "S"},
+    {"parameter": "env-release", "label": "R"}
+  ]
+}
+```
+
 ## Rotary front panels
 
 For a front panel with up to three live dials, follow a plain program

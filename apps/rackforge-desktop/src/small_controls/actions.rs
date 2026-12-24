@@ -12,6 +12,41 @@ mod holds;
 mod layer_help;
 pub(super) use holds::HeldActions;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PadBanks {
+    ActionsOnly,
+    TwoActionBanks,
+    ActionsAndNotes,
+}
+
+impl PadBanks {
+    fn for_plugin(layout: &ActionLayout, id: &str) -> Self {
+        if layout.second_bank.contains_key(id) {
+            Self::TwoActionBanks
+        } else if layout.actions_only.contains(id) {
+            Self::ActionsOnly
+        } else {
+            Self::ActionsAndNotes
+        }
+    }
+
+    fn initial_second(self, previous: Option<bool>) -> bool {
+        self != Self::ActionsOnly && previous.unwrap_or(self == Self::ActionsAndNotes)
+    }
+
+    fn tap(self, second: bool) -> Option<&'static str> {
+        match self {
+            Self::ActionsOnly => None,
+            Self::TwoActionBanks => Some(if second { "1" } else { "2" }),
+            Self::ActionsAndNotes => Some(if second { "Actions" } else { "Notes" }),
+        }
+    }
+
+    fn notes(self, second: bool) -> bool {
+        self == Self::ActionsAndNotes && second
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Bank {
     alternate: bool,
@@ -157,12 +192,10 @@ impl DesktopApp {
             .as_ref()
             .is_some_and(|g| g.alternate != alternate);
         let plugin = self.plugins.iter().find(|p| p.instance_id == id.as_str())?;
-        let dual = layout.second_bank.contains_key(&plugin.plugin_id);
-        // Instruments with two explicit banks start on the first bank.
-        // Others retain the default MIDI note route until the first tap.
+        let banks = PadBanks::for_plugin(layout, &plugin.plugin_id);
         let mut bank = Bank {
             alternate,
-            second: request.previous.as_ref().map_or(!dual, |g| g.second),
+            second: banks.initial_second(request.previous.as_ref().map(|g| g.second)),
         };
         let positions = if alternate {
             &[][..]
@@ -186,31 +219,28 @@ impl DesktopApp {
             // A tap and a pad can arrive in one poll. Apply them in reported order.
             for &slot in &request.actions {
                 if slot == 0 {
+                    let Some(label) = banks.tap(bank.second) else {
+                        continue;
+                    };
                     self.release_action_holds(&request.profile, 0);
                     bank.second = !bank.second;
                     guide = self
                         .instrument_actions(&id, layout, bank)?
                         .with_positions(positions.len())?;
                     selected = guide.select(0, 0);
-                    let label = match (dual, bank.second) {
-                        (true, true) => "2",
-                        (true, false) => "1",
-                        (false, true) => "Notes",
-                        (false, false) => "Actions",
-                    };
                     self.show_controller_host_value(
                         format!("Bank {label}"),
                         crate::ControlFeedback::bank(label, bank.second),
                     );
                 } else if guide.edit(slot).is_some()
-                    && (dual || !bank.second || layout.hold_mask() & (1 << (slot - 1)) == 0)
+                    && (!banks.notes(bank.second) || layout.hold_mask() & (1 << (slot - 1)) == 0)
                 {
                     self.activate_slot(&id, &request.profile, bank, &mut guide, positions, slot)?;
                     selected = slot;
                 }
             }
         }
-        let notes = !dual && bank.second;
+        let notes = banks.notes(bank.second);
         let mut lights = guide.lights();
         if notes {
             lights.enabled &= !layout.hold_mask();
@@ -248,5 +278,40 @@ impl DesktopApp {
             },
             screen,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn actions_only_ignores_taps_until_a_second_action_bank_exists() {
+        let mut layout: ActionLayout = serde_json::from_str(
+            r#"{
+            "guide":"bank","controls":[{"input":"pad1","label":"One","reports_hold":true}],
+            "plugins":{"keys":["pulse"],"other":["tone"]},"actions_only":["keys"]
+        }"#,
+        )
+        .unwrap();
+        layout.validate().unwrap();
+        let single = PadBanks::for_plugin(&layout, "keys");
+        for previous in [None, Some(false), Some(true)] {
+            let bank = single.initial_second(previous);
+            assert!(!bank && !single.notes(bank));
+            assert_eq!(single.tap(bank), None);
+        }
+        let other = PadBanks::for_plugin(&layout, "other");
+        assert!(other.notes(other.initial_second(None)));
+        assert_eq!(other.tap(true), Some("Actions"));
+        layout.second_bank.insert("keys".into(), vec!["saw".into()]);
+        layout.validate().unwrap();
+        let dual = PadBanks::for_plugin(&layout, "keys");
+        assert!(!dual.initial_second(None));
+        assert_eq!(dual.tap(false), Some("2"));
+        assert_eq!(dual.tap(true), Some("1"));
+        assert!(!dual.notes(true));
+        layout.actions_only.insert("unassigned".into());
+        assert!(layout.validate().is_err());
     }
 }

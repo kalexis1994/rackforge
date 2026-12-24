@@ -123,6 +123,18 @@ pub struct DisplayReady {
     pub parameter_controls: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub plugin_actions: bool,
+    /// The driver understands program navigation in frame flag bits 1 and 2.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub program_feedback: bool,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ProgramLight {
+    #[default]
+    Off = 0,
+    Available = 1,
+    Browsing = 2,
 }
 
 /// Binary header followed by exactly one negotiated framebuffer.
@@ -130,6 +142,7 @@ pub struct DisplayReady {
 pub struct FrameHeader {
     pub sequence: u32,
     pub poll_controls: bool,
+    pub program_light: ProgramLight,
     pub lights: [[u8; 3]; 4],
 }
 
@@ -138,19 +151,25 @@ impl FrameHeader {
     pub fn encode(&self) -> [u8; Self::SIZE] {
         let mut bytes = [0; Self::SIZE];
         bytes[..4].copy_from_slice(&self.sequence.to_le_bytes());
-        bytes[4] = u8::from(self.poll_controls);
+        bytes[4] = u8::from(self.poll_controls) | ((self.program_light as u8) << 1);
         bytes[5..].copy_from_slice(self.lights.as_flattened());
         bytes
     }
 
     pub fn decode(bytes: [u8; Self::SIZE], expected: u32) -> Option<Self> {
         let sequence = u32::from_le_bytes(bytes[..4].try_into().ok()?);
-        if sequence == 0 || sequence != expected || bytes[4] > 1 {
+        if sequence == 0 || sequence != expected {
             return None;
         }
         Some(Self {
             sequence,
-            poll_controls: bytes[4] == 1,
+            poll_controls: bytes[4] & 1 != 0,
+            program_light: match bytes[4] >> 1 {
+                0 => ProgramLight::Off,
+                1 => ProgramLight::Available,
+                2 => ProgramLight::Browsing,
+                _ => return None,
+            },
             lights: std::array::from_fn(|index| {
                 bytes[5 + 3 * index..8 + 3 * index].try_into().unwrap()
             }),

@@ -10,7 +10,7 @@ impl Section {
             Self::Play => ("PLAY", [64, 112, 124, 127, 124, 112, 64]),
             Self::Effects => ("FX", [8, 16, 62, 28, 8, 16, 32]),
             Self::Plugin => ("PLUGIN", [20, 20, 127, 65, 62, 8, 8]),
-            Self::Program => ("PROGRAM", [31, 17, 17, 17, 113, 115, 3]),
+            Self::ProgramBrowser | Self::Program => ("PROGRAM", [31, 17, 17, 17, 113, 115, 3]),
             Self::Midi => ("MIDI", [62, 65, 73, 85, 99, 65, 54]),
             Self::Audio => ("AUDIO", [0, 20, 21, 85, 84, 20, 0]),
             Self::Settings => ("SETTINGS", [0, 127, 32, 127, 4, 127, 16]),

@@ -37,6 +37,40 @@ fn instrument() -> Menu {
     menu
 }
 
+#[test]
+fn restored_play_opens_the_instrument_before_browsing_programs() {
+    let ui = parse(SPEC).unwrap();
+    let mut menu = instrument();
+    menu.sync_active_mode(crate::ActiveMode::Play);
+    menu.show_small_active_mode();
+    assert!(matches!(enter(&mut menu, &ui, &[]).body, Body::PluginHome(_)));
+    assert!(matches!(menu.render_small().body, Body::Play(_)));
+    menu.open_small_programs();
+    assert_eq!(
+        menu.render_small().section,
+        crate::small::Section::ProgramBrowser
+    );
+    menu.open_small_programs();
+    assert!(matches!(enter(&mut menu, &ui, &[]).body, Body::PluginHome(_)));
+    assert_eq!(menu.plugin_active_sound_id.as_deref(), Some("init"));
+    assert_eq!(menu.take_command(), None);
+}
+
+#[test]
+fn startup_without_an_instrument_keeps_the_mode_entry_point() {
+    use crate::ActiveMode;
+    for (mode, page) in [
+        (ActiveMode::Idle, Page::Home),
+        (ActiveMode::Live, Page::Live),
+        (ActiveMode::Play, Page::Play),
+    ] {
+        let mut menu = Menu::default();
+        menu.sync_active_mode(mode);
+        menu.show_small_active_mode();
+        assert_eq!(menu.page, page);
+    }
+}
+
 fn enter(menu: &mut Menu, ui: &PluginInterface, inputs: &[Input]) -> SmallScreen {
     for input in inputs {
         menu.apply_small_input(*input, |id| {
@@ -82,6 +116,12 @@ fn inspect_drawbar_dashboard() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(home.tiles.len(), 4);
     assert_eq!(home.tiles[0].drawbars.as_ref().unwrap().stops.len(), 9);
     assert_eq!(home.tiles[1].value, "Preset");
+    enter(&mut menu, &ui, &[EncoderPress]);
+    assert_eq!(menu.page, Page::PluginParameters);
+    enter(&mut menu, &ui, &[Button4, EncoderRight, EncoderPress]);
+    assert_eq!(menu.page, Page::PluginParameterValue);
+    assert_eq!(menu.take_command(), None);
+    assert_eq!(enter(&mut menu, &ui, &[Button4, EncoderLeft]), preset);
     menu.sync_instance_parameter("one", 101, 1.);
     let live = enter(&mut menu, &ui, &[]);
     assert!(live.description().contains("Live"));
@@ -121,7 +161,22 @@ fn program_knobs_follow_the_live_instance_and_preserve_the_edit_target() {
     assert_eq!(focused.title, "Volume");
     let editor = enter(&mut menu, &ui, &[EncoderPress]);
     assert!(editor.description().contains("Gain"));
+    assert_eq!(menu.page, Page::PluginParameterValue);
+    assert_eq!(menu.take_command(), None);
+    enter(&mut menu, &ui, &[EncoderLeft]);
+    assert_eq!(
+        menu.take_command(),
+        Some(crate::MenuCommand::SetPluginParameter {
+            instance_id: "one".into(),
+            parameter_index: 0,
+            value: 0.8,
+        })
+    );
     assert_eq!(focused, enter(&mut menu, &ui, &[Button4]));
+    enter(&mut menu, &ui, &[EncoderPress, EncoderLeft, EncoderPress]);
+    assert_eq!(menu.page, Page::PluginLibrary);
+    assert_eq!(enter(&mut menu, &ui, &[]).title, "Volume");
+    assert_eq!(menu.plugin_parameter_values[&0], 0.8);
     check_plugin_views(
         spec,
         &[EncoderPress, Button3, EncoderPress, Button4, Button1],
@@ -454,10 +509,10 @@ fn program_shortcut_focuses_active_sound_and_preserves_home_and_cancel_origin() 
     assert_eq!(home, enter(&mut menu, &ui, &[EncoderLeft, Button4]));
     assert_eq!(menu.take_command(), None);
     enter(&mut menu, &ui, &[EncoderPress]);
-    assert_eq!(menu.page, Page::PluginParameters);
+    assert_eq!(menu.page, Page::PluginParameterValue);
     menu.open_small_programs();
     menu.open_small_programs();
-    assert_eq!(menu.page, Page::PluginParameters);
+    assert_eq!(menu.page, Page::PluginParameterValue);
     menu.open_small_programs();
     assert_eq!(home, enter(&mut menu, &ui, &[EncoderLeft, EncoderPress]));
     assert_eq!(
@@ -469,8 +524,17 @@ fn program_shortcut_focuses_active_sound_and_preserves_home_and_cancel_origin() 
 #[test]
 fn shortcut_works_without_a_dashboard_and_leaves_other_contexts_alone() {
     let mut menu = instrument();
-    menu.open_small_programs();
-    assert_eq!(menu.page, Page::Play);
+    for origin in [Page::Home, Page::Play, Page::System] {
+        menu.page = origin;
+        menu.open_small_programs();
+        assert_eq!(
+            menu.render_small().section,
+            crate::small::Section::ProgramBrowser
+        );
+        menu.open_small_programs();
+        assert_eq!(menu.page, origin);
+    }
+    menu.page = Page::Play;
     menu.apply_small_input(Button1, |_| None);
     menu.plugin_sounds
         .push(PlaySound::new("other", "Other", "Other", ""));
@@ -483,6 +547,76 @@ fn shortcut_works_without_a_dashboard_and_leaves_other_contexts_alone() {
     menu.plugin_play_context = PluginPlayContext::RackSlot;
     menu.open_small_programs();
     assert_eq!(menu.page, Page::PluginLibrary);
+}
+
+#[test]
+fn instrument_sections_separate_page_turns_from_control_focus() {
+    let ui=parse(r#"{"schema_version":2,"plugin_id":"test","home":{"layout":"instrument","sections":[
+        {"title":"Wave","diagram":"modulation","controls":[{"parameter":"enabled","label":"On"},{"parameter":"shape","label":"Sh"}]},
+        {"title":"FX","diagram":"stereo","controls":[{"parameter":"shape","label":"Ch"}]}
+    ]}}"#).unwrap();
+    let mut menu = instrument();
+    let first = enter(&mut menu, &ui, &[EncoderPress]);
+    assert_eq!(first.title, "Wave");
+    let focused = enter(&mut menu, &ui, &[EncoderRight]);
+    assert_eq!(focused.title, "Wave");
+    menu.sync_instance_parameter("one", 1, 0.);
+    let updated = enter(&mut menu, &ui, &[]);
+    assert_ne!(
+        focused.artwork().encode(PixelFormat::MonoPages),
+        updated.artwork().encode(PixelFormat::MonoPages)
+    );
+    menu.sync_instance_parameter("one", 1, 1.);
+    assert_ne!(focused, first);
+    assert_eq!(enter(&mut menu, &ui, &[Button3]).title, "FX");
+    enter(&mut menu, &ui, &[EncoderPress]);
+    assert_eq!(menu.page, Page::PluginParameterValue);
+    assert_eq!(enter(&mut menu, &ui, &[Button4]).title, "FX");
+    assert_eq!(enter(&mut menu, &ui, &[Button2]), first);
+}
+
+#[test]
+#[ignore = "renders an external instrument package into a local preview directory"]
+fn preview_instrument_sections() {
+    use std::{fs, path::PathBuf};
+    let dir = PathBuf::from(std::env::var("RF_PANEL_PREVIEW").unwrap());
+    let text = |name: &str| fs::read_to_string(dir.join(name)).unwrap();
+    let source = text("small.json");
+    let spec: serde_json::Value = serde_json::from_str(&source).unwrap();
+    let id = spec["plugin_id"].as_str().unwrap();
+    let ui = PluginInterface::parse(&source, id, &PlaySymbol::default()).unwrap();
+    let schema = serde_json::from_str(&text("parameters.json")).unwrap();
+    let values: Vec<(u32, f64)> = serde_json::from_str(&text("values.json")).unwrap();
+    let mut menu = Menu::default();
+    menu.sync_active_plugin("one", id, "RF-106", vec![], None);
+    menu.sync_plugin_parameters(schema, values);
+    menu.page = Page::PluginLibrary;
+    for i in 0..ui.sections.len() {
+        for (w, h) in [(64, 32), (108, 56), (128, 64), (240, 128), (480, 272)] {
+            let viewport = Viewport::new(w, h).unwrap();
+            let mut screen = menu.render_small_with_interface(viewport, |_| Some(&ui));
+            assert_eq!(screen.title, ui.sections[i].title);
+            screen.stage = Some(
+                crate::small::StageHeader::Play {
+                    plugin: "RF-106".into(),
+                    short_name: "RF-106".into(),
+                    sound: Some("Brass".into()),
+                }
+                .sample(viewport, Default::default()),
+            );
+            let format = if w == 128 {
+                PixelFormat::MonoPages
+            } else {
+                PixelFormat::Rgb888
+            };
+            fs::write(
+                dir.join(format!("{i}-{w}.raw")),
+                screen.artwork().encode(format),
+            )
+            .unwrap();
+        }
+        menu.apply_small_input(Button3, |_| Some(&ui));
+    }
 }
 
 #[test]

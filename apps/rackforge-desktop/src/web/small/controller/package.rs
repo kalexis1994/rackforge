@@ -53,6 +53,7 @@ pub(super) struct Driver {
     pub actions: Vec<u8>,
     pub positions: Vec<u8>,
     pub held_actions: u32,
+    program_feedback: bool,
     pub open_programs: bool,
     pub guide_held: bool,
     pub layer_held: bool,
@@ -144,6 +145,7 @@ impl Driver {
             actions: Vec::new(),
             positions: Vec::new(),
             held_actions: 0,
+            program_feedback: ready.program_feedback,
             open_programs: false,
             guide_held: false,
             layer_held: false,
@@ -195,6 +197,7 @@ impl Driver {
         let header = FrameHeader {
             sequence: self.sequence,
             poll_controls: self.controls && poll,
+            program_light: program_light(&screen, self.program_feedback && poll),
             lights: screen.keys.map(|key| key.light()),
         };
         let frame = if let Some(previous) = self.previous.as_mut() {
@@ -241,6 +244,27 @@ impl Driver {
             reply.gestures.into_iter().map(gesture).collect(),
             reply.controls,
         ))
+    }
+}
+
+fn program_light(
+    screen: &SmallScreen,
+    supported: bool,
+) -> rackforge_controller_api::small::ProgramLight {
+    use rackforge_controller_api::small::ProgramLight;
+    use rackforge_surface_runtime::small::{Section, StageHeader};
+    if !supported
+        || !matches!(
+            screen.stage.as_ref().map(|s| &s.source),
+            Some(StageHeader::Play { .. })
+        )
+    {
+        return ProgramLight::Off;
+    }
+    if screen.section == Section::ProgramBrowser {
+        ProgramLight::Browsing
+    } else {
+        ProgramLight::Available
     }
 }
 
@@ -317,6 +341,26 @@ fn gesture(code: Gesture) -> Input {
     }
 }
 
+#[test]
+fn program_light_tracks_the_session_and_the_visible_section() {
+    use rackforge_controller_api::small::ProgramLight;
+    use rackforge_surface_runtime::small::{Section, StageHeader};
+    let mut screen = rackforge_surface_runtime::Menu::default().render_small();
+    assert_eq!(program_light(&screen, true), ProgramLight::Off);
+    let play = StageHeader::Play {
+        plugin: "Instrument".into(),
+        short_name: "Test".into(),
+        sound: None,
+    };
+    screen.stage = Some(play.sample(screen.viewport, Default::default()));
+    assert_eq!(program_light(&screen, true), ProgramLight::Available);
+    screen.section = Section::ProgramBrowser;
+    assert_eq!(program_light(&screen, true), ProgramLight::Browsing);
+    assert_eq!(program_light(&screen, false), ProgramLight::Off);
+    screen.stage = Some(StageHeader::Live { name: None }.sample(screen.viewport, Default::default()));
+    assert_eq!(program_light(&screen, true), ProgramLight::Off);
+}
+
 #[tokio::test]
 async fn small_driver_bounds_every_reply_and_preserves_the_next_one() {
     let mut bytes = &b"1\n2\n"[..];
@@ -356,6 +400,7 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
             dedicated_midi_port: None,
         };
         let ready = DisplayReady {
+            program_feedback: false,
             plugin_actions: false,
             driver: "example.color".into(),
             layout: SMALL_V1.into(),
@@ -371,6 +416,7 @@ async fn small_color_driver_roundtrips_responsive_pixels_gestures_and_controls()
         let header = FrameHeader {
             sequence: 1,
             poll_controls: true,
+            program_light: Default::default(),
             lights: screen.keys.map(|k| k.light()),
         };
         let expected = screen.artwork().encode(pixel_format(format));

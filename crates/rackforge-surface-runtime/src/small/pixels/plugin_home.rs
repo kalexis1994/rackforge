@@ -9,6 +9,10 @@ impl Canvas {
         let height = self.grid.body;
         let top = self.grid.top;
         let selected = &home.tiles[home.selected];
+        if let Some(panel) = &home.panel {
+            self.instrument_panel(home,panel);
+            return;
+        }
         if home.shows_program() && (home.selected == 0 || (height >= 32 && width >= 98)) {
             self.program_home(title, home);
             return;

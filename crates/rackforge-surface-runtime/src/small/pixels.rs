@@ -16,6 +16,7 @@ mod modal;
 mod panel;
 mod pattern;
 mod play;
+mod instrument_panel;
 mod plugin_home;
 mod portrait;
 mod program_card;

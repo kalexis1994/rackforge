@@ -123,8 +123,10 @@ The original frame remains unchanged on connections without this negotiation.
 A physical poll may report a one-shot open_programs flag on release.
 This opens the active Play instrument's program browser independently of
 its action slots. Repeating the shortcut cancels. Confirmation returns to
-the instrument Home or its standard menu. On KeyLab a long Prog press
-instead invokes the assigned plugin action, if present.
+the instrument Home or its standard menu. On KeyLab, Prog is reserved for navigation. A held press fires once at
+the hold threshold. When the driver advertises program_feedback, bits 1–2
+of the frame flags encode off (0), available in Play (1) or browsing (2).
+Bit 0 retains its polling flag. Older drivers receive only the polling bit.
 
 The optional FrameReply `actions` array holds up to 32 ordered presses.
 A zero from a short guide press switches banks on release. A long press
@@ -133,7 +135,10 @@ read-only and does not change the underlying navigation stack. The driver
 reports the release even if there are no other inputs. The optional
 `actions.second_bank` table overrides a prefix of physical slots by plugin ID,
 independently of the control layer. An instrument with two banks starts on
-bank one. For one bank, the driver routes pads to notes until the first tap.
+bank one. For a single bank, pads start as notes unless the instrument ID
+appears in actions.actions_only. Those instruments start with actions enabled
+and ignore short Bank taps while retaining hold-to-help. Adding a second
+action bank enables switching between the two without introducing notes.
 Slots 1–32 refer to enabled entries on that frame.
 Only physical polls accept them. Desktop owns the guide per connection and
 discards stale actions on changes of source, instrument or mode. A pad's

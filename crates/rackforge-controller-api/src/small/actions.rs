@@ -14,6 +14,9 @@ pub struct ActionLayout {
     /// Optional second assignment for the same slots, selected by the control layer.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub alternate_plugins: BTreeMap<String, Vec<String>>,
+    /// Skip the MIDI note bank. A second action bank, when declared, still works.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub actions_only: BTreeSet<String>,
     /// A second set of action IDs for the first physical slots. Independent of Part.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub second_bank: BTreeMap<String, Vec<String>>,
@@ -61,6 +64,13 @@ impl ActionLayout {
             })
         {
             return Err("Invalid SMALL action controls".into());
+        }
+        if self
+            .actions_only
+            .iter()
+            .any(|id| !self.plugins.contains_key(id))
+        {
+            return Err("Action-only pads require a base mapping".into());
         }
         for (plugin, actions) in &self.alternate_plugins {
             if self.plugins.get(plugin).map(Vec::len) != Some(actions.len()) {

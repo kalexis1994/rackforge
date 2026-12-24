@@ -30,6 +30,7 @@ fn negotiates_a_color_display_without_keylab_geometry() {
         fps: 30,
         parameter_controls: None,
         plugin_actions: false,
+        program_feedback: false,
     };
     assert_eq!(profile.negotiate(&ready, "test.color"), Ok(30));
     ready.parameter_controls = Some(false);
@@ -52,10 +53,33 @@ fn negotiates_a_color_display_without_keylab_geometry() {
 }
 
 #[test]
+fn program_feedback_preserves_polling_and_rejects_unknown_flags() {
+    for poll_controls in [false, true] {
+        for program_light in [
+            ProgramLight::Off,
+            ProgramLight::Available,
+            ProgramLight::Browsing,
+        ] {
+            let frame = FrameHeader {
+                sequence: 1,
+                poll_controls,
+                program_light,
+                lights: [[0; 3]; 4],
+            };
+            let mut bytes = frame.encode();
+            assert_eq!(FrameHeader::decode(bytes, 1), Some(frame));
+            bytes[4] = 6;
+            assert!(FrameHeader::decode(bytes, 1).is_none());
+        }
+    }
+}
+
+#[test]
 fn stale_frames_and_unsolicited_input_are_rejected() {
     let mut header = FrameHeader {
         sequence: 3,
         poll_controls: false,
+        program_light: ProgramLight::Off,
         lights: [[14, 26, 55]; 4],
     };
     assert_eq!(FrameHeader::decode(header.encode(), 2), None);
@@ -183,6 +207,7 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
             }],
             plugins: Default::default(),
             alternate_plugins: Default::default(),
+            actions_only: Default::default(),
             second_bank: Default::default(),
         }),
         ..Default::default()

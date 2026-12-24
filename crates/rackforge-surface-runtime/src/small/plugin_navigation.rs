@@ -13,8 +13,9 @@ mod tests;
 pub(crate) struct PluginNavigation {
     menu_open: bool,
     home_index: usize,
+    section_index: usize,
     menu_index: Option<usize>,
-    direct_page: bool,
+    shortcut_page: Option<Page>,
     program_origin: Option<Page>,
 }
 
@@ -25,6 +26,20 @@ enum Destination {
 }
 
 impl Menu {
+    /// Restore the playing sound and its browser cursor, then show the instrument.
+    pub fn show_small_active_mode(&mut self) {
+        self.show_active_mode();
+        self.small_plugin = PluginNavigation::default();
+        if self.active_mode == crate::ActiveMode::Play {
+            self.plugin_library_index = 0;
+            self.page = if self.active_plugin_instance_id.is_some() {
+                Page::PluginLibrary
+            } else {
+                Page::Play
+            };
+        }
+    }
+
     fn matches_choice(&self, condition: &super::plugin_interface::ChoiceCondition) -> Option<bool> {
         let parameter = self
             .plugin_parameter_schema
@@ -64,7 +79,24 @@ impl Menu {
             return;
         }
         match self.page {
-            Page::PluginLibrary
+            Page::Home
+            | Page::Play
+            | Page::PlayEffects
+            | Page::PlayEffect
+            | Page::PlayEffectAdd
+            | Page::Live
+            | Page::LiveRacks
+            | Page::LiveSongs
+            | Page::LiveSongParts
+            | Page::LiveSetlists
+            | Page::LiveSetlistEntries
+            | Page::Config
+            | Page::System
+            | Page::Audio
+            | Page::Midi
+            | Page::MidiDevices
+            | Page::Plugins
+            | Page::PluginLibrary
             | Page::PluginParameters
             | Page::PluginParameterPages
             | Page::PluginParameterValue
@@ -75,9 +107,11 @@ impl Menu {
                 self.page = Page::PluginPlay;
             }
             Page::PluginPrograms | Page::PluginPlay => {
-                if let Some(origin) = self.small_plugin.program_origin.take() {
-                    self.page = origin;
-                }
+                self.page = self
+                    .small_plugin
+                    .program_origin
+                    .take()
+                    .unwrap_or(Page::PluginLibrary);
             }
             _ => {}
         }
@@ -118,7 +152,7 @@ impl Menu {
                     ) {
                         self.small_plugin.program_origin = None;
                         self.small_plugin.menu_open = false;
-                        self.small_plugin.direct_page = false;
+                        self.small_plugin.shortcut_page = None;
                         self.plugin_parameter_editor = None;
                         self.page = Page::PluginLibrary;
                     }
@@ -134,13 +168,21 @@ impl Menu {
                 _ => self.small_plugin.program_origin = None,
             }
         }
-        if self.page == Page::PluginParameters
-            && self.small_plugin.direct_page
-            && action == Action::Back
-        {
-            self.small_plugin.direct_page = false;
-            self.page = Page::PluginLibrary;
-            return;
+        if self.small_plugin.shortcut_page == Some(self.page) {
+            match self.page {
+                Page::PluginParameterValue => {
+                    self.apply_input(input);
+                    if self.page == Page::PluginParameters {
+                        self.return_from_small_shortcut();
+                    }
+                    return;
+                }
+                Page::PluginParameters if action == Action::Back => {
+                    self.return_from_small_shortcut();
+                    return;
+                }
+                _ => {}
+            }
         }
         if self.page == Page::PluginPrograms && action == Action::Select {
             self.apply_input(input);
@@ -169,8 +211,13 @@ impl Menu {
         {
             match input {
                 Input::Button1 => self.small_plugin.menu_open = true,
-                Input::EncoderPress => self.open_destination(home.destination(), ui),
+                Input::EncoderPress => self.open_home_control(home, ui),
                 Input::Button4 => self.apply_input(input),
+                Input::Button2 | Input::Button3 if home.panel.is_some() => {
+                    let panel = home.panel.as_ref().unwrap();
+                    self.small_plugin.section_index = turn(action, panel.index, panel.count);
+                    self.small_plugin.home_index = 0;
+                }
                 _ => {
                     self.small_plugin.home_index =
                         home.tiles[turn(action, home.selected, home.len())].slot
@@ -196,10 +243,33 @@ impl Menu {
         }
     }
 
+    fn open_home_control(&mut self, home: &PluginHome, ui: Option<&PluginInterface>) {
+        self.open_destination(home.destination(), ui);
+        let tile = &home.tiles[home.selected];
+        if self.page != Page::PluginParameters || tile.drawbars.is_some() || tile.switches.is_some()
+        {
+            return;
+        }
+        self.open_plugin_parameter();
+        if self.page == Page::PluginParameterValue {
+            self.small_plugin.shortcut_page = Some(self.page);
+        } else if matches!(
+            self.pending_command,
+            Some(crate::MenuCommand::TriggerPluginParameter { .. })
+        ) {
+            self.return_from_small_shortcut();
+        }
+    }
+
+    fn return_from_small_shortcut(&mut self) {
+        self.small_plugin.shortcut_page = None;
+        self.page = Page::PluginLibrary;
+    }
+
     fn open_destination(&mut self, destination: Destination, ui: Option<&PluginInterface>) {
         match destination {
             Destination::Library(index) => {
-                self.small_plugin.direct_page = false;
+                self.small_plugin.shortcut_page = None;
                 self.plugin_library_index = index;
                 self.apply_input(Input::Button1);
                 if matches!(self.page, Page::PluginPrograms | Page::PluginPlay)
@@ -211,7 +281,7 @@ impl Menu {
                 }
             }
             Destination::Parameter { page, index } => {
-                self.small_plugin.direct_page = true;
+                self.small_plugin.shortcut_page = Some(Page::PluginParameters);
                 self.plugin_parameter_page_index = page;
                 self.plugin_parameter_index = index;
                 self.page = Page::PluginParameters;
@@ -245,10 +315,13 @@ impl Menu {
         let (title, body, keys) = if !self.small_plugin.menu_open
             && let Some(home) = ui.and_then(|ui| self.plugin_dashboard(ui))
         {
-            let mut keys = SoftKey::browse(home.len());
+            let mut keys = SoftKey::browse(home.panel.as_ref().map_or(home.len(), |p| p.count));
             keys[0] = SoftKey::Menu;
             (
-                home.tiles[home.selected].label.clone(),
+                home.panel.as_ref().map_or_else(
+                    || home.tiles[home.selected].label.clone(),
+                    |p| p.title.clone(),
+                ),
                 Body::PluginHome(Box::new(home)),
                 keys,
             )

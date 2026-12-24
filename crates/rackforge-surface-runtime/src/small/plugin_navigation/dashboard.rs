@@ -68,7 +68,7 @@ impl PluginHome {
 
 impl Menu {
     fn instrument_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
-        use crate::small::instrument_panel::{Panel, position};
+        use crate::small::instrument_panel::{Diagram, Panel, position};
         let index = self.small_plugin.section_index.min(ui.sections.len() - 1);
         let section = &ui.sections[index];
         let schema = self.plugin_parameter_schema.as_ref()?;
@@ -81,6 +81,18 @@ impl Menu {
                 .iter()
                 .find(|p| p.id == control.parameter && !p.flags.read_only)?;
             let current = self.plugin_parameter_value(descriptor);
+            if section.diagram == Diagram::Scanner && slot == 0 {
+                let crate::ParameterKind::Enum { choices, .. } = &descriptor.kind else {
+                    return None;
+                };
+                if !choices
+                    .iter()
+                    .map(|choice| choice.name.as_str())
+                    .eq(["Off", "V1", "V2", "V3", "C1", "C2", "C3"])
+                {
+                    return None;
+                }
+            }
             levels.push(position(descriptor, current)?);
             steps.push(match &descriptor.kind {
                 crate::ParameterKind::Boolean { .. } => 2,
@@ -92,13 +104,32 @@ impl Menu {
             if let Some(page) = ui.page(&descriptor.page) {
                 page.format_value(descriptor, current, &mut value);
             }
+            let destination = self.parameter_destination(&descriptor.page, Some(&descriptor.id))?;
+            let drawbars = if slot == 0 && section.diagram == Diagram::Drawbars {
+                let Destination::Parameter { index, .. } = destination else {
+                    return None;
+                };
+                let (_, bank) = ui.page(&descriptor.page)?.drawbars(
+                    &self.parameters_on_page(&descriptor.page),
+                    index,
+                    |p| self.plugin_parameter_value(p),
+                )?;
+                value = bank
+                    .stops
+                    .iter()
+                    .map(|(level, _)| char::from(b'0' + *level))
+                    .collect();
+                Some(bank)
+            } else {
+                None
+            };
             tiles.push(Tile {
                 slot,
                 label: control.label.clone(),
                 value,
-                drawbars: None,
+                drawbars,
                 switches: None,
-                destination: self.parameter_destination(&descriptor.page, Some(&descriptor.id))?,
+                destination,
             });
         }
         Some(PluginHome {
@@ -106,6 +137,7 @@ impl Menu {
                 index,
                 count: ui.sections.len(),
                 title: section.title.clone(),
+                short_title: section.short_title.clone(),
                 diagram: section.diagram,
                 levels,
                 steps,
@@ -115,7 +147,13 @@ impl Menu {
             memory: None,
             knobs: vec![],
             illustration_rows: vec![],
-            symbol: PlaySymbol::default(),
+            symbol: if section.diagram == Diagram::Rotor {
+                self.live_program_symbol(ui, &section.controls[0].parameter)
+                    .cloned()
+                    .unwrap_or_default()
+            } else {
+                PlaySymbol::default()
+            },
         })
     }
 

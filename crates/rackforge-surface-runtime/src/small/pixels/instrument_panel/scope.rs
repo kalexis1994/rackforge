@@ -5,6 +5,11 @@ use std::f64::consts::TAU;
 fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
     let level = |i: usize| panel.levels[i].at(1000) as f64 / 1000.;
     match panel.diagram {
+        Diagram::Drawbars
+        | Diagram::Rockers
+        | Diagram::Scanner
+        | Diagram::Rotor
+        | Diagram::Dials => unreachable!("console panels have no trace"),
         Diagram::Oscillator => {
             let phase = (t * 2.).fract();
             let pulse = if phase < 0.5 - 0.44 * level(0) {

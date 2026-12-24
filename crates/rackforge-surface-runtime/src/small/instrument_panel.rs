@@ -7,6 +7,7 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub(super) struct Section {
     pub title: String,
+    pub short_title: Option<String>,
     pub diagram: Diagram,
     pub controls: Vec<Binding>,
 }
@@ -26,11 +27,17 @@ pub(super) enum Diagram {
     Adsr,
     Modulation,
     Stereo,
+    Drawbars,
+    Rockers,
+    Scanner,
+    Rotor,
+    Dials,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Panel {
     pub(super) title: String,
+    pub(super) short_title: Option<String>,
     pub(super) diagram: Diagram,
     pub(super) levels: Vec<Position>,
     pub(super) steps: Vec<usize>,
@@ -44,16 +51,22 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
         return Err("Expected 2 to 12 instrument sections".into());
     }
     for section in sections {
-        let minimum = match section.diagram {
-            Diagram::Adsr => 4,
-            Diagram::Oscillator => 3,
-            Diagram::Stereo => 1,
-            _ => 2,
+        let range = match section.diagram {
+            Diagram::Scanner => 3..=3,
+            Diagram::Drawbars | Diagram::Rockers | Diagram::Rotor | Diagram::Dials => 2..=4,
+            Diagram::Adsr => 4..=6,
+            Diagram::Oscillator => 3..=6,
+            Diagram::Stereo => 1..=6,
+            _ => 2..=6,
         };
         let mut seen = std::collections::BTreeSet::new();
-        if !(minimum..=6).contains(&section.controls.len())
+        if !range.contains(&section.controls.len())
             || !clean(&section.title)
             || section.title.len() > 16
+            || section
+                .short_title
+                .as_ref()
+                .is_some_and(|title| !clean(title) || title.len() > 8)
             || section.controls.iter().any(|c| {
                 !clean(&c.label)
                     || c.label.len() > 8

@@ -9,8 +9,10 @@ impl Canvas {
         let height = self.grid.body;
         let top = self.grid.top;
         let selected = &home.tiles[home.selected];
-        if let Some(panel) = &home.panel {
-            self.instrument_panel(home,panel);
+        if let Some(panel) = &home.panel
+            && home.tiles[0].drawbars.is_none()
+        {
+            self.instrument_panel(home, panel);
             return;
         }
         if home.shows_program() && (home.selected == 0 || (height >= 32 && width >= 98)) {
@@ -23,10 +25,11 @@ impl Canvas {
             self.portrait_text(0, width, top + (height - 7) / 2, &selected.value, 1);
             return;
         }
-        self.header(
-            title,
-            &format!("{}/{}", home.selected + 1, home.tiles.len()),
-        );
+        let (index, count) = home
+            .panel
+            .as_ref()
+            .map_or((home.selected, home.tiles.len()), |p| (p.index, p.count));
+        self.header(title, &format!("{}/{}", index + 1, count));
         let stops = home.tiles[0].drawbars.as_ref();
         let first_indicator = usize::from(stops.is_some());
         let rows = home.tiles.len() - first_indicator;

@@ -134,6 +134,23 @@ Example section from an envelope panel
 }
 ```
 
+## Console sections
+
+An instrument section may supply a short_title of up to eight bytes for
+compact displays. The full title remains available to the host. The following
+diagrams use the same section navigation and parameter editor as synth panels.
+
+| Diagram | Control bindings in display order |
+| --- | --- |
+| drawbars | First stop of a declared bank, then one to three live indicators |
+| rockers | Two to four binary switches |
+| scanner | Off/V1/V2/V3/C1/C2/C3 selector, upper enable, lower enable |
+| rotor | Speed selector with parameter artwork, then one to three dials |
+| dials | Two to four continuous controls |
+
+The first stop opens the bank editor. The encoder enters value editing directly
+for individual controls. Confirm or cancel returns to the same section and slot.
+
 ## Rotary front panels
 
 For a front panel with up to three live dials, follow a plain program

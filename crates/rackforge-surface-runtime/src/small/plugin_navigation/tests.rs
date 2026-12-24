@@ -43,7 +43,10 @@ fn restored_play_opens_the_instrument_before_browsing_programs() {
     let mut menu = instrument();
     menu.sync_active_mode(crate::ActiveMode::Play);
     menu.show_small_active_mode();
-    assert!(matches!(enter(&mut menu, &ui, &[]).body, Body::PluginHome(_)));
+    assert!(matches!(
+        enter(&mut menu, &ui, &[]).body,
+        Body::PluginHome(_)
+    ));
     assert!(matches!(menu.render_small().body, Body::Play(_)));
     menu.open_small_programs();
     assert_eq!(
@@ -51,7 +54,10 @@ fn restored_play_opens_the_instrument_before_browsing_programs() {
         crate::small::Section::ProgramBrowser
     );
     menu.open_small_programs();
-    assert!(matches!(enter(&mut menu, &ui, &[]).body, Body::PluginHome(_)));
+    assert!(matches!(
+        enter(&mut menu, &ui, &[]).body,
+        Body::PluginHome(_)
+    ));
     assert_eq!(menu.plugin_active_sound_id.as_deref(), Some("init"));
     assert_eq!(menu.take_command(), None);
 }
@@ -113,6 +119,7 @@ fn inspect_drawbar_dashboard() -> Result<(), Box<dyn std::error::Error>> {
     let Body::PluginHome(home) = &preset.body else {
         panic!("{}", preset.description())
     };
+    assert_eq!(home.panel.as_ref().unwrap().count, 5);
     assert_eq!(home.tiles.len(), 4);
     assert_eq!(home.tiles[0].drawbars.as_ref().unwrap().stops.len(), 9);
     assert_eq!(home.tiles[1].value, "Preset");
@@ -122,6 +129,23 @@ fn inspect_drawbar_dashboard() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(menu.page, Page::PluginParameterValue);
     assert_eq!(menu.take_command(), None);
     assert_eq!(enter(&mut menu, &ui, &[Button4, EncoderLeft]), preset);
+    for (title, parameter) in [
+        ("Percussion", 20),
+        ("Vibrato", 19),
+        ("Rotary", 16),
+        ("Console", 13),
+    ] {
+        let screen = enter(&mut menu, &ui, &[Button3]);
+        assert_eq!(screen.title, title);
+        enter(&mut menu, &ui, &[EncoderPress]);
+        assert_eq!(menu.page, Page::PluginParameterValue);
+        assert_eq!(
+            menu.current_plugin_parameters()[menu.plugin_parameter_index].index,
+            parameter
+        );
+        assert_eq!(screen, enter(&mut menu, &ui, &[Button4]));
+    }
+    assert_eq!(enter(&mut menu, &ui, &[Button3]), preset);
     menu.sync_instance_parameter("one", 101, 1.);
     let live = enter(&mut menu, &ui, &[]);
     assert!(live.description().contains("Live"));
@@ -588,7 +612,8 @@ fn preview_instrument_sections() {
     let schema = serde_json::from_str(&text("parameters.json")).unwrap();
     let values: Vec<(u32, f64)> = serde_json::from_str(&text("values.json")).unwrap();
     let mut menu = Menu::default();
-    menu.sync_active_plugin("one", id, "RF-106", vec![], None);
+    let name = std::env::var("RF_PANEL_NAME").unwrap_or_else(|_| "RF-106".into());
+    menu.sync_active_plugin("one", id, &name, vec![], None);
     menu.sync_plugin_parameters(schema, values);
     menu.page = Page::PluginLibrary;
     for i in 0..ui.sections.len() {
@@ -598,9 +623,11 @@ fn preview_instrument_sections() {
             assert_eq!(screen.title, ui.sections[i].title);
             screen.stage = Some(
                 crate::small::StageHeader::Play {
-                    plugin: "RF-106".into(),
-                    short_name: "RF-106".into(),
-                    sound: Some("Brass".into()),
+                    plugin: name.clone(),
+                    short_name: name.clone(),
+                    sound: std::env::var("RF_PANEL_SOUND")
+                        .ok()
+                        .or_else(|| Some("Brass".into())),
                 }
                 .sample(viewport, Default::default()),
             );

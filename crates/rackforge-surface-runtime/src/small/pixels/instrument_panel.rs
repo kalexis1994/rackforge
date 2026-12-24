@@ -8,6 +8,7 @@ use crate::small::{
     instrument_panel::{Diagram, Panel},
 };
 
+mod console;
 mod scope;
 
 impl Canvas {
@@ -15,7 +16,11 @@ impl Canvas {
         let (w, h, y) = (self.grid.width, self.grid.body, self.grid.top);
         let selected = &home.tiles[home.selected];
         self.header(
-            &panel.title,
+            if self.viewport.spacious() {
+                &panel.title
+            } else {
+                panel.short_title.as_deref().unwrap_or(&panel.title)
+            },
             &format!("{}/{}", panel.index + 1, panel.count),
         );
         if w < 118 || h < 34 {
@@ -23,6 +28,13 @@ impl Canvas {
             self.portrait_text(0, w, y + (h - 14) / 2, &selected.label, 1);
             self.ink = Role::Value;
             self.portrait_text(0, w, y + (h - 14) / 2 + 7, &selected.value, 1);
+            return;
+        }
+        if matches!(
+            panel.diagram,
+            Diagram::Rockers | Diagram::Scanner | Diagram::Rotor | Diagram::Dials
+        ) {
+            self.console_panel(home, panel);
             return;
         }
         let large = self.viewport.spacious();
@@ -40,6 +52,7 @@ impl Canvas {
             Diagram::Adsr => Role::Peak,
             Diagram::Modulation => Role::Meter,
             Diagram::Stereo => Role::Edit,
+            _ => return,
         };
         let chart = Area {
             x: pad,

@@ -27,12 +27,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Concert-Grand.rfplugin",
         "plugin_id": "org.rackforge.concert-grand",
-        "version": "0.171.44",
+        "requires_instrument_home": True,
+        "version": "0.171.45",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-concert-grand/"
-            "releases/download/v0.171.44/RF-Concert-Grand.rfplugin"
+            "releases/download/v0.171.45/RF-Concert-Grand.rfplugin"
         ),
-        "sha256": "1cab0e98d1a622a140a5426c89302782a5ceaedd6e32322887c52c477c1f6b6e",
+        "sha256": "ebf302a28dd49c6c4b9a6ae954abfdd888d956b79a8bda50563ecb65c77e941c",
         # The startup instrument is carried separately by native hosts.
         # Its source and release lifecycle are owned by the plugin repository.
         "default": True,
@@ -47,12 +48,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-106.rfplugin",
         "plugin_id": "org.rackforge.rf-106",
-        "version": "0.2.23",
+        "requires_instrument_home": True,
+        "version": "0.2.24",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-106/"
-            "releases/download/v0.2.23/RF-106.rfplugin"
+            "releases/download/v0.2.24/RF-106.rfplugin"
         ),
-        "sha256": "3167053c141992ceed17ed79c3072e4f541d2df6ca1ec0a03757c7d2ee37630d",
+        "sha256": "b2521b47487ed3e5f5816bfea0aad0d5bdb990bba65400e29cca3d36ceb9d26c",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -70,12 +72,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-5.rfplugin",
         "plugin_id": "org.rackforge.rf-5",
-        "version": "0.1.23",
+        "requires_instrument_home": True,
+        "version": "0.1.24",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-5/"
-            "releases/download/v0.1.23/RF-5.rfplugin"
+            "releases/download/v0.1.24/RF-5.rfplugin"
         ),
-        "sha256": "92f820fecffd2a294d3203523d911759f1284d3dcdf7d52dd4cec22dd8d4c7e8",
+        "sha256": "595ece3d8006f1b08f3d9994e79df445edd75ce79cee49bf3e984cc6fcab623b",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -97,12 +100,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-7.rfplugin",
         "plugin_id": "org.rackforge.rf7",
-        "version": "0.5.6",
+        "requires_instrument_home": True,
+        "version": "0.5.7",
         "url": (
             "https://github.com/kalexis1994/RF-7/"
-            "releases/download/v0.5.6/RF-7.rfplugin"
+            "releases/download/v0.5.7/RF-7.rfplugin"
         ),
-        "sha256": "b8875c030b81e12272d0acbd1e4f30725a12646c4a696cc56f5b3c519f03c131",
+        "sha256": "6a7e95bf0f6777c53fc361c54553ae9edd08b5e4b9e03c727b5da48ee4a5c2cd",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -124,12 +128,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Organ.rfplugin",
         "plugin_id": "org.rackforge.organ",
-        "version": "0.53.4",
+        "requires_instrument_home": True,
+        "version": "0.53.5",
         "url": (
             "https://github.com/kalexis1994/RF-Organ/"
-            "releases/download/v0.53.4/RF-Organ.rfplugin"
+            "releases/download/v0.53.5/RF-Organ.rfplugin"
         ),
-        "sha256": "725164b498f909555015ccddf963269e96ba9fc80e1992b86b94332a6907d236",
+        "sha256": "2cda9413f3df6e97c8a2bc1c76789c59751bc0929e36089bc31c049a0d798c92",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -154,12 +159,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Tines.rfplugin",
         "plugin_id": "org.rackforge.rftines",
-        "version": "0.2.13",
+        "requires_instrument_home": True,
+        "version": "0.2.14",
         "url": (
             "https://github.com/kalexis1994/RF-Tines/"
-            "releases/download/v0.2.13/RF-Tines.rfplugin"
+            "releases/download/v0.2.14/RF-Tines.rfplugin"
         ),
-        "sha256": "9800ab54f7c588581129fd09c17352f3b2ee3c38bd061d791451402c2dc098ec",
+        "sha256": "0309fed35ce1244d798d122158c618e2b9455befd3af3799559193ecce55bed1",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -185,12 +191,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-EPiano.rfplugin",
         "plugin_id": "org.rackforge.rf-epiano",
-        "version": "0.1.8",
+        "requires_instrument_home": True,
+        "version": "0.1.9",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-epiano/"
-            "releases/download/v0.1.8/RF-EPiano.rfplugin"
+            "releases/download/v0.1.9/RF-EPiano.rfplugin"
         ),
-        "sha256": "168cb82145cef059522efc99eac75360f2acf0b4b67ca5cb0e2da49c9036124d",
+        "sha256": "0f732fd2f0a3708a05822731fe1c953fcd554215596b0ed44ac44ebf0c2c68a6",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -210,12 +217,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Musette.rfplugin",
         "plugin_id": "org.rackforge.musette",
-        "version": "0.13.27",
+        "requires_instrument_home": True,
+        "version": "0.13.28",
         "url": (
             "https://github.com/kalexis1994/RF-Musette/"
-            "releases/download/v0.13.27/RF-Musette.rfplugin"
+            "releases/download/v0.13.28/RF-Musette.rfplugin"
         ),
-        "sha256": "dd5333dcd5f6dda3d02bc0832298c18765b43fac56b34351bbe32f28aae98a44",
+        "sha256": "5efa03de20c45b7e5c35442fbae07a409912cf4966f7929d186b012da1523d67",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -240,12 +248,13 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-D.rfplugin",
         "plugin_id": "org.rackforge.lab.rf-d-voice",
-        "version": "0.8.8",
+        "requires_instrument_home": True,
+        "version": "0.8.9",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-d/"
-            "releases/download/v0.8.8/RF-D.rfplugin"
+            "releases/download/v0.8.9/RF-D.rfplugin"
         ),
-        "sha256": "4a3b8f814ead133448cc650c860273b8b06a3abfaee2039e9688caac03d2f04f",
+        "sha256": "f4369cd4525c42d4deec2ee601e1a49eaa1e7d6c60400a194620f7a2825e4eb7",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",

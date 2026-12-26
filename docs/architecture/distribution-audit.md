@@ -18,9 +18,15 @@ depends on platform, installed trust records and loading success.
 
 The Windows Standard workflow includes `distribution.json` with its artifacts
 on main and manual builds. Controller actions and layer targets are compared
-by ID for mapped plugins present in the distribution. Binding gaps print a
-warning and remain in the report. Pass `--strict-bindings` to fail after writing
-the report. A generic interface is allowed when a plugin declares none.
+by ID for mapped plugins present in the distribution. Windows CI uses
+`--strict-bindings` to fail on missing actions or layer targets after writing
+the report. Strict mode also resolves each assigned slot through the SMALL
+menu at schema defaults, including momentary controls and alternate banks.
+This checks whether a control can produce an edit. It does not cover every
+conditional assignment or confirm physical input. Omit that flag when
+investigating historical packages. Pins with
+`requires_instrument_home` require paged instrument sections and all three
+optical symbols. Other plugins can continue to use a generic interface.
 
 ## Repeat locally
 
@@ -61,6 +67,20 @@ its primary assignments and six more in Bank 2. The primary gaps are
 `scanner-cycle`. The second bank lacks V1 through V3 and C1 through C3.
 The other eight mapped instruments resolved their static action IDs.
 These are package findings. An installed development plugin may differ.
+
+## Synchronized instrument releases
+
+The next Standard pin set keeps the five other packages unchanged. A fresh
+download of all 14 packages included nine paged instrument Homes with 66
+sections, 27 optical symbols and 146 declared actions. At schema defaults
+the SMALL menu generated edits for all 150 controller assignments across
+primary, alternate and second banks. Assignments can reuse an action.
+
+RF-Organ 0.53.5 supplies the eleven missing IDs above. Both controller banks
+resolve against the released package. The audit checks all nine drawbar
+capture references even when the current choice does not trigger capture.
+A separate isolated Windows smoke test enumerated 29 programs and 105
+parameters, loaded Straight 888, rendered audio and exercised output level.
 
 ## Remaining gates
 

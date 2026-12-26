@@ -16,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[2]
+ACTION_GROUPS = ("plugins", "second_bank", "alternate_plugins")
 TIERS = ("small", "medium", "large")
 MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 
@@ -79,6 +80,8 @@ def parameter_references(value):
         for key, item in value.items():
             if key in ("parameter", "selector") and isinstance(item, str):
                 yield item
+            if key == "capture" and isinstance(item, list):
+                yield from (target for target in item if isinstance(target, str))
             yield from parameter_references(item)
 
 
@@ -122,6 +125,12 @@ def inspect_package(archive, pin):
             symbols[tier] = read_text(archive, name, 65536)
     api = [manifest["api"]["major"], manifest["api"]["minor"]]
     home = small.get("home", {})
+    if pin.get("requires_instrument_home"):
+        if home.get("layout") != "instrument" or not home.get("sections"):
+            raise ValueError(f"{plugin_id}: expected a paged instrument Home")
+        missing_tiers = [tier for tier in TIERS if not symbols.get(tier, "").strip()]
+        if missing_tiers:
+            raise ValueError(f"{plugin_id}: missing optical symbols {missing_tiers}")
     record = {
         "id": plugin_id, "version": pin["version"], "sha256": pin["sha256"],
         "api": api, "kind": manifest["kind"], "component": component["abi"],
@@ -172,7 +181,7 @@ def controller_report(manifest, records, contracts):
         mapping = surface.get("display", {}).get("mapping", {})
         actions = mapping.get("actions", {})
         layer = mapping.get("layer", {})
-        for group in ("plugins", "second_bank", "alternate_plugins"):
+        for group in ACTION_GROUPS:
             for plugin, bindings in actions.get(group, {}).items():
                 if plugin not in plugins:
                     continue
@@ -236,6 +245,12 @@ def main():
             verify_controller(image, driver, manifest)
             controller["driver_sha256"] = hashlib.sha256(driver).hexdigest()
         report["controller"] = controller
+        if args.strict_bindings and not controller["binding_issues"]:
+            for surface in tomllib.loads(manifest.decode())["surfaces"]:
+                layout = surface.get("display", {}).get("mapping", {}).get("actions", {})
+                for contract in contracts:
+                    if any(contract["id"] in layout.get(group, {}) for group in ACTION_GROUPS):
+                        contract.setdefault("layouts", []).append(layout)
     subprocess.run(
         ["cargo", "run", "--offline", "--locked", "--quiet", "-p", "rackforge-surface-runtime",
          "--example", "check_distribution_metadata"],

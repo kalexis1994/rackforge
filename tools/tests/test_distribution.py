@@ -12,7 +12,7 @@ from tools.audit.distribution import (
 )
 
 
-def fixture(parameter="level", include_resource=True):
+def fixture(parameter="level", include_resource=True, layout="instrument", tiers=(), capture=()):
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w") as archive:
         archive.writestr("rackforge-plugin.toml", """
@@ -31,9 +31,11 @@ preset_catalog = "presets.json"
         archive.writestr("parameters.json", '{"parameters":[{"id":"level"}]}')
         archive.writestr("presets.json", '{"presets":[{"id":"first"}]}')
         archive.writestr("metadata/small.json", json.dumps({
-            "home": {"layout": "instrument", "sections": [{"title": "Tone"}]},
-            "actions": [{"id": "boost", "cases": [{"target": {"parameter": parameter}}]}],
+            "home": {"layout": layout, "sections": [{"title": "Tone"}]},
+            "actions": [{"id": "boost", "capture": capture, "cases": [{"target": {"parameter": parameter}}]}],
         }))
+        for tier in tiers:
+            archive.writestr(f"branding/symbol-{tier}.svg", "<svg/>")
         if include_resource:
             archive.writestr("sample.bin", b"test")
         archive.comment = b"fixture"
@@ -84,9 +86,26 @@ class DistributionTests(unittest.TestCase):
                 inventory(contents, pins)
 
     def test_rejects_unknown_nested_action_target_and_missing_resource(self):
-        for data, pins in (fixture("absent"), fixture(include_resource=False)):
+        for data, pins in (
+            fixture("absent"), fixture(include_resource=False), fixture(capture=["missing-stop"]),
+        ):
             with self.assertRaisesRegex(ValueError, "unknown SMALL parameters|missing resource"):
                 inventory([data], pins)
+
+    def test_instrument_home_requirement_is_opt_in_and_checks_all_tiers(self):
+        tiers = ("small", "medium", "large")
+        for layout, available, message in (
+            ("dashboard", tiers, "paged instrument Home"),
+            ("instrument", tiers[:-1], "missing optical symbols.*large"),
+        ):
+            data, pins = fixture(layout=layout, tiers=available)
+            inventory([data], pins)
+            next(iter(pins.values()))["requires_instrument_home"] = True
+            with self.assertRaisesRegex(ValueError, message):
+                inventory([data], pins)
+        data, pins = fixture(tiers=tiers)
+        next(iter(pins.values()))["requires_instrument_home"] = True
+        inventory([data], pins)
 
     def test_pin_source_is_never_executed(self):
         with self.assertRaises(ValueError):

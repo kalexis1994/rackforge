@@ -162,7 +162,7 @@ if (-not (Test-Path -LiteralPath $source)) {
 Copy-Item -LiteralPath $source -Destination $outputExecutable -Force
 if ($AuditDistribution) {
     python (Join-Path $repository "tools/audit/distribution.py") `
-        --exe $outputExecutable --driver $controllerSource `
+        --exe $outputExecutable --driver $controllerSource --strict-bindings `
         --controller-manifest (Join-Path $repository "hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml") `
         --output (Join-Path $output "distribution.json")
     if ($LASTEXITCODE -ne 0) {

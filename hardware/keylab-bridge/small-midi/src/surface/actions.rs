@@ -222,6 +222,7 @@ fn action_color(family: ActionColor, active: bool, focused: bool) -> [u8; 3] {
         ActionColor::Blue => [5, 13, 63],
         ActionColor::Red => [63, 2, 5],
         ActionColor::White => [63; 3],
+        ActionColor::Off => [0; 3],
     };
     rgb.map(|c| match (active, focused) {
         (false, false) => c / 8,
@@ -320,6 +321,42 @@ mod tests {
         actions.switch(&profile, RELEASE | 2);
         actions.switch(&profile, RELEASE | 2);
         assert_eq!(actions.pending, [0]);
+    }
+
+    #[test]
+    fn live_reserves_dark_pads_and_lights_transport_from_host_state() {
+        let mut actions = setup();
+        actions.controls = vec![28, 29, 21, 20, 22, 23];
+        let mut lights = ActionLights {
+            enabled: 63,
+            active: 5,
+            ..Default::default()
+        };
+        lights.colors[..6].copy_from_slice(&[
+            ActionColor::Green,
+            ActionColor::Off,
+            ActionColor::Green,
+            ActionColor::White,
+            ActionColor::Red,
+            ActionColor::Violet,
+        ]);
+        actions.present(ActionLights::decode(lights.encode(), 6).unwrap());
+        let mut colors = [INHERIT; LAMP_COUNT];
+        let profile = Profile::default();
+        actions.illuminate(&profile, &mut colors);
+        assert_eq!(colors[28], [0, 63, 24]);
+        assert_eq!(colors[29], [0; 3]);
+        assert_eq!(colors[21], [0, 63, 24]);
+        assert_eq!(colors[22], [7, 0, 0]);
+        let mut batch = PerformanceBatch {
+            performance: vec![[0x99, 41, 90], [0x89, 41, 0], [0x90, 41, 90]],
+            ..Default::default()
+        };
+        actions.notes(&mut batch);
+        assert_eq!(batch.performance, [[0x90, 41, 90]]);
+        actions.switch(&profile, 22);
+        actions.switch(&profile, 22 | RELEASE);
+        assert_eq!(actions.finish(&mut vec![]), [2, 3]);
     }
 
     #[test]

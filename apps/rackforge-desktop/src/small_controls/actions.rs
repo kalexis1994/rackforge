@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 mod holds;
 mod layer_help;
+mod live;
 pub(super) use holds::HeldActions;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,7 +55,8 @@ struct Bank {
 }
 
 pub(crate) struct Guide {
-    instance: InstanceId,
+    instance: Option<InstanceId>,
+    live: Option<live::Transport>,
     alternate: bool,
     selected: u8,
     second: bool,
@@ -77,10 +79,26 @@ pub(crate) struct GuideRequest {
 }
 
 impl DesktopApp {
-    pub(crate) fn action_guide(&mut self, request: GuideRequest) {
+    pub(crate) fn action_guide(&mut self, mut request: GuideRequest) {
         if request.reply.is_closed() || !request.session_visible {
             self.release_action_holds(&request.profile, 0);
             let _ = request.reply.send((None, None));
+            return;
+        }
+        if self
+            .session
+            .read()
+            .is_ok_and(|s| s.active_mode == SurfaceMode::Live)
+            && request
+                .profile
+                .policy
+                .actions
+                .as_ref()
+                .is_some_and(|layout| layout.live.is_some())
+        {
+            self.release_action_holds(&request.profile, 0);
+            let (guide, screen) = self.live_actions(&mut request);
+            let _ = request.reply.send((Some(guide), Some(screen)));
             return;
         }
         let (guide, overlay) = match self.resolve_actions(&request) {
@@ -182,7 +200,11 @@ impl DesktopApp {
             }
             session.active_instance_id.clone()?
         };
-        if request.previous.as_ref().is_some_and(|g| g.instance != id) {
+        if request
+            .previous
+            .as_ref()
+            .is_some_and(|g| g.instance.as_ref() != Some(&id))
+        {
             return None;
         }
         let opening = request.previous.is_none();
@@ -270,7 +292,8 @@ impl DesktopApp {
         });
         Some((
             Guide {
-                instance: id,
+                instance: Some(id),
+                live: None,
                 alternate,
                 second: bank.second,
                 selected,

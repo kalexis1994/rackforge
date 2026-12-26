@@ -1,5 +1,7 @@
+mod pads;
 #[cfg(test)]
 mod tests;
+pub use pads::LivePads;
 
 use super::keys::ListNavigation;
 use super::{Body, Row, SmallScreen, SoftKey, Viewport};
@@ -49,12 +51,15 @@ impl Menu {
         ListNavigation::Bounded.neighbors(index, count)[direction].is_none()
     }
 
-    pub(super) fn small_live(&self, viewport: Viewport) -> Option<SmallScreen> {
+    fn project_live<T>(
+        &self,
+        project: impl FnOnce(&str, usize, usize, &dyn Fn(usize) -> Row) -> Option<T>,
+    ) -> Option<T> {
         let active = self.live_performance.active.as_ref();
-        let screen = match self.page {
+        match self.page {
             Page::LiveRacks => {
                 let racks = self.live_racks();
-                viewport.list("RACKS", self.live_rack_index, racks.len(), |i| {
+                project("RACKS", self.live_rack_index, racks.len(), &|i| {
                     Row::new(&racks[i].name)
                         .value(layers(&racks[i].slots))
                         .active(self.live_performance.active_rack_id.as_ref() == Some(&racks[i].id))
@@ -62,14 +67,14 @@ impl Menu {
             }
             Page::LiveSongs => {
                 let songs = self.live_songs();
-                viewport.list("SONGS", self.live_song_index, songs.len(), |i| {
+                project("SONGS", self.live_song_index, songs.len(), &|i| {
                     Row::new(&songs[i].name).value(count_label(songs[i].parts.len(),"PART"))
                     .active(matches!(active, Some(LiveLocation::Song{song_id,..}) if song_id==&songs[i].id))
                 })
             }
             Page::LiveSetlists => {
                 let lists = self.live_setlists();
-                viewport.list("SETLISTS", self.live_setlist_index, lists.len(), |i| {
+                project("SETLISTS", self.live_setlist_index, lists.len(), &|i| {
                     Row::new(&lists[i].name).value(count_label(lists[i].entries.len(),"SONG"))
                     .active(matches!(active, Some(LiveLocation::Setlist{setlist_id,..}) if setlist_id==&lists[i].id))
                 })
@@ -77,11 +82,11 @@ impl Menu {
 
             Page::LiveSongParts => {
                 let song = self.selected_live_song()?;
-                viewport.list(
+                project(
                     &song.name,
                     self.live_song_part_index,
                     song.parts.len(),
-                    |i| {
+                    &|i| {
                         let part = &song.parts[i];
                         let rack = self
                             .performance_library
@@ -100,15 +105,25 @@ impl Menu {
             Page::LiveSetlistEntries => {
                 let setlist = self.live_setlists().get(self.live_setlist_index).copied()?;
                 let parts = self.selected_setlist_parts();
-                viewport.list(&setlist.name, self.live_setlist_entry_index, parts.len(), |i| {
-                    let (entry, song, part) = parts[i];
-                    let playing = matches!(active, Some(LiveLocation::Setlist {setlist_id,entry_id,part_id})
+                project(
+                    &setlist.name,
+                    self.live_setlist_entry_index,
+                    parts.len(),
+                    &|i| {
+                        let (entry, song, part) = parts[i];
+                        let playing = matches!(active, Some(LiveLocation::Setlist {setlist_id,entry_id,part_id})
                         if setlist_id == &setlist.id && entry_id == &entry.id && part_id == &part.id);
-                    Row::new(&song.name).value(&part.name).active(playing)
-                })
+                        Row::new(&song.name).value(&part.name).active(playing)
+                    },
+                )
             }
-            _ => return None,
-        };
+            _ => None,
+        }
+    }
+
+    pub(super) fn small_live(&self, viewport: Viewport) -> Option<SmallScreen> {
+        let screen =
+            self.project_live(|title, index, total, row| viewport.list(title, index, total, row));
         let mut screen = screen.unwrap_or_else(|| {
             let (title, empty) = match self.page {
                 Page::LiveRacks => ("RACKS", "NO RACKS"),

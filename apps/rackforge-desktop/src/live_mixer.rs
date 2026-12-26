@@ -7,7 +7,11 @@ use rackforge_surface_runtime::{
 };
 use std::time::{Duration, Instant};
 
+mod surface;
+pub(super) use surface::MixTarget;
+
 pub(super) struct LiveMixer {
+    pickup: surface::Pickup,
     sends: Vec<MainSendControl>,
     mixer: Mixer,
     started: Instant,
@@ -34,6 +38,7 @@ impl LiveMixer {
             })
             .collect();
         Some(Self {
+            pickup: Default::default(),
             sends,
             mixer: Mixer::new(channels)?,
             started: Instant::now(),

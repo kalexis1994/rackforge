@@ -310,6 +310,24 @@ The header follows the confirmed sound as the cursor moves.
 On small displays with fewer than 24 body pixels the compact list retains
 its active marker. An empty collection leaves only Back illuminated.
 
+### Optional controller mappings for LIVE
+
+A display may opt in with `mapping.actions.live`. The `pads` array
+orders the cue selectors by action input ID. The `transport` table
+maps other input IDs to `previous`, `next`, `play`, `stop`, `tap` or
+`capture`. IDs must be unique and declared in `actions.controls`.
+The host resolves the current window from the same projection as the
+display. Pressing an unlit, reserved pad consumes the note pair. This
+uses action color byte 8 (off) only on opted-in layouts. Zero retains
+the driver's usual MIDI behavior. Held Bank displays the current group.
+
+Use absolute CCs for `levels` and relative CCs for `pans`. Part selects
+the second group of each array. Changes affect the staged mixer's main
+sends until the rack is replaced. Each connection picks up the current
+level independently. Explicit links to staged voices override the mixer.
+Transport state is sampled asynchronously, with one outstanding request
+per display. The sequencer owns capture, tempo and transport state.
+
 ## Components
 
 Select **Components** as the display source to try a private instrument defined in

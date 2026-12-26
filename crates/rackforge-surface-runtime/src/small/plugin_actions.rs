@@ -216,6 +216,13 @@ impl Menu {
                             let id = ids.get(index)?;
                             ui.actions.iter().find(|a| &a.id == id)?
                         }
+                        None if layout
+                            .live
+                            .as_ref()
+                            .is_some_and(|live| live.transport.contains_key(&control.input)) =>
+                        {
+                            return None;
+                        }
                         None => ui.actions.get(index)?,
                     }
                 };

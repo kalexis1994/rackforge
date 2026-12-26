@@ -190,7 +190,7 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
     let mut malformed = lights.encode();
     malformed[1] = 64;
     assert!(ActionLights::decode(malformed, 3).is_none());
-    malformed[1] = 8;
+    malformed[1] = 9;
     assert!(ActionLights::decode(malformed, 3).is_none());
     malformed[1] = 129;
     malformed[2] = 130;
@@ -200,6 +200,7 @@ fn guide_masks_cannot_authorize_unknown_inputs() {
     let policy = MappingPolicy {
         actions: Some(ActionLayout {
             guide: "bank".into(),
+            live: None,
             controls: vec![ActionControl {
                 reports_hold: false,
                 input: "bank".into(),

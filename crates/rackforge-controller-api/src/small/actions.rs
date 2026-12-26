@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(deny_unknown_fields)]
 pub struct ActionLayout {
     pub guide: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<LiveLayout>,
     pub controls: Vec<ActionControl>,
     /// For a known instrument use stable action IDs in physical order.
     /// Otherwise use the instrument's suggested order.
@@ -30,6 +32,27 @@ pub struct ActionControl {
     /// The driver reports the physical down state in every frame while assigned.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reports_hold: bool,
+}
+
+/// LIVE uses the same slot addresses as Play, with independent host-owned targets.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LiveLayout {
+    pub pads: Vec<String>,
+    pub transport: BTreeMap<String, LiveSwitch>,
+    pub levels: Vec<u8>,
+    pub pans: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Ord, PartialOrd)]
+#[serde(rename_all = "snake_case")]
+pub enum LiveSwitch {
+    Previous,
+    Next,
+    Play,
+    Stop,
+    Capture,
+    Tap,
 }
 
 impl ActionLayout {
@@ -71,6 +94,23 @@ impl ActionLayout {
             .any(|id| !self.plugins.contains_key(id))
         {
             return Err("Action-only pads require a base mapping".into());
+        }
+        if let Some(live) = &self.live {
+            let mut slots = BTreeSet::new();
+            let mut ccs = BTreeSet::new();
+            if live.pads.is_empty()
+                || live.pads.iter().chain(live.transport.keys()).any(|input| {
+                    !slots.insert(input) || !self.controls.iter().any(|c| &c.input == input)
+                })
+                || live.transport.values().collect::<BTreeSet<_>>().len() != live.transport.len()
+                || live
+                    .levels
+                    .iter()
+                    .chain(&live.pans)
+                    .any(|&cc| cc > 127 || !ccs.insert(cc))
+            {
+                return Err("Invalid SMALL live assignments".into());
+            }
         }
         for (plugin, actions) in &self.alternate_plugins {
             if self.plugins.get(plugin).map(Vec::len) != Some(actions.len()) {
@@ -117,10 +157,13 @@ pub enum ActionColor {
     Blue,
     Red,
     White,
+    /// Reserve a silent control without passing an unassigned pad to MIDI.
+    #[serde(skip)]
+    Off,
 }
 
 impl ActionColor {
-    const COLORS: [Self; 7] = [
+    const COLORS: [Self; 8] = [
         Self::Green,
         Self::Cyan,
         Self::Amber,
@@ -128,6 +171,7 @@ impl ActionColor {
         Self::Blue,
         Self::Red,
         Self::White,
+        Self::Off,
     ];
 }
 

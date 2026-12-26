@@ -2,7 +2,7 @@
 mod actions;
 pub use actions::{
     ActionColor, ActionControl, ActionLayout, ActionLights, BaseFallback, ControlGroup,
-    ControlLayer,
+    ControlLayer, LiveLayout, LiveSwitch,
 };
 mod mapping;
 mod performance;

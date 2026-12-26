@@ -130,3 +130,28 @@ fn live_panels_fit_small_color_and_portrait_displays() {
         }
     }
 }
+
+#[test]
+fn pads_preview_only_and_the_last_bank_has_no_phantom_entries() {
+    let mut menu = show();
+    menu.page = Page::LiveSetlistEntries;
+    menu.live_performance.active = menu.focused_live_location();
+    menu.preview_live_pad(3, Some(1));
+    let bank = menu.live_pads(3).unwrap();
+    assert!(bank.rows[0].active);
+    assert_eq!(bank.selected, 1);
+    menu.preview_live_pad(3, None);
+    menu.preview_live_pad(3, Some(1));
+    let bank = menu.live_pads(3).unwrap();
+    assert_eq!(bank.first, 3);
+    assert_eq!(bank.rows.len(), 1);
+    assert!(
+        bank.help(Viewport::KEYLAB, 0)
+            .unwrap()
+            .description()
+            .contains("Opener")
+    );
+    menu.preview_live_pad(3, None);
+    assert_eq!(menu.live_setlist_entry_index, 0);
+    assert!(menu.take_command().is_none());
+}

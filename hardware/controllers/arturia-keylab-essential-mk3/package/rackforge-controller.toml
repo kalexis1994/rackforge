@@ -3,7 +3,7 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.26.0"
+version = "0.27.0"
 controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
@@ -600,7 +600,16 @@ controls = [
   { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
   { input = "save", label = "Save" },
   { input = "scale", label = "Scale" },
+  { input = "rewind", label = "Rewind" }, { input = "forward", label = "Forward" },
+  { input = "stop", label = "Stop" }, { input = "play", label = "Play" },
+  { input = "record", label = "Rec" }, { input = "tap", label = "Tap" },
 ]
+[surfaces.display.mapping.actions.live]
+pads = ["pad1", "pad2", "pad3", "pad4", "pad5", "pad6", "pad7", "pad8"]
+levels = [105, 106, 107, 108, 109, 110, 111, 112]
+pans = [96, 97, 98, 99, 100, 101, 102, 103]
+transport = { rewind = "previous", forward = "next", play = "play", stop = "stop", record = "capture", tap = "tap" }
+
 [surfaces.display.mapping.actions.plugins]
 "org.rackforge.rftines" = [
   "bell-felt", "bell-bark", "bell-bright", "bell-glass",

@@ -1809,10 +1809,16 @@ impl DesktopAudio {
             .map_err(|_| anyhow::anyhow!("the audio thread did not answer the capture take"))
     }
 
-    pub fn sequencer_status(&self) -> Result<rackforge_control_api::SequencerStatusV1> {
+    pub(super) fn request_sequencer_status(
+        &self,
+    ) -> Result<mpsc::Receiver<rackforge_control_api::SequencerStatusV1>> {
         let (reply, response) = mpsc::sync_channel(1);
         self.send_command(AudioCommand::SequencerStatus { reply })?;
-        response
+        Ok(response)
+    }
+
+    pub fn sequencer_status(&self) -> Result<rackforge_control_api::SequencerStatusV1> {
+        self.request_sequencer_status()?
             .recv_timeout(Duration::from_secs(2))
             .map_err(|_| anyhow::anyhow!("the audio thread did not answer the status request"))
     }

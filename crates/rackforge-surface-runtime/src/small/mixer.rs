@@ -75,6 +75,47 @@ impl MixerChannel {
         }
     }
 
+    pub fn name(&self) -> &str {
+        &self.strip.name
+    }
+    pub fn level(&self) -> u16 {
+        self.strip.level
+    }
+    pub fn set_level(&mut self, level: u16) {
+        self.strip.level = level.min(1000);
+    }
+    pub fn move_pan(&mut self, delta: i32) {
+        self.strip.pan =
+            (i32::from(self.strip.pan) + delta.clamp(-2000, 2000)).clamp(-1000, 1000) as i16;
+    }
+    pub fn mix_feedback(&self, pan: bool, physical: Option<u16>) -> super::ControlFeedback {
+        let strip = &self.strip;
+        let position = if pan {
+            (1000. + f64::from(strip.pan)) / 2000.
+        } else {
+            f64::from(strip.level) / 1000.
+        };
+        let target = super::Position::from_fraction(position);
+        super::ControlFeedback {
+            name: format!("{} {}", if pan { "Pan" } else { "Vol" }, strip.name),
+            value: physical.map_or_else(
+                || {
+                    if pan {
+                        strip.pan_label()
+                    } else {
+                        strip.level_label()
+                    }
+                },
+                |v| format!("{}%", (v + 5) / 10),
+            ),
+            position: physical.map_or(target, |v| {
+                super::Position::from_fraction(f64::from(v) / 1000.)
+            }),
+            pickup: physical.map(|_| (target, strip.level_label())),
+            fn_layer: false,
+        }
+    }
+
     pub fn output(&self) -> (u16, i16) {
         (self.strip.audible_level(), self.strip.pan)
     }

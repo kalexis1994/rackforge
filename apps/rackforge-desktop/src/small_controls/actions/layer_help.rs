@@ -29,7 +29,7 @@ fn mapped_parameter<'a>(
     find(MapLayer::Base)
 }
 
-fn master_target(
+pub(super) fn master_target(
     profile: &SurfaceProfile,
     cc: u8,
     level: rackforge_session_api::MasterLevel,

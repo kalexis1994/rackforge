@@ -19,6 +19,7 @@ mod keys;
 mod layer_guide;
 pub use layer_guide::{LayerCursor, LayerTarget};
 mod live;
+pub use live::LivePads;
 mod loading;
 mod mixer;
 mod modal;

@@ -49,6 +49,15 @@ impl MappingPolicy {
         self.source_id("default")?;
         if let Some(actions) = &self.actions {
             actions.validate()?;
+            if let Some(live) = &actions.live
+                && (live.levels.iter().any(|&cc| self.encoding(cc).is_some())
+                    || live.pans.iter().any(|&cc| self.encoding(cc).is_none())
+                    || self.layer.as_ref().is_some_and(|l| {
+                        live.levels.contains(&l.switch_cc) || live.pans.contains(&l.switch_cc)
+                    }))
+            {
+                return Err("LIVE levels require absolute CCs and pans require relative CCs independent of the layer switch".into());
+            }
             if actions.alternate_plugins.keys().any(|id| {
                 !self
                     .layer

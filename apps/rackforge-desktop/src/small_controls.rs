@@ -54,6 +54,9 @@ impl DesktopApp {
 
     pub(super) fn release_small_controls(&mut self, profile: Arc<SurfaceProfile>) {
         self.release_action_holds(&profile, 0);
+        if let Some(mixer) = self.live_mixer.borrow_mut().as_mut() {
+            mixer.release_faders(profile.key);
+        }
         if self.small_surfaces.detach(&profile)
             && let Err(error) = self.refresh_surface_links()
         {
@@ -84,6 +87,16 @@ impl DesktopApp {
         if messages.is_empty() {
             return;
         }
+        let live = profile
+            .policy
+            .actions
+            .as_ref()
+            .and_then(|layout| layout.live.as_ref())
+            .filter(|_| {
+                self.session
+                    .read()
+                    .is_ok_and(|s| s.active_mode == crate::SurfaceMode::Live)
+            });
         if let Some(layer) = &profile.policy.layer {
             let custom = self
                 .controller_maps
@@ -93,10 +106,15 @@ impl DesktopApp {
                 if status != 0xb0 || cc != layer.switch_cc {
                     return true;
                 }
-                if custom {
+                if custom && live.is_none() {
                     return false;
                 }
                 let alternate = value >= 64;
+                if self.small_surfaces.alternate_layer(&profile) != alternate
+                    && let Some(mixer) = self.live_mixer.borrow_mut().as_mut()
+                {
+                    mixer.release_faders(profile.key);
+                }
                 self.small_surfaces.set_alternate_layer(&profile, alternate);
                 self.show_controller_host_value(
                     if alternate { "Layer B" } else { "Layer A" }.into(),
@@ -104,6 +122,53 @@ impl DesktopApp {
                 );
                 true
             });
+        }
+        if let Some(layout) = live {
+            let alternate = self.small_surfaces.alternate_layer(&profile);
+            messages.retain(|&message| {
+                let [status, cc, value] = message;
+                if status != 0xb0 {
+                    return true;
+                }
+                let Some(target) = crate::live_mixer::MixTarget::resolve(layout, cc, alternate)
+                else {
+                    return true;
+                };
+                // Explicit links on a staged slot take precedence over the default mix.
+                if self.session.read().is_ok_and(|state| {
+                    state.parameter_links.iter().any(|link| {
+                        let control = ParameterLinkMessage::ControlChange { controller: cc };
+                        ((link.source.source_id == profile.source.id
+                            && profile.adapt(link.clone(), true).message == control)
+                            || (profile.inherits(link) && link.message == control))
+                            && self.staged_slots.borrow().iter().any(|(slot, _)| {
+                                rackforge_core::rack_graph::voice_matches_link_target(
+                                    slot,
+                                    &link.instance_id,
+                                )
+                            })
+                    })
+                }) {
+                    return true;
+                }
+                self.observe_midi_learn_from_source(profile.source.clone(), 3, message, now);
+                let delta = profile
+                    .policy
+                    .encoding(cc)
+                    .map_or(0, |encoding| encoding.delta(value));
+                let feedback = self
+                    .live_mixer
+                    .borrow_mut()
+                    .as_mut()
+                    .and_then(|m| m.adjust(profile.key, target, value, delta));
+                if let Some((name, feedback)) = feedback {
+                    self.show_controller_host_value(name, feedback);
+                }
+                false
+            });
+            if messages.is_empty() {
+                return;
+            }
         }
         for &message in &messages {
             if profile

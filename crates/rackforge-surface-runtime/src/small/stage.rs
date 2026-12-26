@@ -39,11 +39,9 @@ impl StageHeader {
                             .active_rack_id
                             .as_ref()
                             .and_then(|id| library.rack(id))
-                            .map(|rack| rack.name.as_str())
+                            .map(|rack| rack.name.clone())
                     });
-                Self::Live {
-                    name: name.map(str::to_owned),
-                }
+                Self::Live { name }
             }
             SurfaceMode::Play => {
                 let Some(instance) = session.active_instance() else {
@@ -169,22 +167,27 @@ fn bounce(overflow: usize, elapsed: std::time::Duration) -> usize {
     }
 }
 
-fn live_name<'a>(library: &'a PerformanceLibrary, location: &LiveLocation) -> Option<&'a str> {
-    let song_id = match location {
-        LiveLocation::Rack { rack_id } => return Some(&library.rack(rack_id)?.name),
-        LiveLocation::Song { song_id, .. } => song_id,
+fn live_name(library: &PerformanceLibrary, location: &LiveLocation) -> Option<String> {
+    let (song_id, part_id) = match location {
+        LiveLocation::Rack { rack_id } => return Some(library.rack(rack_id)?.name.clone()),
+        LiveLocation::Song { song_id, part_id } => (song_id, part_id),
         LiveLocation::Setlist {
             setlist_id,
             entry_id,
-            ..
+            part_id,
         } => {
-            &library
+            let entry = library
                 .setlist(setlist_id)?
                 .entries
                 .iter()
-                .find(|entry| &entry.id == entry_id)?
-                .song_id
+                .find(|entry| &entry.id == entry_id)?;
+            (&entry.song_id, part_id)
         }
     };
-    Some(&library.song(song_id)?.name)
+    let song = library.song(song_id)?;
+    let part = song.parts.iter().find(|part| &part.id == part_id);
+    Some(match part {
+        Some(part) if part.name != song.name => format!("{} / {}", song.name, part.name),
+        _ => song.name.clone(),
+    })
 }

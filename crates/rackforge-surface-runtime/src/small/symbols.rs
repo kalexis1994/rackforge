@@ -25,6 +25,9 @@ pub(super) static LEG: LazyLock<VectorSymbol> = symbol!("mark/leg");
 pub(super) static BOWL: LazyLock<VectorSymbol> = symbol!("mark/bowl");
 pub(super) static ARM: LazyLock<VectorSymbol> = symbol!("mark/arm");
 
+pub(super) static RACK: LazyLock<VectorSymbol> = symbol!("rack");
+pub(super) static SONG: LazyLock<VectorSymbol> = symbol!("song");
+pub(super) static SETLIST: LazyLock<VectorSymbol> = symbol!("setlist");
 pub(super) static LIVE: LazyLock<VectorSymbol> = symbol!("live");
 pub(super) static PLAY: LazyLock<VectorSymbol> = symbol!("play");
 pub(super) static SETTINGS: LazyLock<VectorSymbol> = symbol!("settings");

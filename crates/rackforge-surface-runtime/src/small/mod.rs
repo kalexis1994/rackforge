@@ -91,6 +91,9 @@ pub struct SmallScreen {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Body {
     Home(HomeItem),
+    LiveHome {
+        selected: usize,
+    },
     Play(Box<PlayCarousel>),
     PluginHome(Box<PluginHome>),
     Program(Box<ProgramCard>),
@@ -211,6 +214,9 @@ impl SmallScreen {
             Body::Play(carousel) => carousel.description(),
             Body::PluginHome(home) => home.description(),
             Body::Program(card) => card.description(),
+            Body::LiveHome { selected } => {
+                format!("{} of 3  {}", selected + 1, crate::LIVE_ITEMS[*selected])
+            }
             Body::Home(item) => format!(
                 "{} of {}  {}",
                 *item as usize + 1,

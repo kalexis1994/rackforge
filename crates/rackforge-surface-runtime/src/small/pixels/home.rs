@@ -22,10 +22,52 @@ impl HomeItem {
     }
 }
 
+struct Destination {
+    label: &'static str,
+    symbol: &'static VectorSymbol,
+    accent: Role,
+}
+
 impl Canvas {
     pub(super) fn home(&mut self, title: &str, selected: HomeItem) {
+        let tiles = HomeItem::ALL.map(|item| Destination {
+            label: item.label(),
+            symbol: item.symbol(),
+            accent: item.accent(),
+        });
+        self.destination_tiles(title, selected as usize, tiles, Some(selected));
+    }
+
+    pub(super) fn live_home(&mut self, title: &str, selected: usize) {
+        let tiles = [
+            Destination {
+                label: crate::LIVE_ITEMS[0],
+                symbol: &symbols::RACK,
+                accent: Role::Brand,
+            },
+            Destination {
+                label: crate::LIVE_ITEMS[1],
+                symbol: &symbols::SONG,
+                accent: Role::Value,
+            },
+            Destination {
+                label: crate::LIVE_ITEMS[2],
+                symbol: &symbols::SETLIST,
+                accent: Role::Edit,
+            },
+        ];
+        self.destination_tiles(title, selected, tiles, None);
+    }
+
+    fn destination_tiles(
+        &mut self,
+        title: &str,
+        selected: usize,
+        tiles: [Destination; 3],
+        home: Option<HomeItem>,
+    ) {
         let stacked = self.viewport.stacked_home();
-        let count = HomeItem::ALL.len();
+        let count = tiles.len();
         let width = self.grid.width;
         let height = self.grid.body;
         let (length, across) = if stacked {
@@ -47,8 +89,17 @@ impl Canvas {
             (span, across - 2 * inset)
         };
         let captions = w >= condensed_width(HomeItem::Settings.label()) + 4 && h >= 24;
-        self.home_header(if captions { title } else { selected.label() }, selected);
-        for (index, item) in HomeItem::ALL.into_iter().enumerate() {
+        let label = if captions {
+            title
+        } else {
+            tiles[selected].label
+        };
+        if let Some(home) = home {
+            self.home_header(label, home);
+        } else {
+            self.header(label, "");
+        }
+        for (index, item) in tiles.into_iter().enumerate() {
             let along = margin + index * (span + gap);
             let (x, y) = if stacked {
                 (inset, along)
@@ -61,7 +112,7 @@ impl Canvas {
                 width: w,
                 height: h,
             };
-            self.home_tile(tile, item, item == selected, captions);
+            self.home_tile(tile, item, index == selected, captions);
         }
     }
 
@@ -86,8 +137,8 @@ impl Canvas {
         }
     }
 
-    fn home_tile(&mut self, tile: Area, item: HomeItem, focused: bool, captions: bool) {
-        self.symbol_tile(tile, if focused { item.accent() } else { Role::Strip });
+    fn home_tile(&mut self, tile: Area, item: Destination, focused: bool, captions: bool) {
+        self.symbol_tile(tile, if focused { item.accent } else { Role::Strip });
         let Area {
             x,
             y,
@@ -122,13 +173,9 @@ impl Canvas {
             height: size,
         };
         self.symbol(
-            item.symbol(),
+            item.symbol,
             icon,
-            if focused {
-                Role::OnFocus
-            } else {
-                item.accent()
-            },
+            if focused { Role::OnFocus } else { item.accent },
         );
         if captions {
             self.ink = if focused { Role::OnFocus } else { Role::Label };
@@ -141,19 +188,19 @@ impl Canvas {
                         width: width - 6,
                         height: label_height,
                     },
-                    item.label(),
+                    item.label,
                     Face::Label,
                     self.ink,
                     Align::Center,
                 );
             } else if condensed {
                 self.condensed_text(
-                    x + (width - condensed_width(item.label())) / 2,
+                    x + (width - condensed_width(item.label)) / 2,
                     baseline,
-                    item.label(),
+                    item.label,
                 );
             } else {
-                self.label_in(x, width, baseline, item.label(), scale);
+                self.label_in(x, width, baseline, item.label, scale);
             }
         }
     }

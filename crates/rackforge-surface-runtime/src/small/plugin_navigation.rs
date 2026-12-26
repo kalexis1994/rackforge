@@ -123,6 +123,9 @@ impl Menu {
         input: Input,
         lookup: impl FnOnce(&str) -> Option<&'a PluginInterface>,
     ) {
+        if self.at_live_boundary(input) {
+            return;
+        }
         if self.plugin_play_context != PluginPlayContext::Standalone
             || self.parameter_target.is_some()
             || self.is_plugin_loading()

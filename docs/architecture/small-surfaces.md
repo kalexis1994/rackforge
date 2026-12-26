@@ -291,6 +291,25 @@ catalog, use the normal platform build environment and run
 destinations remain available through installed packages. This build
 ignores RACKFORGE_BUNDLED_CONTROLLER_DRIVER.
 
+## Performing in LIVE
+
+Choose Rack, Song or Setlist on the three illustrated tiles. OK opens a
+collection. A Song opens its parts. A Setlist puts the playable parts of
+its songs in show order, including repeated entries.
+
+Turn the encoder or use Up and Down to preview a selection. Lists stop
+at each end and turn off the corresponding key. Back returns one level.
+The header follows the confirmed sound as the cursor moves.
+
+- **OPEN** leads to a collection of parts.
+- **CUE** previews a rack or part. Press the encoder or GO to request it.
+- **ON** identifies the confirmed item or its containing song or setlist.
+- **NEXT** previews the item after the cursor when space permits. END
+  marks the last item. Moving the cursor never schedules a transition.
+
+On small displays with fewer than 24 body pixels the compact list retains
+its active marker. An empty collection leaves only Back illuminated.
+
 ## Components
 
 Select **Components** as the display source to try a private instrument defined in
@@ -528,7 +547,7 @@ section and position, or the RackForge logo on Home. Moving a linked control
 temporarily replaces only this context. The filled right side identifies
 what will play, independent of the page or the highlighted carousel item.
 Play shows the plugin and program or session preset with a fixed P. Live
-shows the current rack or song with a fixed L. Idle uses a dash. The
+shows the current rack or song and part with a fixed L. Idle uses a dash. The
 component gallery reads the same status without forwarding its gestures.
 A long plugin name can use its short name. Overflowing text moves back and
 forth at 20 logical pixels per second with a 1.2 second pause at each end.

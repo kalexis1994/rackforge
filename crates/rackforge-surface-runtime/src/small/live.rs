@@ -1,27 +1,77 @@
-use super::{Row, SmallScreen, Viewport};
-use crate::{LiveLocation, Menu, Page};
+#[cfg(test)]
+mod tests;
+
+use super::keys::ListNavigation;
+use super::{Body, Row, SmallScreen, SoftKey, Viewport};
+use crate::{Action, Input, LiveLocation, Menu, Page};
+use rackforge_performance_api::RackSlot;
+
+fn count_label(count: usize, unit: &str) -> String {
+    format!("{count} {unit}{}", if count == 1 { "" } else { "S" })
+}
+
+fn layers(slots: &[RackSlot]) -> String {
+    let mut enabled = slots.iter().filter(|slot| slot.enabled);
+    let Some(first) = enabled.next() else {
+        return "NO LAYERS".into();
+    };
+    let count = 1 + enabled.count();
+    if count == 1 && !first.name.trim().is_empty() {
+        first.name.clone()
+    } else {
+        count_label(count, "LAYER")
+    }
+}
 
 impl Menu {
+    // Keep physical turns and arrows aligned with the disabled legends. The
+    // three destination tiles still cycle, but a show has a definite end.
+    pub(super) fn at_live_boundary(&self, input: Input) -> bool {
+        let direction = match input.default_navigation() {
+            Some(Action::Previous) => 0,
+            Some(Action::Next) => 1,
+            _ => return false,
+        };
+        let (index, count) = match self.page {
+            Page::LiveRacks => (self.live_rack_index, self.live_racks().len()),
+            Page::LiveSongs => (self.live_song_index, self.live_songs().len()),
+            Page::LiveSongParts => (
+                self.live_song_part_index,
+                self.selected_live_song().map_or(0, |song| song.parts.len()),
+            ),
+            Page::LiveSetlists => (self.live_setlist_index, self.live_setlists().len()),
+            Page::LiveSetlistEntries => (
+                self.live_setlist_entry_index,
+                self.selected_setlist_parts().len(),
+            ),
+            _ => return false,
+        };
+        ListNavigation::Bounded.neighbors(index, count)[direction].is_none()
+    }
+
     pub(super) fn small_live(&self, viewport: Viewport) -> Option<SmallScreen> {
         let active = self.live_performance.active.as_ref();
-        match self.page {
+        let screen = match self.page {
             Page::LiveRacks => {
                 let racks = self.live_racks();
                 viewport.list("RACKS", self.live_rack_index, racks.len(), |i| {
                     Row::new(&racks[i].name)
+                        .value(layers(&racks[i].slots))
                         .active(self.live_performance.active_rack_id.as_ref() == Some(&racks[i].id))
                 })
             }
             Page::LiveSongs => {
                 let songs = self.live_songs();
                 viewport.list("SONGS", self.live_song_index, songs.len(), |i| {
-                    Row::new(&songs[i].name).value(songs[i].parts.len().to_string())
+                    Row::new(&songs[i].name).value(count_label(songs[i].parts.len(),"PART"))
+                    .active(matches!(active, Some(LiveLocation::Song{song_id,..}) if song_id==&songs[i].id))
                 })
             }
             Page::LiveSetlists => {
                 let lists = self.live_setlists();
                 viewport.list("SETLISTS", self.live_setlist_index, lists.len(), |i| {
-                    Row::new(&lists[i].name).value(lists[i].entries.len().to_string())
+                    Row::new(&lists[i].name).value(count_label(lists[i].entries.len(),"SONG"))
+                    .active(matches!(active, Some(LiveLocation::Setlist{setlist_id,..}) if setlist_id==&lists[i].id))
                 })
             }
 
@@ -39,7 +89,11 @@ impl Menu {
                             .map_or("MISSING RACK", |rack| rack.name.as_str());
                         let playing = matches!(active, Some(LiveLocation::Song {song_id, part_id})
                         if song_id == &song.id && part_id == &part.id);
-                        Row::new(&part.name).value(rack).active(playing)
+                        let detail = part
+                            .content
+                            .as_ref()
+                            .map_or_else(|| rack.to_owned(), |graph| layers(&graph.slots));
+                        Row::new(&part.name).value(detail).active(playing)
                     },
                 )
             }
@@ -53,7 +107,46 @@ impl Menu {
                     Row::new(&song.name).value(&part.name).active(playing)
                 })
             }
-            _ => None,
+            _ => return None,
+        };
+        let mut screen = screen.unwrap_or_else(|| {
+            let (title, empty) = match self.page {
+                Page::LiveRacks => ("RACKS", "NO RACKS"),
+                Page::LiveSongs => ("SONGS", "NO SONGS"),
+                Page::LiveSetlists => ("SETLISTS", "NO SETLISTS"),
+                _ => ("LIVE", "NO PARTS"),
+            };
+            SmallScreen {
+                viewport,
+                section: super::Section::Live,
+                stage: None,
+                feedback: None,
+                title: title.into(),
+                body: Body::Message {
+                    first: empty.into(),
+                    second: "".into(),
+                },
+                keys: [
+                    SoftKey::Unavailable,
+                    SoftKey::DisabledUp,
+                    SoftKey::DisabledDown,
+                    SoftKey::Back,
+                ],
+            }
+        });
+        if let Body::List {
+            selected, total, ..
+        } = &screen.body
+        {
+            screen.keys = SoftKey::list(ListNavigation::Bounded.neighbors(*selected, *total));
         }
+        if matches!(
+            self.page,
+            Page::LiveRacks | Page::LiveSongParts | Page::LiveSetlistEntries
+        ) && screen.keys[0].enabled()
+        {
+            screen.keys[0] = SoftKey::Launch;
+        }
+        Some(screen)
     }
 }

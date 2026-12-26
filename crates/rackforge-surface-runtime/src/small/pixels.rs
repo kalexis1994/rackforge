@@ -8,15 +8,16 @@ mod effects;
 mod footer;
 mod header;
 mod home;
+mod instrument_panel;
 mod knob_bank;
 mod list;
+mod live;
 mod loading;
 mod mixer;
 mod modal;
 mod panel;
 mod pattern;
 mod play;
-mod instrument_panel;
 mod plugin_home;
 mod portrait;
 mod program_card;
@@ -67,6 +68,16 @@ impl SmallScreen {
         };
         match &self.body {
             Body::Home(item) => lcd.home(&self.title, *item),
+            Body::LiveHome { selected } => lcd.live_home(&self.title, *selected),
+            Body::List {
+                rows,
+                first,
+                selected,
+                total,
+            } if self.section == super::Section::Live && lcd.grid.body >= 24 => {
+                lcd.header(&self.title, &format!("{}/{}", selected + 1, total));
+                lcd.live_cue(rows, selected - first, *selected, *total, self.keys[0]);
+            }
             Body::Play(carousel) => lcd.play_carousel(&self.title, carousel),
             Body::PluginHome(home) => lcd.plugin_home(&self.title, home),
             Body::Program(card) => lcd.program_card(card),

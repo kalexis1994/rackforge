@@ -79,14 +79,14 @@ fn active_location_resolves_direct_racks_songs_and_setlist_entries() {
         song_id: song.id.clone(),
         part_id: part_id.clone(),
     });
-    assert_eq!(title(&state), "LIVE  Opener");
+    assert_eq!(title(&state), "LIVE  Opener / Intro");
     let setlist = &library.setlists[0];
     state.live.active = Some(LiveLocation::Setlist {
         setlist_id: setlist.id.clone(),
         entry_id: setlist.entries[0].id.clone(),
         part_id,
     });
-    assert_eq!(title(&state), "LIVE  Opener");
+    assert_eq!(title(&state), "LIVE  Opener / Intro");
     state.live.active = None;
     state.live.active_rack_id = None;
     assert_eq!(title(&state), "LIVE  NO RACK");

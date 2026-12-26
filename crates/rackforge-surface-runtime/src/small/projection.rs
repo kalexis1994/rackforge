@@ -1,8 +1,5 @@
 use super::{Body, Row, SmallScreen, Viewport};
-use crate::{
-    AUDIO_ITEMS, CONFIG_DETAILS, CONFIG_ITEMS, LIVE_DETAILS, LIVE_ITEMS, MIDI_DETAILS, MIDI_ITEMS,
-    Menu, Page,
-};
+use crate::{AUDIO_ITEMS, CONFIG_DETAILS, CONFIG_ITEMS, MIDI_DETAILS, MIDI_ITEMS, Menu, Page};
 
 impl Menu {
     pub fn render_small(&self) -> SmallScreen {
@@ -65,9 +62,21 @@ impl Menu {
             | Page::ProgramEditorField
             | Page::ProgramEditorSound => self.small_program(viewport),
             Page::Home => viewport.home(self.home_index),
-            Page::Live => {
-                viewport.menu_with_details("LIVE", self.live_index, &LIVE_ITEMS, &LIVE_DETAILS)
-            }
+            Page::Live => Some(SmallScreen {
+                viewport,
+                title: "LIVE".into(),
+                section: super::Section::Live,
+                stage: None,
+                feedback: None,
+                body: Body::LiveHome {
+                    selected: self.live_index,
+                },
+                keys: if viewport.stacked_home() {
+                    super::SoftKey::BROWSE_LIST
+                } else {
+                    super::SoftKey::BROWSE
+                },
+            }),
             Page::Config => viewport.menu_with_details(
                 "SETTINGS",
                 self.config_index,

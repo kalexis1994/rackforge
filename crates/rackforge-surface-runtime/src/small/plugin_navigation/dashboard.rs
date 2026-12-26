@@ -144,6 +144,12 @@ impl Menu {
                 title: section.title.clone(),
                 short_title: section.short_title.clone(),
                 diagram: section.diagram,
+                fm: section.fm.as_ref().and_then(|spec| {
+                    spec.read(|id| {
+                        let p = schema.parameters.iter().find(|p| p.id == id)?;
+                        self.plugin_parameter_values.get(&p.index).copied()
+                    })
+                }),
                 rotary_controls: section.uses_rotary_controls(),
                 levels,
                 steps,

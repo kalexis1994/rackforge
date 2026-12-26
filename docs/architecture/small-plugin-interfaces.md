@@ -399,6 +399,20 @@ undo, minimum and maximum positions on monochrome and color screens.
 Run `cargo test --locked -p rackforge-surface-runtime --lib plugin_interface`
 and `cargo test --locked -p rackforge-desktop small_symbols` for host checks.
 
+## Six-operator FM panels
+
+An instrument section with `diagram: "fm"` binds six operator switches in
+numerical order. The section's `fm` object names the `algorithm` and `feedback`
+parameters in `live_parameters` and lists up to 32 `routes` in program order.
+Algorithm numbers start at 1. Feedback depth ranges from 0 to 7.
+
+Each route has six `modulators` masks. Bit j of mask i means that operator
+j + 1 modulates operator i + 1. Only higher-numbered sources are allowed.
+The separate `feedback` pair contains zero-based source and destination
+indices and can span a chain. Filled nodes feed the output bus, outlined
+nodes modulate another operator, and struck nodes are off. Missing telemetry
+falls back to operator controls without guessing the selected route.
+
 ## Live instrument feedback
 
 Schema 2 can list up to sixteen distinct public parameter IDs in

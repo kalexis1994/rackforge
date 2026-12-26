@@ -10,6 +10,7 @@ use crate::small::{
 
 mod analog;
 mod console;
+mod fm;
 mod illustrated;
 mod scope;
 
@@ -29,6 +30,10 @@ impl Canvas {
             self.illustrated_panel(home, panel);
             return;
         }
+        if let Some(state) = panel.fm.filter(|_| w >= 110 && h >= 36) {
+            self.fm_panel(home, panel, state);
+            return;
+        }
         if w < 118 || h < 34 {
             self.ink = Role::Label;
             self.portrait_text(0, w, y + (h - 14) / 2, &selected.label, 1);
@@ -43,7 +48,7 @@ impl Canvas {
             self.console_panel(home, panel);
             return;
         }
-        if panel.diagram == Diagram::Analog {
+        if matches!(panel.diagram, Diagram::Analog | Diagram::Fm) {
             self.analog_strip(home, panel, 0, Role::Value);
             return;
         }

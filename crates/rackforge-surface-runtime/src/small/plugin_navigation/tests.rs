@@ -669,10 +669,37 @@ fn preview_instrument_sections() {
             )
             .unwrap();
         }
+        if let Some(spec) = &ui.sections[i].fm {
+            let schema = menu.plugin_parameter_schema.as_ref().unwrap();
+            let index = schema
+                .parameters
+                .iter()
+                .find(|p| p.id == spec.algorithm)
+                .unwrap()
+                .index;
+            let mut diagrams = std::collections::BTreeSet::new();
+            for number in 1..=spec.routes.len() {
+                menu.sync_instance_parameter("one", index, number as f64);
+                let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
+                let frame = screen.artwork().encode(PixelFormat::MonoPages);
+                fs::write(dir.join(format!("fm-{number}.raw")), &frame).unwrap();
+                // Exclude the algorithm label: the wiring alone must distinguish routes.
+                let wiring: Vec<_> = frame
+                    .chunks_exact(128)
+                    .flat_map(|page| &page[..78])
+                    .copied()
+                    .collect();
+                assert!(
+                    diagrams.insert(wiring),
+                    "duplicate routing for algorithm {number}"
+                );
+            }
+        }
         if ui.sections[i].uses_rotary_controls()
             || matches!(
                 ui.sections[i].diagram,
                 crate::small::instrument_panel::Diagram::Illustrated
+                    | crate::small::instrument_panel::Diagram::Fm
                     | crate::small::instrument_panel::Diagram::Bellows
             )
         {

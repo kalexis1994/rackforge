@@ -1,4 +1,5 @@
 //! Sections bind existing parameters. Diagrams are normalized visual guides.
+pub(super) mod fm;
 use super::{Position, Widget};
 use rackforge_plugin_api::{ParameterDescriptor, ParameterKind};
 use serde::Deserialize;
@@ -9,6 +10,7 @@ pub(super) struct Section {
     pub title: String,
     pub short_title: Option<String>,
     pub diagram: Diagram,
+    pub fm: Option<fm::Spec>,
     #[serde(default)]
     pub rotary_controls: bool,
     pub controls: Vec<Binding>,
@@ -24,6 +26,7 @@ pub(super) struct Binding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Diagram {
+    Fm,
     Illustrated,
     Bellows,
     Analog,
@@ -46,6 +49,7 @@ pub(crate) struct Panel {
     pub(super) title: String,
     pub(super) short_title: Option<String>,
     pub(super) diagram: Diagram,
+    pub(super) fm: Option<fm::State>,
     pub(super) rotary_controls: bool,
     pub(super) levels: Vec<Position>,
     pub(super) steps: Vec<usize>,
@@ -69,7 +73,13 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
         return Err("Expected 2 to 12 instrument sections".into());
     }
     for section in sections {
+        match (&section.diagram, &section.fm) {
+            (Diagram::Fm, Some(spec)) if spec.valid() => {}
+            (Diagram::Fm, _) | (_, Some(_)) => return Err("Invalid FM routing".into()),
+            _ => {}
+        }
         let range = match section.diagram {
+            Diagram::Fm => 6..=6,
             Diagram::WaveBank => 4..=5,
             Diagram::WaveLfo => 4..=4,
             Diagram::Scanner | Diagram::Illustrated | Diagram::Bellows => 3..=3,

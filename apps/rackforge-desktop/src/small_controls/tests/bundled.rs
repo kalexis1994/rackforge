@@ -536,7 +536,10 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
         menu.sync_plugin_parameters(schema, values);
         if matches!(
             id.as_str(),
-            "org.rackforge.rf-106" | "org.rackforge.organ" | "org.rackforge.musette"
+            "org.rackforge.rf-106"
+                | "org.rackforge.organ"
+                | "org.rackforge.musette"
+                | "org.rackforge.rf7"
         ) {
             menu.sync_active_mode(rackforge_surface_runtime::ActiveMode::Play);
             menu.show_small_active_mode();

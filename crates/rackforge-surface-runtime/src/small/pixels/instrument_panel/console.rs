@@ -100,7 +100,7 @@ impl Canvas {
             && length <= area.width
             && compact
                 .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'%'))
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b' ' | b'%' | b'/'))
         {
             self.condensed_text(
                 area.x + (area.width - length) / 2,

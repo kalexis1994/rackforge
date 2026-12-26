@@ -95,6 +95,12 @@ impl Menu {
             }
             levels.push(position(descriptor, current)?);
             steps.push(match &descriptor.kind {
+                crate::ParameterKind::Float {
+                    minimum: 0.,
+                    maximum: 1.,
+                    step: 1.,
+                    ..
+                } if section.diagram == Diagram::Ads && slot == 3 => 2,
                 crate::ParameterKind::Boolean { .. } => 2,
                 crate::ParameterKind::Enum { choices, .. } if choices.len() <= 5 => choices.len(),
                 _ => 0,
@@ -108,6 +114,17 @@ impl Menu {
                 && (0.0..=127.0).contains(&current)
             {
                 value = crate::midi_note_name(current.round() as u8);
+            }
+            if section.diagram == Diagram::Ads && slot == 3 && steps[slot] == 2 {
+                value = if current >= 0.5 { "On" } else { "Off" }.into();
+            }
+            if let crate::ParameterKind::Enum { choices, .. } = &descriptor.kind
+                && choices.len() == control.choice_labels.len()
+                && let Some(index) = choices
+                    .iter()
+                    .position(|choice| f64::from(choice.value) == current)
+            {
+                value.clone_from(&control.choice_labels[index]);
             }
             let destination = self.parameter_destination(&descriptor.page, Some(&descriptor.id))?;
             let drawbars = if slot == 0 && section.diagram == Diagram::Drawbars {
@@ -158,8 +175,11 @@ impl Menu {
             tiles,
             memory: None,
             knobs: vec![],
-            illustration_rows: vec![],
-            symbol: if matches!(section.diagram, Diagram::Rotor | Diagram::Illustrated) {
+            illustration_rows: self.program_rows(ui, &section.illustration_rows)?,
+            symbol: if matches!(
+                section.diagram,
+                Diagram::Rotor | Diagram::Illustrated | Diagram::WaveSelector
+            ) {
                 self.live_program_symbol(ui, &section.controls[0].parameter)
                     .cloned()
                     .unwrap_or_default()

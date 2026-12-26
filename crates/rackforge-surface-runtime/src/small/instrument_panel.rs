@@ -12,6 +12,8 @@ pub(super) struct Section {
     pub diagram: Diagram,
     pub fm: Option<fm::Spec>,
     #[serde(default)]
+    pub illustration_rows: Vec<super::plugin_interface::IllustrationRow>,
+    #[serde(default)]
     pub rotary_controls: bool,
     pub controls: Vec<Binding>,
 }
@@ -21,6 +23,8 @@ pub(super) struct Section {
 pub(super) struct Binding {
     pub parameter: String,
     pub label: String,
+    #[serde(default)]
+    pub choice_labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -30,6 +34,9 @@ pub(super) enum Diagram {
     Illustrated,
     Bellows,
     Analog,
+    OscillatorMixer,
+    WaveSelector,
+    Ads,
     WaveBank,
     WaveLfo,
     Oscillator,
@@ -62,7 +69,11 @@ impl Section {
         self.rotary_controls
             || matches!(
                 self.diagram,
-                Diagram::WaveBank | Diagram::WaveLfo | Diagram::Analog
+                Diagram::WaveBank
+                    | Diagram::WaveLfo
+                    | Diagram::Analog
+                    | Diagram::WaveSelector
+                    | Diagram::Ads
             )
     }
 }
@@ -78,7 +89,23 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
             (Diagram::Fm, _) | (_, Some(_)) => return Err("Invalid FM routing".into()),
             _ => {}
         }
+        if section.diagram == Diagram::OscillatorMixer {
+            let rows = &section.illustration_rows;
+            if rows.len() != 3
+                || !super::plugin_interface::valid_rows(rows)
+                || rows
+                    .iter()
+                    .zip(section.controls.iter().step_by(2))
+                    .any(|(row, switch)| row.enabled_by.as_ref() != Some(&switch.parameter))
+            {
+                return Err("Mixer rows require three matching switches".into());
+            }
+        } else if !section.illustration_rows.is_empty() {
+            return Err("Unexpected mixer rows".into());
+        }
         let range = match section.diagram {
+            Diagram::OscillatorMixer => 6..=6,
+            Diagram::WaveSelector | Diagram::Ads => 3..=4,
             Diagram::Fm => 6..=6,
             Diagram::WaveBank => 4..=5,
             Diagram::WaveLfo => 4..=4,
@@ -109,6 +136,10 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
             || section.controls.iter().any(|c| {
                 !clean(&c.label)
                     || c.label.len() > 8
+                    || c.choice_labels.len() > 32
+                    || c.choice_labels
+                        .iter()
+                        .any(|label| !clean(label) || label.len() > 8)
                     || !clean(&c.parameter)
                     || c.parameter.len() > 96
                     || !seen.insert(&c.parameter)

@@ -9,7 +9,7 @@ mod illustrations;
 mod navigation;
 mod programs;
 pub(super) use drawbars::{Cap, DrawbarDirection, Drawbars};
-pub(super) use navigation::{ChoiceCondition, Component, IllustrationRow, MenuItem};
+pub(super) use navigation::{ChoiceCondition, Component, IllustrationRow, MenuItem, valid_rows};
 pub(super) use programs::{BankMarker, ProgramAddress};
 
 #[cfg(test)]

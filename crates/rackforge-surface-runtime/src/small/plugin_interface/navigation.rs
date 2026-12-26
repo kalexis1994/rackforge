@@ -29,7 +29,7 @@ pub(crate) struct IllustrationRow {
     pub enabled_by: Option<String>,
 }
 
-fn valid_rows(rows: &[IllustrationRow]) -> bool {
+pub(crate) fn valid_rows(rows: &[IllustrationRow]) -> bool {
     let mut seen = BTreeSet::new();
     (2..=4).contains(&rows.len())
         && rows.iter().all(|row| {

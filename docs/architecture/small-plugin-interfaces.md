@@ -399,6 +399,21 @@ undo, minimum and maximum positions on monochrome and color screens.
 Run `cargo test --locked -p rackforge-surface-runtime --lib plugin_interface`
 and `cargo test --locked -p rackforge-desktop small_symbols` for host checks.
 
+## Oscillator banks and analog contours
+
+An `oscillator_mixer` section binds three switch and level pairs in order.
+Its three `illustration_rows` each reference a waveform control with optical
+frames and an `enabled_by` switch matching that channel. Muting a source
+replaces its waveform with OFF and preserves its level indication. The
+bar represents the control setting rather than a measured audio level.
+
+Use `wave_selector` with the waveform selector first, then range, tuning and
+an optional tracking switch. A binding can use `choice_labels` in enum order
+to abbreviate values on the panel while preserving full editor labels.
+An `ads` section expects attack, decay and sustain, with an optional fourth
+switch that links release to decay. The trace illustrates the contour
+using normalized parameter positions, without sampling the audio engine.
+
 ## Six-operator FM panels
 
 An instrument section with `diagram: "fm"` binds six operator switches in

@@ -540,6 +540,7 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
                 | "org.rackforge.organ"
                 | "org.rackforge.musette"
                 | "org.rackforge.rf7"
+                | "org.rackforge.lab.rf-d-voice"
         ) {
             menu.sync_active_mode(rackforge_surface_runtime::ActiveMode::Play);
             menu.show_small_active_mode();

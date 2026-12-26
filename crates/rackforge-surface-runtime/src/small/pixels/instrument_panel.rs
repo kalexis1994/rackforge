@@ -12,6 +12,7 @@ mod analog;
 mod console;
 mod fm;
 mod illustrated;
+mod oscillator_mixer;
 mod scope;
 
 impl Canvas {
@@ -28,6 +29,10 @@ impl Canvas {
         );
         if matches!(panel.diagram, Diagram::Illustrated | Diagram::Bellows) && w >= 100 && h >= 30 {
             self.illustrated_panel(home, panel);
+            return;
+        }
+        if panel.diagram == Diagram::OscillatorMixer && w >= 100 && h >= 30 {
+            self.oscillator_mixer(home, panel);
             return;
         }
         if let Some(state) = panel.fm.filter(|_| w >= 110 && h >= 36) {
@@ -62,11 +67,11 @@ impl Canvas {
             (w * 41 / 100).min(w - 4 - home.tiles.len() * 14)
         };
         let accent = match panel.diagram {
-            Diagram::WaveBank => Role::Value,
+            Diagram::WaveSelector | Diagram::WaveBank => Role::Value,
             Diagram::WaveLfo => Role::Edit,
             Diagram::Oscillator => Role::Brand,
             Diagram::LowPass => Role::Value,
-            Diagram::Adsr => Role::Peak,
+            Diagram::Ads | Diagram::Adsr => Role::Peak,
             Diagram::Modulation => Role::Meter,
             Diagram::Stereo => Role::Edit,
             _ => return,
@@ -77,7 +82,21 @@ impl Canvas {
             width: split - pad,
             height: h - 2 * pad - caption - 1,
         };
-        self.panel_scope(chart, panel, accent);
+        if panel.diagram == Diagram::WaveSelector {
+            self.ink = Role::Face;
+            self.fill(chart.x, chart.y, chart.width, chart.height);
+            self.symbol(
+                home.symbol.drawing(),
+                Area {
+                    x: chart.x + pad,
+                    width: chart.width - 2 * pad,
+                    ..chart
+                },
+                accent,
+            );
+        } else {
+            self.panel_scope(chart, panel, accent);
+        }
         self.ink = Role::Strip;
         self.fill(pad, bottom - caption, split - pad, caption);
         if large {

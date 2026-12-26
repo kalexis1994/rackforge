@@ -14,7 +14,9 @@ fn mixed_wave(t: f64, rate: f64, saw: f64, pulse: f64, width: f64, triangle: f64
 fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
     let level = |i: usize| panel.levels[i].at(1000) as f64 / 1000.;
     match panel.diagram {
-        Diagram::Fm
+        Diagram::OscillatorMixer
+        | Diagram::WaveSelector
+        | Diagram::Fm
         | Diagram::Illustrated
         | Diagram::Bellows
         | Diagram::Analog
@@ -45,11 +47,20 @@ fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
             let saw = 2. * phase - 1.;
             0.5 + 0.44 * (pulse * level(1) + saw * level(2)) / (level(1) + level(2)).max(1.)
         }
-        Diagram::Adsr => {
+        Diagram::Ads | Diagram::Adsr => {
             let a = 0.06 + level(0) * 0.25;
             let d = a + 0.05 + level(1) * 0.22;
             let s = level(2);
-            let r = 0.94 - level(3) * 0.25;
+            // ADS contours use the decay time for the optional release tail.
+            let r = if panel.diagram == Diagram::Ads {
+                if panel.levels.get(3).is_some_and(|p| p.at(1) == 0) {
+                    0.98
+                } else {
+                    1.0 - (d - a)
+                }
+            } else {
+                0.94 - level(3) * 0.25
+            };
             if t < a {
                 t / a
             } else if t < d {
@@ -99,7 +110,10 @@ impl Canvas {
                 let y = ((1. - trace(panel, t, channel).clamp(0., 1.)) * (height - scale) as f64)
                     .round() as usize;
                 let last = previous.unwrap_or(y);
-                if matches!(panel.diagram, Diagram::LowPass | Diagram::Adsr) {
+                if matches!(
+                    panel.diagram,
+                    Diagram::LowPass | Diagram::Ads | Diagram::Adsr
+                ) {
                     for row in y..height {
                         self.roles[start + row * stride + x] = Role::Track;
                     }

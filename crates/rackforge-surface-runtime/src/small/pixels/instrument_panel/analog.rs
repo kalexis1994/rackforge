@@ -69,13 +69,20 @@ impl Canvas {
                 height: height - caption - readout - 1,
             };
             if show_values {
+                let compact;
+                let value = if tile.value.ends_with(" %") || tile.value.ends_with(" ms") {
+                    compact = tile.value.replace(' ', "");
+                    &compact
+                } else {
+                    &tile.value
+                };
                 self.console_caption(
                     Area {
                         y: top,
                         height: readout,
                         ..label
                     },
-                    &tile.value,
+                    value,
                     if selected { accent } else { Role::Secondary },
                     Face::Title,
                 );

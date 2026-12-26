@@ -600,6 +600,21 @@ fn instrument_sections_separate_page_turns_from_control_focus() {
 }
 
 #[test]
+fn mixer_requires_matching_waveform_switches_in_channel_order() {
+    let spec = r#"{"schema_version":2,"plugin_id":"test","home":{"layout":"instrument","sections":[
+        {"title":"Mixer","diagram":"oscillator_mixer","illustration_rows":[
+            {"parameter":"a","enabled_by":"switch1"},{"parameter":"b","enabled_by":"switch2"},{"parameter":"c","enabled_by":"switch3"}],
+         "controls":[{"parameter":"switch1","label":"A"},{"parameter":"level1","label":"Vol"},
+                     {"parameter":"switch2","label":"B"},{"parameter":"level2","label":"Vol"},
+                     {"parameter":"switch3","label":"C"},{"parameter":"level3","label":"Vol"}]},
+        {"title":"Tone","diagram":"ads","controls":[{"parameter":"a","label":"Atk"},{"parameter":"b","label":"Dec"},{"parameter":"c","label":"Sus"}]}
+    ]}}"#;
+    assert!(parse(spec).is_ok());
+    assert!(parse(&spec.replacen("switch2", "switch1", 1)).is_err());
+    assert!(parse(&spec.replace("oscillator_mixer", "analog")).is_err());
+}
+
+#[test]
 fn bellows_bind_direction_and_travel_to_the_drawing() {
     let spec = r#"{"schema_version":2,"plugin_id":"test","home":{"layout":"instrument","sections":[
         {"title":"Air","diagram":"bellows","controls":[{"parameter":"enabled","label":"Dir"},{"parameter":"shape","label":"Air"},{"parameter":"gain","label":"Travel"}]},
@@ -669,6 +684,50 @@ fn preview_instrument_sections() {
             )
             .unwrap();
         }
+        for row in &ui.sections[i].illustration_rows {
+            let schema = menu.plugin_parameter_schema.as_ref().unwrap();
+            let wave = schema
+                .parameters
+                .iter()
+                .find(|p| p.id == row.parameter)
+                .unwrap();
+            let switch = schema
+                .parameters
+                .iter()
+                .find(|p| Some(&p.id) == row.enabled_by.as_ref())
+                .unwrap()
+                .index;
+            let crate::ParameterKind::Enum { choices, .. } = &wave.kind else {
+                continue;
+            };
+            let choices: Vec<_> = choices.iter().map(|c| f64::from(c.value)).collect();
+            let index = wave.index;
+            let previous_wave = menu.plugin_parameter_value(wave);
+            let previous_switch = menu.plugin_parameter_values[&switch];
+            let render = |menu: &Menu| {
+                menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui))
+                    .artwork()
+                    .encode(PixelFormat::MonoPages)
+            };
+            let mut images = std::collections::BTreeSet::new();
+            menu.sync_instance_parameter("one", switch, 1.);
+            for value in choices {
+                menu.sync_instance_parameter("one", index, value);
+                assert!(
+                    images.insert(render(&menu)),
+                    "indistinguishable waveform in {}",
+                    row.parameter
+                );
+            }
+            menu.sync_instance_parameter("one", switch, 0.);
+            assert!(
+                images.insert(render(&menu)),
+                "muted waveform in {}",
+                row.parameter
+            );
+            menu.sync_instance_parameter("one", index, previous_wave);
+            menu.sync_instance_parameter("one", switch, previous_switch);
+        }
         if let Some(spec) = &ui.sections[i].fm {
             let schema = menu.plugin_parameter_schema.as_ref().unwrap();
             let index = schema
@@ -699,6 +758,7 @@ fn preview_instrument_sections() {
             || matches!(
                 ui.sections[i].diagram,
                 crate::small::instrument_panel::Diagram::Illustrated
+                    | crate::small::instrument_panel::Diagram::OscillatorMixer
                     | crate::small::instrument_panel::Diagram::Fm
                     | crate::small::instrument_panel::Diagram::Bellows
             )

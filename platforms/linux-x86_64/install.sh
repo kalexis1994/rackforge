@@ -58,53 +58,9 @@ mv "$web_stage" "$root/web"
 rm -rf "$root/web.previous"
 trap - EXIT
 
-concert_grand="$source_root/bundled-plugins/RF-Concert-Grand.rfplugin"
-default_marker="$root/state/bundled-default-initialized"
-shopt -s nullglob
-installed_plugins=("$root/plugin-store/packages"/*)
-shopt -u nullglob
-if [[ ! -f "$default_marker" ]]; then
-  if [[ -f "$concert_grand" && ${#installed_plugins[@]} -eq 0 ]]; then
-    "$root/bin/rackforge-store" install-local "$concert_grand" "$root/plugin-store" --official
-    "$root/bin/rackforge-store" enable org.rackforge.concert-grand "$root/plugin-store"
-  fi
-  if [[ -f "$concert_grand" || ${#installed_plugins[@]} -gt 0 ]]; then
-    printf '1\n' >"$default_marker"
-  fi
+if [[ -d "$source_root/bundled-plugins" ]]; then
+  "$root/bin/rackforge-store" install-bundle "$source_root/bundled-plugins" "$root"
 fi
-
-# Every official instrument the release carries; see the Raspberry Pi
-# installer for the same rule. A newcomer is enabled, a plugin the store
-# already knows keeps whatever the player chose.
-# On a first install there is no packages directory yet, and `ls` failing
-# inside a pipeline ends the whole installer under `set -o pipefail` -- with
-# no message, which is how a clean appliance stopped right here.
-known_ids=" "
-if [[ -d "$root/plugin-store/packages" ]]; then
-  known_ids=" $(ls "$root/plugin-store/packages" | tr '\n' ' ') "
-fi
-shopt -s nullglob
-for official_plugin in "$source_root/bundled-plugins"/*.rfplugin; do
-  [[ "$(basename "$official_plugin")" == "RF-Concert-Grand.rfplugin" ]] && continue
-  install_output="$("$root/bin/rackforge-store" install-local \
-    "$official_plugin" "$root/plugin-store" --official)"
-  printf '%s\n' "$install_output"
-  # Read the id the store just reported. No pipeline here on purpose:
-  # under `set -o pipefail` a `... | head -1` ends in SIGPIPE and takes
-  # the whole installer down after the first plugin.
-  official_plugin_id=""
-  if [[ "$install_output" =~ PLUGIN_INSTALLED[[:space:]]+id=([^[:space:]]+) ]]; then
-    official_plugin_id="${BASH_REMATCH[1]}"
-  fi
-  if [[ -z "$official_plugin_id" ]]; then
-    printf 'could not read the plugin id installed from %s\n' "$official_plugin" >&2
-    exit 1
-  fi
-  if [[ "$known_ids" != *" $official_plugin_id "* ]]; then
-    "$root/bin/rackforge-store" enable "$official_plugin_id" "$root/plugin-store"
-  fi
-done
-shopt -u nullglob
 
 # Rendered, not copied: the seed names @RACKFORGE_ROOT@ and the bundled
 # instrument, because Core refuses a relative `package` or `data_root`. After

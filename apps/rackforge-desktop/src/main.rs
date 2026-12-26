@@ -4,6 +4,8 @@
 mod desktop_audio;
 #[cfg(desktop_host)]
 mod desktop_webview;
+#[cfg(all(test, desktop_host))]
+mod distribution_tests;
 mod live_activation;
 #[cfg(desktop_host)]
 mod live_clips;
@@ -68,8 +70,8 @@ use rackforge_plugin_api::{
 };
 use rackforge_repository::{
     InstalledPackage, LocalPackageInspection, MAX_PACKAGE_BYTES, PluginUserDataRemovalOptions,
-    cleanup_uninstall_tombstones, inspect_local_archive, install_local_archive,
-    install_official_archive, plugin_is_enabled, remove_plugin_user_data, set_plugin_enabled,
+    cleanup_uninstall_tombstones, inspect_local_archive, install_bundled_plugin,
+    install_local_archive, plugin_is_enabled, remove_plugin_user_data, set_plugin_enabled,
     uninstall_plugin,
 };
 use rackforge_session_api::{
@@ -8759,7 +8761,6 @@ fn install_startup_packages(options: &Options) -> Result<()> {
         }
     }
 
-    install_bundled_default_plugin(options)?;
     install_bundled_official_plugins(options)?;
     // The controllers RackForge describes from their makers' documentation,
     // installed before the MIDI inputs are matched against the store.
@@ -8863,79 +8864,20 @@ fn create_desktop(
     Ok(app)
 }
 
-fn install_bundled_default_plugin(options: &Options) -> Result<()> {
-    let Some(bytes) = BUNDLED_DEFAULT_PLUGIN else {
-        return Ok(());
-    };
-    let Some(store_root) = options.plugin_store_root.as_deref() else {
-        return Ok(());
-    };
-    let marker = options
-        .rackforge_root
-        .join("state")
-        .join("bundled-default-initialized");
-    if marker.is_file() {
-        return Ok(());
-    }
-    let packages_root = store_root.join("packages");
-    if fs::read_dir(&packages_root)
-        .ok()
-        .is_some_and(|mut entries| entries.next().is_some())
-    {
-        if let Some(parent) = marker.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(&marker, b"1\n")?;
-        return Ok(());
-    }
-    // Built with this release, as the official set is: see below.
-    let installed = install_official_archive(store_root, bytes)
-        .context("installing the bundled default instrument")?;
-    eprintln!(
-        "DESKTOP_DEFAULT_PLUGIN id={} version={} path={} existing={}",
-        installed.record.plugin_id,
-        installed.record.version,
-        installed.path.display(),
-        installed.already_installed
-    );
-    if let Some(parent) = marker.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    fs::write(&marker, b"1\n")?;
-    Ok(())
-}
-
 fn install_bundled_official_plugins(options: &Options) -> Result<()> {
     let Some(store_root) = options.plugin_store_root.as_deref() else {
         return Ok(());
     };
-    for (archive_name, bytes) in BUNDLED_OFFICIAL_PLUGINS {
-        let inspection = inspect_local_archive(store_root, bytes)
-            .with_context(|| format!("validating bundled official plugin {archive_name}"))?;
-        let known_plugin = store_root
-            .join("packages")
-            .join(&inspection.plugin_id)
-            .is_dir();
-        // The official set this build carries is pinned upstream and checked
-        // against a SHA-256 the source tree holds, so it is the authority on
-        // what its versions contain. A same-version copy left by an earlier
-        // build is corrected rather than kept: keeping it meant a player ran
-        // a stale instrument that no release could ever replace.
-        let installed = install_official_archive(store_root, bytes)
-            .with_context(|| format!("installing bundled official plugin {archive_name}"))?;
-        if !known_plugin {
-            set_plugin_enabled(store_root, &inspection.plugin_id, true).with_context(|| {
-                format!("enabling bundled official plugin {}", inspection.plugin_id)
-            })?;
-        }
-        eprintln!(
-            "DESKTOP_OFFICIAL_PLUGIN id={} version={} path={} existing={} enabled_by_build={}",
-            installed.record.plugin_id,
-            installed.record.version,
-            installed.path.display(),
-            installed.already_installed,
-            !known_plugin
-        );
+    if let Some(bytes) = BUNDLED_DEFAULT_PLUGIN {
+        let marker = options
+            .rackforge_root
+            .join("state/bundled-default-initialized");
+        install_bundled_plugin(store_root, bytes, Some(&marker))
+            .context("installing the bundled default instrument")?;
+    }
+    for (name, bytes) in BUNDLED_OFFICIAL_PLUGINS {
+        install_bundled_plugin(store_root, bytes, None)
+            .with_context(|| format!("installing bundled official plugin {name}"))?;
     }
     Ok(())
 }

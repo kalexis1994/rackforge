@@ -82,10 +82,49 @@ capture references even when the current choice does not trigger capture.
 A separate isolated Windows smoke test enumerated 29 programs and 105
 parameters, loaded Straight 888, rendered audio and exercised output level.
 
+## Offline installation rehearsal
+
+Use the same Standard build environment as above with the bundled symbol
+override unset. The previous host must be a verified Windows release with
+the matching pin table. The audit reads its bytes without launching it.
+Use a fresh destination for the optional export.
+
+```powershell
+cargo build --offline --locked -p rackforge-store
+python tools/audit/interrupted_install.py --store target/debug/rackforge-store.exe --previous-exe previous/rackforge.exe --previous-pins previous/pins.py --packages target/stage4-releases/bundle --export-previous target/previous-packages
+$env:RACKFORGE_PREVIOUS_PACKAGES = (Resolve-Path target/previous-packages).Path
+cargo test --offline --locked -p rackforge-desktop distribution_tests -- --ignored --test-threads=1
+cargo test --offline --locked -p rackforge-repository --lib
+cargo test --offline --locked -p rackforge-core --lib controller_map_store
+cargo test --offline --locked -p rackforge-updater --lib
+```
+
+The interruption probe stops its own Store child during extraction of an
+upgrade. It checks the previous Concert Grand and Organ payloads against
+their archives, retries from disk and checks every candidate file plus the
+activation document. A partial extraction can remain outside discovery.
+The temporary rehearsal directory is discarded at the end.
+
+Desktop uses fresh data roots and its production installer and discovery
+code. The Windows v0.1.44 rehearsal selected 14 packages on first start,
+kept RF-Organ disabled on restart, upgraded the existing default piano,
+parsed nine installed interfaces, and retained the earlier packages. A
+separate previous store reconstructed from the verified archives restored
+the old selection without changing a sentinel in the data directory.
+This is a manual store rollback rehearsal. Installing an older executable
+alone will still select the newest available compatible version.
+
+A first-install intent survives interruption before activation. A version
+record is published before its package becomes discoverable. During an
+official same-version replacement the old directory stays outside discovery
+until commit. Retry uses trusted release bytes. Desktop and the Linux and
+Pi bundle installers share this policy. Separate tests exercise the managed
+updater journal and factory map preservation.
+
 ## Remaining gates
 
-Rehearse clean installation and migration in disposable data roots. Compare
-the selected runtime, resolved maps, rendered Homes and playable programs
-against the report. Check preservation of user maps, offline recovery,
-interrupted activation and rollback. Qualify physical devices and each host
-profile separately. The static audit cannot certify these gates.
+Verify production installers on each target OS, device input, runtime
+selection, rendered Homes, and playback of an older saved session. Exercise
+power loss on real filesystems and automatic whole-product rollback on
+Windows. The Store recovery boundary is one package. An interrupted bundle
+may contain multiple release generations until the next successful retry.

@@ -110,6 +110,19 @@ fn collect(root: &Path, path: &Path, files: &mut Files) -> Result<()> {
     if staging_file(&key, path.file_name().unwrap().to_str().unwrap()) {
         return Ok(());
     }
+    if key.starts_with("states/.gestures/") {
+        if !key.ends_with(".pending") {
+            return Ok(());
+        }
+        // An active writer has already drained its slots through the backup
+        // barrier. An abandoned journal belongs to an offline snapshot.
+        let lease = File::open(path)?;
+        match lease.try_lock_shared() {
+            Err(fs::TryLockError::WouldBlock) => return Ok(()),
+            Err(error) => return Err(error.into()),
+            Ok(()) => {}
+        }
+    }
     let mut digest = Sha256::new();
     io::copy(&mut File::open(path)?, &mut digest)?;
     files.insert(key, format!("{:x}", digest.finalize()));

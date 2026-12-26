@@ -34,7 +34,7 @@ The performance, state and plugin data stores also use a direct replacement rena
 
 Desktop requests an audio snapshot after the edit delay and before leaving a dirty instrument. The request captures the plugin, version and program. The writer waits for the audio reply for up to one second. An interrupted reply leaves the previous file intact. New images in `states/live/*.rfresume` carry these identifiers and a digest. An incompatible image cannot override a newly selected program. The previous raw `.rfstate` format is only a fallback when no tagged image exists. Legacy files lack provenance. The actual plugin callback still runs inside the audio engine. Moving disk work off the UI thread does not bound that callback.
 
-During a crash, edits still waiting for the debounce, an audio response or publication can be lost. Session metadata and instrument images have separate commit points. Save operations that require immediate confirmation, such as explicit program and library edits, keep their existing synchronous contracts. A rejected audio enqueue does not commit the newly selected program. An audio command accepted and later rejected by the engine still requires the generation protocol from R2.
+On process exit the native control journal covers accepted persistent parameter values. Opaque state still waiting for the debounce, an audio response or publication can be lost. Session metadata and instrument images have separate commit points. Save operations that require immediate confirmation, such as explicit program and library edits, keep their existing synchronous contracts. A rejected audio enqueue does not commit the newly selected program. An audio command accepted and later rejected by the engine still requires the generation protocol from R2.
 
 ## Desktop project history
 
@@ -58,7 +58,21 @@ On Desktop and the Linux core, a change to Live navigation participates in the s
 
 The [native edit journal](../../crates/rackforge-core/src/persistence/edit.rs) serializes compound edits for one data directory. It saves only the previous contents of affected files and records absent files explicitly. After syncing those originals it renames the staging directory to `.rackforge-edit.pending`. A successful edit retires the journal with one directory rename. On error, or when a process exits with that journal still pending, the host restores the originals and removes files created by the failed edit. Recovery verifies the manifest and original digests before moving anything. Repeating a partially completed rollback is safe. A damaged journal blocks startup. Preserve it with the project for investigation.
 
-This protocol provides recovery for participating writers. External readers can observe intermediate filesystem changes. Keep external tools closed during edits. The audio callback never copies documents. Explicit saves can wait for disk on the control thread. Runtime changes inside a third-party instrument, audio already played and external MIDI output have no undo protocol. A failed device or instrument update may require reloading the last saved sound. Continuous control gestures still use the existing asynchronous writers. The last unsaved movement can be lost on abrupt exit.
+This protocol provides recovery for participating writers. External readers can observe intermediate filesystem changes. Keep external tools closed during edits. The audio callback never copies documents. Explicit saves can wait for disk on the control thread. External MIDI output, sound already rendered and third-party side effects outside the instance cannot be rolled back.
+
+### Program installation on Desktop
+
+The editor and the [audio candidate](../../apps/rackforge-desktop/src/desktop_audio/program_swap.rs) use separate instances with the original resource overrides. Construct both before writing the program because portable instances import saved documents on creation. Stage the installation on the primary audio voice and its parallel units away from the callback. Check both catalogs and restore the previous preset on the candidates. This requires spare memory for the candidates and plugins that support simultaneous instances.
+
+The callback reserves the candidate only for the current audition. Rendering continues on the original voice while later control commands wait behind the decision. Dropping the ticket cancels the reservation even when delivery is late. Only a successful document transaction authorizes the next block to swap voices. A missing acknowledgement after publication requests audio recovery from the durable selection. The host must not resubmit an already committed edit. This protocol covers Desktop program saves. Live rack activation (R2), the embedded Linux server and other hosts have independent audio paths.
+
+### Last control movement on native hosts
+
+The [journal](../../crates/rackforge-core/src/live_parameter_state/journal.rs) stores the latest accepted value per persistent public parameter. Each plugin ID shares one mapped file under `states/.gestures`. Its header identifies the plugin, version and stable parameter IDs. An atomic generation change invalidates every slot on a program reset. The single audio producer writes an aligned value and generation into pre-touched memory. Meters, triggers, invalid writes and read-only parameters are excluded. The registry reserves room for 4,096 additional distinct plugins per engine lifetime and reuses identical registrations.
+
+The [worker](../../crates/rackforge-core/src/live_parameter_state/writer.rs) polls every 100 ms. It publishes JSON after 1.5 seconds of quiet, after five seconds of continuous movement, on reset, at an explicit barrier or on shutdown. Failed writes remain pending. Desktop backups wait for this barrier, exclude leased journals and reject a changed generation. Offline snapshots retain abandoned journals. Opening the store replays only unlocked journals, validates the layout and removes each file after successful JSON publication. Restore filters values through the current parameter schema. A damaged layout stops replay and preserves the file.
+
+This protects completed control writes across process termination on a local filesystem supporting shared mappings, locks and hard links. A rootless host keeps volatile slots. A page fault is still possible under memory pressure. The OS may lose dirty pages during power failure. A gesture is independent of an opaque plugin image or a separate session change. Existing program compatibility checks still take precedence when deciding whether to restore overrides.
 
 The browser uses [in-memory file rollback](../../crates/rackforge-core/src/volatile_edit.rs) for failed document writes in the virtual filesystem. The separate IndexedDB transaction remains the browser durability boundary. An in-memory success alone cannot guarantee browser storage availability.
 
@@ -86,8 +100,26 @@ Run `cargo test --locked -p rackforge-core session_checkpoint` and the [isolated
 
 Run `cargo test --locked -p rackforge-core persistence::` to exercise failed checkpoint publication after a multi-file edit, failed instrument installation, partial undo, damaged journals, process exit on both sides of the commit decision, and a fresh load after a pattern deletion. Tests use disposable roots.
 
+Run `cargo test --locked -p rackforge-desktop program_swap` for cancellation before delivery, a failed final session write after reservation and a single successful swap. Run `cargo test --locked -p rackforge-core live_parameter_state` for 50,000 movements followed by child process exit without destructors, a failed first recovery, reordered indexes, exclusive ownership, retry and backup barriers.
+
+## Live publication rehearsal
+
+Run `cargo test --locked --release -p rackforge-core --test rack_engine measure_live_publication -- --ignored --nocapture` on an idle machine. The [rehearsal](../../crates/rackforge-core/tests/rack_engine/publication_load.rs) warms two small packaged Wasm instruments and checks the mixed signal for 3,000 blocks without writes and 3,000 with writes. A separate thread edits a pattern, alternates the saved master level, waits for the checkpoint and sleeps 20 ms. Each block has 64 frames at 48 kHz (1.333 ms). The test reports time spent rendering and late completion including scheduling separately. It verifies output and publication success. Timing is diagnostic and does not gate CI.
+
+### Windows x86-64 measurements
+
+Three consecutive optimized runs with no concurrent builds produced the following results. Each run verified the last saved master level and library revision after reopening. Times include the host render call. Late completions include scheduling delay.
+
+| Run | Render p99 idle / writing (µs) | Peak render while writing (µs) | Writes | Write p50 / max (ms) | Late idle / writing |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 5.7 / 12.5 | 167.0 | 107 | 16.22 / 51.47 | 0 / 0 |
+| 2 | 9.6 / 10.8 | 68.0 | 113 | 13.76 / 26.04 | 0 / 0 |
+| 3 | 9.9 / 11.8 | 126.9 | 113 | 12.81 / 29.33 | 0 / 1 |
+
+Rendering alone exceeded the block budget zero times across 18,000 blocks. One loaded block finished late including scheduling. A separate initial optimized run recorded four late completions with writes and zero render overruns. Preliminary unoptimized runs also showed render overruns. Those earlier debug measurements allowed unchanged checkpoints to be deduplicated. These synthetic fixtures do not exercise driver callbacks, real instruments, physical MIDI, full project backups or opaque plugin state capture. They cannot establish a glitch-free hardware guarantee.
+
 ## Remaining qualification
 
-- Measure background publication latency and audio capture deadlines under Live activity. A separate audio generation protocol is needed for changes accepted after a control timeout.
+- Qualify audio interface deadlines with production instruments, real devices and long shows. A separate audio generation protocol is needed for rack activation after a control timeout.
 - Exercise forced termination at each publication boundary, disk exhaustion, abrupt power loss, browser persistence across tab reloads and native filesystems on each release target.
 - Verify migration and rollback with real user libraries. A session checkpoint alone cannot replace a verified project backup.

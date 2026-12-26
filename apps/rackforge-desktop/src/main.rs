@@ -6827,27 +6827,6 @@ impl DesktopApp {
         }
     }
 
-    fn install_audio_program(
-        &self,
-        instance_id: &str,
-        prepared: PreparedProgram,
-    ) -> Result<PresetCatalog, String> {
-        #[cfg(desktop_host)]
-        {
-            let audio = self.audio.as_ref().ok_or_else(|| {
-                "Audio/MIDI is unavailable; the program cannot be installed".to_owned()
-            })?;
-            audio
-                .install_program(instance_id, prepared)
-                .map_err(|error| format!("Could not install the program in audio: {error:#}"))
-        }
-        #[cfg(not(desktop_host))]
-        {
-            let _ = (instance_id, prepared);
-            Err("Desktop program installation requires the Windows audio runtime".into())
-        }
-    }
-
     fn restore_audio_program(
         &self,
         instance_id: &str,
@@ -7117,6 +7096,16 @@ impl DesktopApp {
         Ok(())
     }
 
+    #[cfg(not(desktop_host))]
+    fn save_program_draft(
+        &mut self,
+        _draft_id: u64,
+        _command: Option<CommandRef>,
+    ) -> Result<Vec<EventEnvelope>, String> {
+        Err("Program installation requires the desktop audio runtime".into())
+    }
+
+    #[cfg(desktop_host)]
     fn save_program_draft(
         &mut self,
         draft_id: u64,
@@ -7131,34 +7120,60 @@ impl DesktopApp {
             .iter()
             .position(|plugin| plugin.instance_id == draft.instance_id.as_str())
             .ok_or_else(|| format!("Unknown plugin instance: {}", draft.instance_id))?;
-        let prepared = self.plugins[index]
-            .instance
+        let plugin = &self.plugins[index];
+        let mut replacement = plugin
+            .runtime
+            .create_instance_with_resource_overrides(&plugin.resources)
+            .map_err(|error| format!("Could not stage the program editor: {error:#}"))?;
+        let prepared = replacement
             .prepare_program_save(&document)
             .map_err(|error| format!("Could not prepare the program for saving: {error:#}"))?;
+        let audio = self
+            .audio
+            .as_ref()
+            .ok_or_else(|| "Program installation requires audio".to_owned())?;
+        let spec = desktop_audio::VoiceSpec {
+            instance_id: plugin.instance_id.clone(),
+            small_readback: plugin.small_readback.clone(),
+            plugin: plugin.runtime,
+            preset_id: None,
+            resources: plugin.resources.clone(),
+            initial_state: None,
+            restore_live_parameters: false,
+        };
+        // Prepare before the new files exist. Portable instances import all
+        // saved programs at construction and must not install this one twice.
+        let staged = audio
+            .prepare_program_voice(spec, &prepared, previous_sound_id.as_deref())
+            .map_err(|e| format!("Could not prepare audio: {e:#}"))?;
         let storage = PluginStorage::new(&self.options.data_root);
         let shared = Arc::clone(&self.session);
         let mut current = shared.write().expect("session lock poisoned");
         self.session_checkpoint
             .flush()
             .map_err(|e| format!("Could not flush the session: {e:#}"))?;
-        let (banks, sound_summaries, sounds, events) = storage
+        let (banks, sound_summaries, sounds, events, ticket) = storage
             .commit_program(&prepared, &mut current, |candidate| {
-                self.plugins[index]
-                    .instance
+                replacement
                     .install_program(&prepared)
-                    .map_err(|error| format!("Could not install the saved program: {error:#}"))?;
-                let catalog =
-                    self.install_audio_program(draft.instance_id.as_str(), prepared.clone())?;
-                let preset_id = format!("custom.{}", prepared.document.id);
-                if !catalog.presets.iter().any(|preset| preset.id == preset_id) {
-                    return Err("Installed program is missing from the plugin catalog".into());
+                    .map_err(|e| format!("Could not stage the program: {e:#}"))?;
+                replacement.reset().map_err(|e| e.to_string())?;
+                if let Some(id) = previous_sound_id.as_deref() {
+                    replacement.load_preset(id).map_err(|e| e.to_string())?;
                 }
-                self.restore_audio_program(
-                    draft.instance_id.as_str(),
-                    previous_sound_id.as_deref(),
-                )?;
-                self.restore_control_program(index, previous_sound_id.as_deref())?;
-
+                let (catalog, ticket) = audio
+                    .stage_program(staged)
+                    .map_err(|e| format!("Could not stage audio: {e:#}"))?;
+                let preset_id = format!("custom.{}", prepared.document.id);
+                if !replacement
+                    .preset_catalog()
+                    .map_err(|e| e.to_string())?
+                    .presets
+                    .iter()
+                    .any(|p| p.id == preset_id)
+                {
+                    return Err("Saved program missing from editor catalog".into());
+                }
                 let (banks, sound_summaries, sounds) = desktop_catalog_views(&catalog);
                 let saved_sound = sound_summaries
                     .iter()
@@ -7190,10 +7205,12 @@ impl DesktopApp {
                     instance.banks = banks.clone();
                     instance.sounds = sound_summaries.clone();
                 }
-                Ok((banks, sound_summaries, sounds, events))
+                Ok((banks, sound_summaries, sounds, events, ticket))
             })
             .map_err(|e| format!("Could not commit program: {e:#}"))?;
         drop(current);
+        self.plugins[index].instance = replacement;
+        ticket.commit();
         self.plugins[index].banks = banks;
         self.plugins[index].sound_summaries = sound_summaries;
         self.plugins[index].sounds = sounds.clone();

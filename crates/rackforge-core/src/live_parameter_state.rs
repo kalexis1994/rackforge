@@ -86,11 +86,14 @@ impl LiveParameterStateStore {
             }
             None => LiveParameterStateDocument::default(),
         };
-        Ok(Self {
+        let store = Self {
             path,
             document,
             dirty: false,
-        })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let store = journal::recover(store)?;
+        Ok(store)
     }
 
     pub fn restored_values(&self, plugin_id: &str, schema: &ParameterSchema) -> Vec<(u32, f64)> {
@@ -200,210 +203,9 @@ fn persistent_parameter(parameter: &rackforge_plugin_api::ParameterDescriptor) -
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-mod writer {
-    use super::LiveParameterStateStore;
-    use rackforge_plugin_api::ParameterSchema;
-    use std::sync::mpsc::{self, SyncSender, TrySendError};
-    use std::thread::{self, JoinHandle};
-    use std::time::{Duration, Instant};
-
-    // More than thirty seconds of dense 240 Hz controller traffic. The worker
-    // normally drains continuously; this headroom keeps a final fader value or
-    // a program-reset marker from being sacrificed to a transient disk stall.
-    const QUEUE_CAPACITY: usize = 8_192;
-    const QUIET_FLUSH: Duration = Duration::from_millis(1500);
-    const MAX_FLUSH: Duration = Duration::from_secs(5);
-
-    #[derive(Clone)]
-    pub struct LiveParameterTarget {
-        pub plugin_id: String,
-        pub plugin_version: String,
-        pub schema: ParameterSchema,
-    }
-
-    enum Message {
-        Record {
-            target: usize,
-            parameter_index: u32,
-            value: f64,
-        },
-        Clear {
-            target: usize,
-        },
-        Register {
-            target: LiveParameterTarget,
-            reply: SyncSender<usize>,
-        },
-        Flush(SyncSender<anyhow::Result<()>>),
-        Shutdown,
-    }
-
-    #[derive(Clone)]
-    pub struct LiveParameterWriterHandle {
-        generation: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-        sender: SyncSender<Message>,
-    }
-
-    impl LiveParameterWriterHandle {
-        /// Real-time-safe best effort: the audio path never allocates, locks,
-        /// blocks, or touches the filesystem.
-        pub fn try_record(&self, target: usize, parameter_index: u32, value: f64) {
-            self.generation
-                .fetch_add(1, std::sync::atomic::Ordering::Release);
-            if let Err(TrySendError::Disconnected(_)) = self.sender.try_send(Message::Record {
-                target,
-                parameter_index,
-                value,
-            }) {
-                eprintln!("LIVE_PARAMETER_WRITER_DISCONNECTED");
-            }
-        }
-
-        pub fn clear(&self, target: usize) {
-            self.generation
-                .fetch_add(1, std::sync::atomic::Ordering::Release);
-            let _ = self.sender.try_send(Message::Clear { target });
-        }
-
-        pub fn flush(&self) {
-            if let Err(e) = self.flush_checked() {
-                eprintln!("LIVE_PARAMETER_FLUSH_FAILED {e:#}");
-            }
-        }
-
-        pub fn generation(&self) -> usize {
-            self.generation.load(std::sync::atomic::Ordering::Acquire)
-        }
-
-        pub fn flush_checked(&self) -> anyhow::Result<()> {
-            let (sender, receiver) = mpsc::sync_channel(1);
-            self.sender
-                .send(Message::Flush(sender))
-                .map_err(|_| anyhow::anyhow!("parameter writer stopped"))?;
-            receiver.recv_timeout(Duration::from_secs(5))?
-        }
-
-        pub fn register(&self, target: LiveParameterTarget) -> Option<usize> {
-            let (reply, receiver) = mpsc::sync_channel(0);
-            self.sender.send(Message::Register { target, reply }).ok()?;
-            receiver.recv().ok()
-        }
-    }
-
-    pub struct LiveParameterWriter {
-        handle: LiveParameterWriterHandle,
-        join: Option<JoinHandle<()>>,
-    }
-
-    impl LiveParameterWriter {
-        pub fn start(store: LiveParameterStateStore, targets: Vec<LiveParameterTarget>) -> Self {
-            let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
-            let handle = LiveParameterWriterHandle {
-                generation: Default::default(),
-                sender: sender.clone(),
-            };
-            let join = thread::Builder::new()
-                .name("rackforge-live-state".to_owned())
-                .spawn(move || {
-                    let mut store = store;
-                    let mut targets = targets;
-                    let mut last_change: Option<Instant> = None;
-                    let mut first_change: Option<Instant> = None;
-                    loop {
-                        let message = receiver.recv_timeout(Duration::from_millis(100));
-                        match message {
-                            Ok(Message::Record { target, parameter_index, value }) => {
-                                if let Some(target) = targets.get(target) {
-                                    match store.record(
-                                        &target.plugin_id,
-                                        &target.plugin_version,
-                                        &target.schema,
-                                        parameter_index,
-                                        value,
-                                    ) {
-                                        Ok(true) => {
-                                            let now = Instant::now();
-                                            first_change.get_or_insert(now);
-                                            last_change = Some(now);
-                                        }
-                                        Ok(false) => {}
-                                        Err(error) => eprintln!(
-                                            "LIVE_PARAMETER_RECORD_REJECTED plugin={} parameter={} reason={error}",
-                                            target.plugin_id, parameter_index
-                                        ),
-                                    }
-                                }
-                            }
-                            Ok(Message::Clear { target }) => {
-                                if let Some(target) = targets.get(target) {
-                                    if store.clear_plugin(&target.plugin_id) {
-                                        // Program selection is a baseline change, not a
-                                        // high-rate control gesture. Commit it immediately so a
-                                        // power loss cannot resurrect yesterday's overrides on
-                                        // top of the newly selected program.
-                                        flush(&mut store);
-                                    }
-                                    last_change = None;
-                                    first_change = None;
-                                }
-                            }
-                            Ok(Message::Register { target, reply }) => {
-                                let index = targets.len();
-                                targets.push(target);
-                                let _ = reply.send(index);
-                            }
-                            Ok(Message::Flush(reply)) => {
-                                let result=store.flush();
-                                if result.is_ok(){
-                                    last_change = None;
-                                    first_change = None;
-                                }
-                                let _ = reply.send(result);
-                            }
-                            Ok(Message::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                                flush(&mut store);
-                                break;
-                            }
-                            Err(mpsc::RecvTimeoutError::Timeout) => {}
-                        }
-                        let now = Instant::now();
-                        if last_change.is_some_and(|changed| now.duration_since(changed) >= QUIET_FLUSH)
-                            || first_change
-                                .is_some_and(|changed| now.duration_since(changed) >= MAX_FLUSH)
-                        {
-                            flush(&mut store);
-                            last_change = None;
-                            first_change = None;
-                        }
-                    }
-                })
-                .expect("spawning live parameter persistence worker");
-            Self {
-                handle,
-                join: Some(join),
-            }
-        }
-
-        pub fn handle(&self) -> LiveParameterWriterHandle {
-            self.handle.clone()
-        }
-    }
-
-    impl Drop for LiveParameterWriter {
-        fn drop(&mut self) {
-            let _ = self.handle.sender.send(Message::Shutdown);
-            if let Some(join) = self.join.take() {
-                let _ = join.join();
-            }
-        }
-    }
-
-    fn flush(store: &mut LiveParameterStateStore) {
-        if let Err(error) = store.flush() {
-            eprintln!("LIVE_PARAMETER_STATE_SAVE_FAILED reason={error:#}");
-        }
-    }
-}
+mod journal;
+#[cfg(not(target_arch = "wasm32"))]
+mod writer;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use writer::{LiveParameterTarget, LiveParameterWriter, LiveParameterWriterHandle};
@@ -415,6 +217,119 @@ mod tests {
     use rackforge_plugin_api::{
         EnumChoice, PageDescriptor, ParameterDescriptor, ParameterFlags, SuggestedControl,
     };
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn process_exit_recovers_last_value_and_reset_without_flush() -> Result<()> {
+        const ROOT: &str = "RACKFORGE_GESTURE_TEST";
+        const ID: &str = "org.test.synth";
+        let target = || LiveParameterTarget {
+            plugin_id: ID.into(),
+            plugin_version: "1".into(),
+            schema: schema(7),
+        };
+        if let Some(root) = std::env::var_os(ROOT) {
+            let root = PathBuf::from(root);
+            let store = LiveParameterStateStore::open(Some(&root))?;
+            let writer = LiveParameterWriter::start(store, vec![])?;
+            let handle = writer.handle();
+            let index = handle.register(target()).unwrap();
+            assert_eq!(handle.register(target()), Some(index));
+            handle.try_record(index, 99, 2.);
+            handle.flush_checked()?;
+            // Make the test independent of the worker's poll interval.
+            fs::create_dir(root.join("states/live-parameters.json.tmp"))?;
+            handle.clear(index);
+            for n in 0..50000 {
+                handle.try_record(index, 7, (n % 100) as f64 / 100.);
+            }
+            handle.try_record(index, 7, 0.625);
+            handle.try_record(index, 7, f64::NAN);
+            handle.try_record(index, 99, 1.);
+            std::process::exit(73);
+        }
+        let root = std::env::temp_dir().join(format!("rf-gesture-test-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let case =
+            "live_parameter_state::tests::process_exit_recovers_last_value_and_reset_without_flush";
+        let status = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", case])
+            .env(ROOT, &root)
+            .status()?;
+        assert_eq!(status.code(), Some(73));
+        // Recovery itself may be interrupted by a full or read-only drive.
+        let blocked = root.join("states/live-parameters.json.tmp");
+        assert!(LiveParameterStateStore::open(Some(&root)).is_err());
+        fs::remove_dir(blocked)?;
+        for _ in 0..2 {
+            let store = LiveParameterStateStore::open(Some(&root))?;
+            assert_eq!(store.restored_values(ID, &schema(42)), vec![(42, 0.625)]);
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn backup_barrier_excludes_active_slots_and_retries_failed_flush() -> Result<()> {
+        let root = std::env::temp_dir().join(format!("rf-gesture-backup-{}", std::process::id()));
+        let data = root.join("data");
+        let store = LiveParameterStateStore::open(Some(&data))?;
+        let target = LiveParameterTarget {
+            plugin_id: "org.test.synth".into(),
+            plugin_version: "1".into(),
+            schema: schema(7),
+        };
+        let writer = LiveParameterWriter::start(store, vec![target.clone(), target])?;
+        let handle = writer.handle();
+        let blocked = data.join("states/live-parameters.json.tmp");
+        fs::create_dir(&blocked)?;
+        handle.try_record(0, 7, 0.5);
+        handle.try_record(1, 7, 0.75);
+        // A second reader must not claim the active writer's pending file.
+        let reader = LiveParameterStateStore::open(Some(&data))?;
+        assert!(
+            reader
+                .restored_values("org.test.synth", &schema(7))
+                .is_empty()
+        );
+        assert!(
+            LiveParameterWriter::start(
+                reader,
+                vec![LiveParameterTarget {
+                    plugin_id: "org.test.synth".into(),
+                    plugin_version: "1".into(),
+                    schema: schema(7),
+                }]
+            )
+            .is_err()
+        );
+        assert!(handle.flush_checked().is_err());
+        fs::remove_dir(blocked)?;
+        handle.flush_checked()?;
+        use rackforge_session_api::{DEFAULT_LIVE_SESSION_ID, SessionId, SessionState};
+        crate::session_checkpoint::SessionCheckpointStore::live(&data).save(&SessionState::new(
+            SessionId::new(DEFAULT_LIVE_SESSION_ID).unwrap(),
+        ))?;
+        let backup = root.join("backup");
+        crate::persistence::project::backup(&data, &backup)?;
+        let copy = backup.join("data");
+        assert!(!copy.join("states/.gestures").exists());
+        assert_eq!(
+            LiveParameterStateStore::open(Some(&copy))?
+                .restored_values("org.test.synth", &schema(7)),
+            vec![(7, 0.75)]
+        );
+        drop(handle);
+        drop(writer);
+        assert!(
+            fs::read_dir(data.join("states/.gestures"))?
+                .next()
+                .is_none()
+        );
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     fn schema(index: u32) -> ParameterSchema {
         ParameterSchema {
@@ -533,7 +448,8 @@ mod tests {
                 plugin_version: "1.0.0".into(),
                 schema: schema(7),
             }],
-        );
+        )
+        .unwrap();
         let handle = writer.handle();
         handle.try_record(0, 7, 0.25);
         handle.try_record(0, 7, 0.9);

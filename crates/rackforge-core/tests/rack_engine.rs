@@ -19,6 +19,9 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "rack_engine/publication_load.rs"]
+mod publication_load;
+
 const FRAMES: u32 = 64;
 
 /// Holds `value` on both channels while a note is down; silent otherwise.

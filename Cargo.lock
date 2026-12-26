@@ -3945,6 +3945,7 @@ dependencies = [
  "base64",
  "libc",
  "libloading 0.8.9",
+ "memmap2",
  "midir",
  "rackforge-audio-api",
  "rackforge-control-api",

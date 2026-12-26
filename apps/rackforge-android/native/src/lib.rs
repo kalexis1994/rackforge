@@ -1334,7 +1334,7 @@ impl AndroidEngine {
                 plugin_version: plugin_version.clone(),
                 schema: plugin.parameters().clone(),
             }],
-        );
+        )?;
         let live_parameter_writer_handle = live_parameter_writer.handle();
         let parallel = Self::rebuild_parallel_units(plugin, &BTreeMap::new(), &selected_sound_id);
         let render_telemetry = RenderTelemetry::new(parallel_render::MAX_RENDER_SLOTS);

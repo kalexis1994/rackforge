@@ -1133,7 +1133,7 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
         });
     }
     let live_parameter_writer =
-        LiveParameterWriter::start(live_parameter_store, live_parameter_targets);
+        LiveParameterWriter::start(live_parameter_store, live_parameter_targets)?;
     let mut state_store = PluginStateStore::new(config.data_root.as_deref())?;
     // A first boot starts with an EMPTY library on every platform: the
     // performer builds their first Rack deliberately instead of inheriting

@@ -1,4 +1,5 @@
 mod master_effects;
+mod program_swap;
 
 use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -1151,7 +1152,7 @@ impl DesktopAudio {
             )?);
         }
         let live_parameter_writer =
-            LiveParameterWriter::start(live_parameter_store, live_parameter_targets);
+            LiveParameterWriter::start(live_parameter_store, live_parameter_targets)?;
         let live_parameter_writer_handle = live_parameter_writer.handle();
         let active_voice = active_instance_id
             .and_then(|active| voices.iter().position(|voice| voice.instance_id == active))
@@ -1207,6 +1208,7 @@ impl DesktopAudio {
         let (clock_sender, clock_receiver) = mpsc::sync_channel::<u8>(1024);
         spawn_clock_writer(clock_receiver);
         let mut processor = AudioProcessor {
+            pending_program: None,
             voices,
             active_voice,
             chain: Vec::new(),
@@ -1563,20 +1565,6 @@ impl DesktopAudio {
         receive_control_response(receiver, "preview program")
     }
 
-    pub fn install_program(
-        &self,
-        instance_id: &str,
-        prepared: PreparedProgram,
-    ) -> Result<PresetCatalog> {
-        let (reply, receiver) = mpsc::sync_channel(1);
-        self.send_command(AudioCommand::InstallProgram {
-            instance_id: instance_id.into(),
-            prepared,
-            reply,
-        })?;
-        receive_control_response(receiver, "install program")
-    }
-
     pub fn restore_program(&self, instance_id: &str, sound_id: Option<&str>) -> Result<()> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.send_command(AudioCommand::RestoreProgram {
@@ -1674,7 +1662,7 @@ impl DesktopAudio {
     /// the instrument voices do, so a knob set on an effect is where the
     /// player left it next time.
     pub fn set_play_chain(&self, effects: Vec<(VoiceSpec, bool)>) -> Result<()> {
-        self._live_parameter_writer.handle().flush();
+        self._live_parameter_writer.handle().flush_checked()?;
         let store = LiveParameterStateStore::open(Some(&self.data_root))?;
         let mut voices = Vec::with_capacity(effects.len());
         for (spec, enabled) in effects {
@@ -1704,7 +1692,7 @@ impl DesktopAudio {
     }
 
     pub fn replace_voice(&self, spec: VoiceSpec) -> Result<()> {
-        self._live_parameter_writer.handle().flush();
+        self._live_parameter_writer.handle().flush_checked()?;
         let store = LiveParameterStateStore::open(Some(&self.data_root))?;
         let target = self
             ._live_parameter_writer
@@ -1973,10 +1961,9 @@ enum AudioCommand {
         reset: bool,
         reply: SyncSender<Result<(), String>>,
     },
-    InstallProgram {
-        instance_id: String,
-        prepared: PreparedProgram,
-        reply: SyncSender<Result<PresetCatalog, String>>,
+    StageProgram {
+        pending: program_swap::Pending<AudioVoice>,
+        reply: SyncSender<Result<(), String>>,
     },
     RestoreProgram {
         instance_id: String,
@@ -2439,6 +2426,7 @@ impl MasterBalance {
 }
 
 struct AudioProcessor {
+    pending_program: Option<program_swap::Pending<AudioVoice>>,
     voices: Vec<AudioVoice>,
     active_voice: usize,
     /// The effects after the active instrument, in order.
@@ -2972,6 +2960,12 @@ impl AudioProcessor {
 
     fn apply_commands(&mut self) -> Result<()> {
         self.flush_retired_voices();
+        self.resolve_program();
+        // Keep the command order while the control thread commits. Rendering
+        // and MIDI processing continue on the current voice.
+        if self.pending_program.is_some() {
+            return Ok(());
+        }
         while let Ok(command) = self.command_receiver.try_recv() {
             match command {
                 AudioCommand::SetRack { rack, reply } => {
@@ -3136,29 +3130,9 @@ impl AudioProcessor {
                     })();
                     let _ = reply.try_send(result);
                 }
-                AudioCommand::InstallProgram {
-                    instance_id,
-                    prepared,
-                    reply,
-                } => {
-                    let result = (|| -> Result<PresetCatalog, String> {
-                        let voice = self
-                            .voices
-                            .iter_mut()
-                            .find(|voice| voice.instance_id == instance_id)
-                            .ok_or_else(|| {
-                                format!("unknown audio plugin instance {instance_id}")
-                            })?;
-                        voice
-                            .mirror_control(|instance| instance.install_program(&prepared))
-                            .map_err(|error| error.to_string())?;
-                        voice
-                            .instance
-                            .0
-                            .preset_catalog()
-                            .map_err(|error| error.to_string())
-                    })();
-                    let _ = reply.try_send(result);
+                AudioCommand::StageProgram { pending, reply } => {
+                    self.stage_program(pending, reply);
+                    break;
                 }
                 AudioCommand::RestoreProgram {
                     instance_id,

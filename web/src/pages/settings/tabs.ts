@@ -3,6 +3,7 @@ export const SETTINGS_TABS = [
   ["midi", "MIDI"],
   ["input", "Input"],
   ["screen", "Screen"],
+  ["recovery", "Recovery"],
   // Network is the local HTTP server, and the PIN guards exactly that: it is
   // one subject, so it is one section. Security used to sit beside it, which
   // asked the player to know that the passcode belonged to the server.
@@ -22,10 +23,13 @@ export type SettingsTab = (typeof SETTINGS_TABS)[number][0];
  * Windows, the Linux desktop and the Raspberry Pi all publish a server, and
  * all keep it.
  */
-export function settingsTabsFor(serverless: boolean): ReadonlyArray<readonly [SettingsTab, string]> {
-  return serverless ? SETTINGS_TABS.filter(([id]) => id !== "network") : SETTINGS_TABS;
+export function settingsTabsFor(serverless: boolean, recovery = false): ReadonlyArray<readonly [SettingsTab, string]> {
+  return SETTINGS_TABS.filter(([id]) => {
+    if (id === "recovery") return !serverless && recovery;
+    return id !== "network" || !serverless;
+  });
 }
 
-export function isSettingsTab(value: string | null, serverless: boolean): value is SettingsTab {
-  return settingsTabsFor(serverless).some(([id]) => id === value);
+export function isSettingsTab(value: string | null, serverless: boolean, recovery = false): value is SettingsTab {
+  return settingsTabsFor(serverless, recovery).some(([id]) => id === value);
 }

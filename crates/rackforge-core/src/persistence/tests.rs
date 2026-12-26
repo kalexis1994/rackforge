@@ -13,9 +13,9 @@ use std::{
 };
 
 const ORGAN: &str = "org.rackforge.organ";
-struct Fixture(PathBuf);
+pub(super) struct Fixture(PathBuf);
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let dir = std::env::temp_dir().join(format!(
             "rf-recovery-{}-{}",
             std::process::id(),
@@ -27,7 +27,7 @@ impl Fixture {
         fs::create_dir(&dir).unwrap();
         Self(dir)
     }
-    fn data(&self) -> PathBuf {
+    pub(super) fn data(&self) -> PathBuf {
         self.0.join("data")
     }
     fn session(&self) -> SessionState {
@@ -35,7 +35,7 @@ impl Fixture {
         state.active_mode = SurfaceMode::Play;
         state
     }
-    fn project(&self) -> Result<()> {
+    pub(super) fn project(&self) -> Result<()> {
         let data = self.data();
         let mut states = PluginStateStore::new(Some(&data))?;
         let reference = states.put(
@@ -261,6 +261,47 @@ fn asynchronous_audio_reply_is_bound_to_the_instrument_at_request_time() -> Resu
     assert_eq!(
         InstrumentState::read(&dir, ORGAN, "1.0", Some("slow"))?,
         Some(vec![1, 2, 3])
+    );
+    Ok(())
+}
+
+#[test]
+fn queued_instrument_is_included_but_a_later_edit_rejects_the_snapshot() -> Result<()> {
+    let f = Fixture::new();
+    f.project()?;
+    let history = project::recovery::History::open(&f.data())?;
+    let writer = SessionWriter::start(SessionCheckpointStore::live(&f.data()))?;
+    let dir = f.data().join("states/live");
+    let save = |value| {
+        writer.save_instrument(InstrumentState::new(
+            &dir,
+            ORGAN,
+            "1.0",
+            Some("custom.user.warm"),
+            vec![value],
+        ))
+    };
+    save(1)?;
+    let stable = writer.stability_check();
+    let files = history.stability_check()?;
+    writer.flush()?;
+    let id = history
+        .save(false, || {
+            files()?;
+            stable()
+        })?
+        .unwrap();
+    let stable = writer.stability_check();
+    save(2)?;
+    writer.flush()?;
+    assert!(history.save(false, stable).is_err());
+    assert_eq!(history.status()?.entries.len(), 1);
+    drop(writer);
+    history.queue(&id)?;
+    history.activate()?;
+    assert_eq!(
+        InstrumentState::read(&dir, ORGAN, "1.0", Some("custom.user.warm"))?,
+        Some(vec![1])
     );
     Ok(())
 }

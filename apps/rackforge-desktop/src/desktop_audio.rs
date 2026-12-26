@@ -1058,6 +1058,9 @@ pub struct DesktopAudio {
 }
 
 impl DesktopAudio {
+    pub(crate) fn parameter_writer(&self) -> LiveParameterWriterHandle {
+        self._live_parameter_writer.handle()
+    }
     pub fn start(
         specs: Vec<VoiceSpec>,
         preferences: &AudioPreferences,

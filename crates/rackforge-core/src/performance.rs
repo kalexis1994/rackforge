@@ -384,6 +384,8 @@ impl PerformanceRepository {
         let Some(root) = &self.root else {
             return Ok(());
         };
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(root);
         match edit {
             PerformanceEdit::PutRack { rack } => {
                 write_document(&root.join("racks"), rack.id.as_str(), rack)

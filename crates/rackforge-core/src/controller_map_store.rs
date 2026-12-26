@@ -94,6 +94,8 @@ impl ControllerMapStore {
         let temporary = path.with_extension(format!("json.new-{}", std::process::id()));
         fs::write(&temporary, serde_json::to_vec_pretty(&settings)?)
             .with_context(|| format!("writing {}", temporary.display()))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&path);
         fs::rename(&temporary, path).with_context(|| {
             let _ = fs::remove_file(&temporary);
             format!("replacing {}", path.display())
@@ -238,6 +240,8 @@ impl ControllerMapStore {
             return Ok(());
         };
         let path = directory.join(file_name(controller_id)?);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&path);
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -338,6 +342,8 @@ fn write_map(path: &Path, map: &ControllerMap) -> Result<()> {
     let temporary = path.with_extension(format!("json.new-{}", std::process::id()));
     let bytes = serde_json::to_vec_pretty(map)?;
     fs::write(&temporary, bytes).with_context(|| format!("writing {}", temporary.display()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let _write = crate::persistence::changes::writing(&path);
     fs::rename(&temporary, path).with_context(|| {
         let _ = fs::remove_file(&temporary);
         format!("replacing {}", path.display())
@@ -356,6 +362,19 @@ fn stored_map(path: &Path) -> Stored {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Stored::Missing,
         _ => read_map(path).map_or(Stored::Unreadable, Stored::Map),
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn validate_project_file(path: &Path, relative: &str) -> Result<()> {
+    if relative == CONTROLLER_SETTINGS_FILE {
+        let settings: ControllerSettings = serde_json::from_slice(&fs::read(path)?)?;
+        if settings.schema_version != CONTROLLER_SETTINGS_SCHEMA_VERSION {
+            bail!("unsupported controller settings version")
+        }
+    } else {
+        read_map(path)?;
+    }
+    Ok(())
 }
 
 fn read_map(path: &Path) -> Result<ControllerMap> {

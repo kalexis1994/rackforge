@@ -234,12 +234,13 @@ mod writer {
             target: LiveParameterTarget,
             reply: SyncSender<usize>,
         },
-        Flush(SyncSender<()>),
+        Flush(SyncSender<anyhow::Result<()>>),
         Shutdown,
     }
 
     #[derive(Clone)]
     pub struct LiveParameterWriterHandle {
+        generation: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         sender: SyncSender<Message>,
     }
 
@@ -247,6 +248,8 @@ mod writer {
         /// Real-time-safe best effort: the audio path never allocates, locks,
         /// blocks, or touches the filesystem.
         pub fn try_record(&self, target: usize, parameter_index: u32, value: f64) {
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
             if let Err(TrySendError::Disconnected(_)) = self.sender.try_send(Message::Record {
                 target,
                 parameter_index,
@@ -257,14 +260,27 @@ mod writer {
         }
 
         pub fn clear(&self, target: usize) {
+            self.generation
+                .fetch_add(1, std::sync::atomic::Ordering::Release);
             let _ = self.sender.try_send(Message::Clear { target });
         }
 
         pub fn flush(&self) {
-            let (sender, receiver) = mpsc::sync_channel(0);
-            if self.sender.send(Message::Flush(sender)).is_ok() {
-                let _ = receiver.recv();
+            if let Err(e) = self.flush_checked() {
+                eprintln!("LIVE_PARAMETER_FLUSH_FAILED {e:#}");
             }
+        }
+
+        pub fn generation(&self) -> usize {
+            self.generation.load(std::sync::atomic::Ordering::Acquire)
+        }
+
+        pub fn flush_checked(&self) -> anyhow::Result<()> {
+            let (sender, receiver) = mpsc::sync_channel(1);
+            self.sender
+                .send(Message::Flush(sender))
+                .map_err(|_| anyhow::anyhow!("parameter writer stopped"))?;
+            receiver.recv_timeout(Duration::from_secs(5))?
         }
 
         pub fn register(&self, target: LiveParameterTarget) -> Option<usize> {
@@ -283,6 +299,7 @@ mod writer {
         pub fn start(store: LiveParameterStateStore, targets: Vec<LiveParameterTarget>) -> Self {
             let (sender, receiver) = mpsc::sync_channel(QUEUE_CAPACITY);
             let handle = LiveParameterWriterHandle {
+                generation: Default::default(),
                 sender: sender.clone(),
             };
             let join = thread::Builder::new()
@@ -336,10 +353,12 @@ mod writer {
                                 let _ = reply.send(index);
                             }
                             Ok(Message::Flush(reply)) => {
-                                flush(&mut store);
-                                last_change = None;
-                                first_change = None;
-                                let _ = reply.send(());
+                                let result=store.flush();
+                                if result.is_ok(){
+                                    last_change = None;
+                                    first_change = None;
+                                }
+                                let _ = reply.send(result);
                             }
                             Ok(Message::Shutdown) | Err(mpsc::RecvTimeoutError::Disconnected) => {
                                 flush(&mut store);

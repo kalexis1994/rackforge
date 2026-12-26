@@ -257,6 +257,10 @@ pub enum DesktopControlCall {
     TestAudio {
         response: Sender<Result<(), String>>,
     },
+    Recovery {
+        command: crate::recovery::Command,
+        response: Sender<Result<Value, String>>,
+    },
     ApplyWebSettings {
         preferences: WebServerPreferences,
         response: Sender<Result<Value, String>>,
@@ -917,6 +921,10 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
                     .layer(axum::Extension(small_cache)),
             )
             .route("/api/v1/config", get(local_config).put(apply_web_settings))
+            .route(
+                "/api/v1/project-recovery",
+                get(recovery_status).post(recovery_action),
+            )
             .route("/api/v1/resources/mounts", get(resource_mounts))
             .route(
                 "/api/v1/resources/mounts/{mount_id}/root",
@@ -1015,8 +1023,22 @@ fn config_response(state: &WebState, configurable: bool) -> Json<Value> {
         "enabled": preferences.enabled,
         "access": if preferences.enabled { "lan" } else { "local" },
         "port": preferences.port,
-        "configurable": configurable
+        "configurable": configurable,
+        "project_recovery": configurable
     }))
+}
+
+async fn recovery_status(state: State<WebState>) -> Response {
+    recovery_action(state, Json(crate::recovery::Command::Status)).await
+}
+async fn recovery_action(
+    State(state): State<WebState>,
+    Json(command): Json<crate::recovery::Command>,
+) -> Response {
+    desktop_settings_response(&state, |response| DesktopControlCall::Recovery {
+        command,
+        response,
+    })
 }
 
 async fn apply_web_settings(

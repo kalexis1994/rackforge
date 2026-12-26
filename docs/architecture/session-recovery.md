@@ -36,6 +36,20 @@ Desktop requests an audio snapshot after the edit delay and before leaving a dir
 
 During a crash, edits still waiting for the debounce, an audio response or publication can be lost. Session metadata and instrument images have separate commit points. Save operations that require immediate confirmation, such as explicit program and library edits, keep their existing synchronous contracts. A rejected audio enqueue does not commit the newly selected program. An audio command accepted and later rejected by the engine still requires the generation protocol from R2.
 
+## Desktop project history
+
+Open **Settings → Recovery** on the local Desktop host. Choose **Back up now**, **Verify**, or **Restore…**. Confirm the selected time and restart Desktop. **Cancel restore** is available until the next start. When normal startup fails, the native error screen also offers the local history, provided the directory can be locked and no installation is already in progress. The web server on the LAN, browser demo and Android host do not advertise or serve this operation.
+
+Automatic snapshots run every 15 minutes while Desktop is open. The other choices are 5, 30 or 60 minutes and Off. An unchanged inventory is skipped. The service rotates only its own marked and verified automatic copies after a new one succeeds. It keeps three of those copies and retains manual and pre-restore copies indefinitely. Budget disk space for full copies including plugin resources. A restore needs space for another staged copy. History lives on the same volume, normally in `.data.recovery` next to `data`. Keep a separate off-device copy for disk failure.
+
+[The Desktop coordinator](../../apps/rackforge-desktop/src/recovery.rs) waits for stable program selection, drains queued instrument and session writes and asks the parameter worker to flush with error reporting. The frame loop polls completion. Verification and copying run in a worker. A failed operation is reported in Settings. When the schedule is enabled a failed capture is retried after a minute.
+
+[Write tracking](../../crates/rackforge-core/src/persistence/changes.rs) covers overlapping edits including show import and program artifacts. A change during capture invalidates the candidate even if the same bytes are subsequently written back. Session and parameter generations cover changes waiting in their queues. The snapshot also requires matching inventories and a valid reference graph, including controller maps and settings. The completed directory is published with one rename.
+
+[The restore journal](../../crates/rackforge-core/src/persistence/project/recovery/activation.rs) binds the selection to its file digests. On startup Desktop acquires the project lease and verifies the staged copy before recording the install decision. Each managed root is moved to the safety directory and its replacement is moved into place. Unmanaged siblings stay in place. An interruption resumes the same decision before loading instruments or starting the server. Desktop refuses a mixed inventory. A valid previous project is listed as a pre-restore copy. Damaged originals are retained without a backup manifest for manual inspection.
+
+The transaction boundary is a complete published snapshot or a Desktop restore. Individual live edits remain incremental. A crash before the next successful snapshot can lose changes since that snapshot. External tools must not write while Desktop is restoring. The Desktop lease only coordinates participating processes. If an installation cannot finish, preserve both the data and history directories before troubleshooting. Do not discard the journal.
+
 ## Offline project recovery
 
 Close all writers before taking a snapshot. Use the native core tool and point it at the **data directory** containing `sessions`, not the installation directory. Choose two new sibling directories with existing parents. For example, from a checkout with the host prerequisites installed, run the following commands.
@@ -46,7 +60,7 @@ cargo run --locked -p rackforge-core -- project verify ./concert-backup
 cargo run --locked -p rackforge-core -- project restore ./concert-backup ./recovered-data
 ```
 
-[Project snapshots](../../crates/rackforge-core/src/persistence/project.rs) are explicit. The backup contains `rackforge-project.json` and a `data` directory. The inventory covers committed session files and backups, performance documents, state blobs and presets, live images, private plugin files including custom programs and artifacts, controller maps and controller settings. Private storage may include large or sensitive resources. Installed binaries, external libraries, drivers and device configuration outside these directories must be supplied separately. The manifest detects accidental changes and does not authenticate the source. Only restore trusted backups.
+[Project snapshots](../../crates/rackforge-core/src/persistence/project.rs) can also be managed offline. The backup contains `rackforge-project.json` and a `data` directory. The inventory covers committed session files and backups, performance documents, state blobs and presets, live images, private plugin files including custom programs and artifacts, controller maps and controller settings. Private storage may include large or sensitive resources. Installed binaries, external libraries, drivers and device configuration outside these directories must be supplied separately. The manifest detects accidental changes and does not authenticate the source. Only restore trusted backups.
 
 The tool inventories source files again after copying, checks the staged contents and publishes by renaming a sibling directory. It refuses existing destinations, nested destinations, symbolic links and Windows reparse points. Normal temporary files are excluded. A backup is never merged into a running installation. Restore into a new data root, then qualify that copy with the required plugins before switching to it.
 
@@ -62,4 +76,4 @@ Run `cargo test --locked -p rackforge-core session_checkpoint` and the [isolated
 
 - Measure background publication latency and audio capture deadlines under Live activity. A separate audio generation protocol is needed for changes accepted after a control timeout.
 - Exercise forced termination at each publication boundary, disk exhaustion, abrupt power loss, browser persistence across tab reloads and native filesystems on each release target.
-- Verify migration and rollback with real user libraries. A checkpoint does not commit external plugin resources and performance documents in a single transaction.
+- Verify migration and rollback with real user libraries. A session checkpoint alone cannot replace a verified project backup.

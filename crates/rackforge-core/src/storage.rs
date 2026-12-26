@@ -45,6 +45,8 @@ impl PluginStorage {
     }
 
     pub fn write_atomic(&self, plugin_id: &str, relative: &Path, bytes: &[u8]) -> Result<PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         let plugin = self.ensure_plugin(plugin_id)?;
         let destination = prepare_file_path(&plugin.root, relative)?;
         reject_symlink(&destination)?;
@@ -93,6 +95,8 @@ impl PluginStorage {
         relative: &Path,
         source: &Path,
     ) -> Result<PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         let metadata = fs::symlink_metadata(source)
             .with_context(|| format!("inspecting resource source {}", source.display()))?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -143,6 +147,8 @@ impl PluginStorage {
     /// Removes one installed file. A file that is already absent is success:
     /// nothing installed at this path is exactly what the caller asked for.
     pub fn remove_file(&self, plugin_id: &str, relative: &Path) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         let plugin = self.ensure_plugin(plugin_id)?;
         let destination = prepare_file_path(&plugin.root, relative)?;
         reject_symlink(&destination)?;
@@ -179,6 +185,8 @@ impl PluginStorage {
     /// committed last, so readers never observe a new document before its
     /// derived files are available.
     pub fn save_prepared_program(&self, prepared: &PreparedProgram) -> Result<PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         prepared.validate().context("validating prepared program")?;
         for artifact in &prepared.artifacts {
             self.write_atomic(

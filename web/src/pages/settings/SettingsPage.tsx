@@ -12,6 +12,7 @@ import {
   isNativeHost,
 } from "../../host";
 import { ChangePinCard } from "../../pages/settings/ChangePinCard";
+import { RecoveryCard } from "./RecoveryCard";
 import { ScreenGlassCard } from "../../pages/settings/ScreenGlassCard";
 import { TypingKeyboardCard } from "../../pages/settings/TypingKeyboardCard";
 import { ControllerTakeoverCard } from "../../pages/settings/ControllerTakeoverCard";
@@ -54,13 +55,13 @@ export function SettingsPage({
   // tab-hopping out of the back button.
   const [searchParams, setSearchParams] = useSearchParams();
   const serverless = IS_BROWSER_HOST || isNativeHost();
-  const tabs = settingsTabsFor(serverless);
+  const tabs = settingsTabsFor(serverless, config?.project_recovery);
   // `security` was its own section until the PIN moved in beside the server it
   // protects. A link someone kept still lands where the passcode now lives.
   const requestedTab = searchParams.get("tab") === "security"
     ? "network"
     : searchParams.get("tab");
-  const settingsTab: SettingsTab = isSettingsTab(requestedTab, serverless)
+  const settingsTab: SettingsTab = isSettingsTab(requestedTab, serverless, config?.project_recovery)
     ? requestedTab
     : "audio";
   const setSettingsTab = (tab: SettingsTab) => {
@@ -427,6 +428,7 @@ export function SettingsPage({
         {settingsTab === "input" && hostKeepsControllerMaps() ? <ControllerTakeoverCard /> : null}
         {settingsTab === "input" ? <TypingKeyboardCard /> : null}
         {settingsTab === "screen" ? <ScreenGlassCard /> : null}
+        {settingsTab === "recovery" ? <RecoveryCard /> : null}
         {/* Audio and MIDI are two sections of one card because the host keeps
             one audio document, but each tab's Apply commits its own half of it
             and leaves the other half where the player left it. */}

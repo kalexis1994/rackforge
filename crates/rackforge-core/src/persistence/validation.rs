@@ -64,6 +64,11 @@ pub(super) fn validate(root: &Path, files: &BTreeMap<String, String>) -> Result<
             PluginStateStore::inspect(root, &preset.state)?;
         } else if key.starts_with("states/live/") && key.ends_with(".rfresume") {
             InstrumentState::decode(&path)?;
+        } else if key == "controller-settings.json"
+            || (key.starts_with("controller-maps/") && key.ends_with(".json"))
+        {
+            crate::controller_map_store::validate_project_file(&path, key)
+                .with_context(|| format!("invalid {key}"))?;
         } else if key == "states/live-parameters.json" {
             LiveParameterStateStore::validate_file(&path)?;
         }

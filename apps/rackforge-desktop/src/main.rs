@@ -27,6 +27,7 @@ mod small_symbols;
 mod startup;
 #[cfg(desktop_host)]
 use rackforge_ump as ump_input;
+mod recovery;
 mod web;
 
 use anyhow::{Context, Result, bail};
@@ -146,7 +147,7 @@ enum AppMode {
         install_archives: Vec<PathBuf>,
     },
     Desktop(Box<DesktopApp>),
-    Error(String),
+    Error(String, Option<Box<recovery::StartupRecovery>>),
 }
 
 struct RackForgeApp {
@@ -556,6 +557,7 @@ struct DesktopApp {
     password_visible_until: Option<Instant>,
     session: Arc<RwLock<SessionState>>,
     session_checkpoint: SessionWriter,
+    recovery: recovery::Recovery,
     button_down: [Option<Instant>; 4],
     keyboard_down: [Option<Instant>; 4],
     #[cfg(desktop_host)]
@@ -700,6 +702,7 @@ impl DesktopApp {
         options: &Options,
         web_servers: web::DesktopWebServers,
         web_control: Receiver<web::DesktopControlCall>,
+        recovery: recovery::Recovery,
     ) -> Result<Self> {
         let (mut plugins, mut warnings) = load_desktop_plugins(options)?;
         let session_checkpoint = SessionCheckpointStore::live(&options.data_root);
@@ -1007,6 +1010,7 @@ impl DesktopApp {
             password_visible_until: None,
             session,
             session_checkpoint: SessionWriter::start(session_checkpoint)?,
+            recovery,
             button_down: [None; 4],
             keyboard_down: [None; 4],
             #[cfg(desktop_host)]
@@ -3133,6 +3137,10 @@ impl DesktopApp {
                         "This host does not publish an audio test control.".into()
                     ));
                 }
+                web::DesktopControlCall::Recovery { command, response } => {
+                    let _ =
+                        response.send(self.recovery.request(command).map_err(|e| e.to_string()));
+                }
                 web::DesktopControlCall::ApplyWebSettings {
                     preferences,
                     response,
@@ -3146,6 +3154,7 @@ impl DesktopApp {
                                 "access": if self.web_preferences.enabled { "lan" } else { "local" },
                                 "port": self.web_preferences.port,
                                 "configurable": true,
+                                "project_recovery":true,
                                 "message": message,
                             })
                         })
@@ -3204,6 +3213,7 @@ impl DesktopApp {
                         response,
                     );
                     if let Err(error) = self.session_checkpoint.save_instrument(state) {
+                        self.live_state_dirty = Some(Instant::now());
                         self.status = format!("Could not schedule instrument save: {error:#}");
                     }
                 }
@@ -5071,6 +5081,8 @@ impl DesktopApp {
                             library.racks.iter().find(|rack| &rack.id == id).cloned()
                         })
                     };
+                let _change =
+                    rackforge_core::persistence::changes::writing(&self.options.data_root);
                 let rack_before = active_rack(self.performance_repository.library(), &live);
                 match self
                     .performance_repository
@@ -5952,6 +5964,7 @@ impl DesktopApp {
     /// document through the library's own edit machinery, reconciling the
     /// LIVE state once at the end the way a single edit would.
     fn import_live_show(&mut self, file: &rackforge_control_api::RfLiveFile) -> ControlResponse {
+        let _change = rackforge_core::persistence::changes::writing(&self.options.data_root);
         let error_response =
             |code: ControlErrorCode, message: String, revision: Revision| ControlResponse::Error {
                 code,
@@ -7144,6 +7157,7 @@ impl DesktopApp {
         draft_id: u64,
         command: Option<CommandRef>,
     ) -> Result<Vec<EventEnvelope>, String> {
+        let _change = rackforge_core::persistence::changes::writing(&self.options.data_root);
         let (draft, lease_id, previous_sound_id) = self.active_program_draft(draft_id)?;
         let document: ProgramDocument = serde_json::from_str(&draft.document_json)
             .map_err(|error| format!("Stored program draft is invalid: {error}"))?;
@@ -8942,6 +8956,7 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
 }
 
 fn create_desktop(options: Options) -> Result<DesktopApp> {
+    let recovery = recovery::Recovery::open(&options.data_root)?;
     let startup = rackforge_core::startup::StartupTimeline::new("desktop");
     if !options.install_archives.is_empty() {
         let store_root = options
@@ -8989,6 +9004,7 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         &options,
         web_servers,
         web_control,
+        recovery,
     )?;
     #[cfg(desktop_host)]
     if app.audio.is_some() {
@@ -9132,7 +9148,16 @@ fn install_bundled_official_plugins(options: &Options) -> Result<()> {
 impl RackForgeApp {
     fn initial_mode(startup: Startup) -> Result<AppMode> {
         let mode = match startup {
-            Startup::Ready(options) => AppMode::Desktop(Box::new(create_desktop(options)?)),
+            Startup::Ready(options) => {
+                let root = options.data_root.clone();
+                match create_desktop(options) {
+                    Ok(app) => AppMode::Desktop(Box::new(app)),
+                    Err(error) => AppMode::Error(
+                        format!("{error:#}"),
+                        recovery::StartupRecovery::available(&root),
+                    ),
+                }
+            }
             Startup::FirstStart {
                 web_preferences,
                 default_root,
@@ -9250,6 +9275,7 @@ impl eframe::App for RackForgeApp {
                 #[cfg(desktop_host)]
                 app.poll_controller();
                 app.poll_web_control();
+                app.poll_recovery();
                 app.web_servers.refresh_gallery_stage(|| app.small_stage());
                 #[cfg(desktop_host)]
                 app.publish_forwarded_midi_route();
@@ -9282,7 +9308,7 @@ impl eframe::App for RackForgeApp {
                 });
                 None
             }
-            AppMode::Error(message) => {
+            AppMode::Error(message, recovery) => {
                 #[cfg(desktop_host)]
                 {
                     let _ = self.webview.hide();
@@ -9297,6 +9323,9 @@ impl eframe::App for RackForgeApp {
                         ui.add_space(16.0);
                         ui.label(message.as_str());
                         ui.add_space(16.0);
+                        if let Some(recovery) = recovery {
+                            recovery.render(ui);
+                        }
                         if ui.button("Close").clicked() {
                             context.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
@@ -9309,7 +9338,7 @@ impl eframe::App for RackForgeApp {
         if let Some(result) = transition {
             self.mode = match result {
                 Ok(app) => AppMode::Desktop(Box::new(app)),
-                Err(error) => AppMode::Error(format!("{error:#}")),
+                Err(error) => AppMode::Error(format!("{error:#}"), None),
             };
             context.request_repaint();
         }

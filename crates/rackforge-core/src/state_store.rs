@@ -200,7 +200,7 @@ impl PluginStateStore {
             let destination = preset_directory(root, &preset.plugin_id)?.join(format!("{id}.json"));
             let mut bytes = serde_json::to_vec_pretty(&preset)?;
             bytes.push(b'\n');
-            write_replace_atomic(&destination, &bytes)?;
+            write_preset_atomic(&destination, &bytes)?;
         } else {
             self.memory_presets
                 .insert((preset.plugin_id.clone(), id), preset.clone());
@@ -233,7 +233,7 @@ impl PluginStateStore {
             let destination = preset_directory(root, plugin_id)?.join(format!("{preset_id}.json"));
             let mut bytes = serde_json::to_vec_pretty(&preset)?;
             bytes.push(b'\n');
-            write_replace_atomic(&destination, &bytes)?;
+            write_preset_atomic(&destination, &bytes)?;
         } else {
             self.memory_presets
                 .insert((plugin_id.into(), preset_id.into()), preset.clone());
@@ -255,6 +255,8 @@ impl PluginStateStore {
                     path.display()
                 );
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let _write = crate::persistence::changes::writing(&path);
             fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
             sync_parent(&path)?;
         } else {
@@ -398,7 +400,7 @@ impl PluginStateStore {
                 preset_directory(root, &preset.plugin_id)?.join(format!("{}.json", preset.id));
             let mut bytes = serde_json::to_vec_pretty(preset)?;
             bytes.push(b'\n');
-            write_replace_atomic(&destination, &bytes)?;
+            write_preset_atomic(&destination, &bytes)?;
         } else {
             self.memory_presets.insert(
                 (preset.plugin_id.clone(), preset.id.clone()),
@@ -605,6 +607,8 @@ fn read_regular_file(path: &Path, maximum: usize) -> Result<Vec<u8>> {
 }
 
 fn write_new_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _write = crate::persistence::changes::writing(destination);
     let temporary = temporary_path(destination);
     let mut file = secure_open(&temporary)?;
     file.write_all(bytes)?;
@@ -613,6 +617,12 @@ fn write_new_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
     fs::rename(&temporary, destination)
         .with_context(|| format!("publishing {}", destination.display()))?;
     sync_parent(destination)
+}
+
+fn write_preset_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _write = crate::persistence::changes::writing(destination);
+    write_replace_atomic(destination, bytes)
 }
 
 pub(crate) fn write_replace_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
@@ -655,14 +665,14 @@ fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn sync_parent(path: &Path) -> Result<()> {
+pub(crate) fn sync_parent(path: &Path) -> Result<()> {
     File::open(path.parent().context("state file has no parent")?)?
         .sync_all()
         .context("syncing state directory")
 }
 
 #[cfg(not(unix))]
-fn sync_parent(_path: &Path) -> Result<()> {
+pub(crate) fn sync_parent(_path: &Path) -> Result<()> {
     Ok(())
 }
 

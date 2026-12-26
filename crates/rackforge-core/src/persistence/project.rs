@@ -1,4 +1,5 @@
 //! Offline, verified data-root snapshots. The original project is never modified.
+pub mod recovery;
 use super::validation;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -66,6 +67,13 @@ fn check_entry(path: &Path) -> Result<fs::Metadata> {
 
 fn staging_file(relative: &str, name: &str) -> bool {
     if relative.starts_with("sessions/") && (name.ends_with(".tmp") || name.ends_with(".lock")) {
+        return true;
+    }
+    if relative.starts_with("controller-maps/")
+        && name
+            .rsplit_once(".json.new-")
+            .is_some_and(|(_, pid)| pid.parse::<u32>().is_ok())
+    {
         return true;
     }
     if relative == "states/live-parameters.json.tmp" {
@@ -144,6 +152,10 @@ pub fn verify(backup: &Path) -> Result<()> {
 }
 
 pub fn backup(source: &Path, destination: &Path) -> Result<()> {
+    capture(source, destination, || Ok(()))
+}
+
+fn capture(source: &Path, destination: &Path, check: impl FnOnce() -> Result<()>) -> Result<()> {
     let files = inventory(source)?;
     validation::validate(source, &files)?;
     stage(source, destination, |work| {
@@ -154,7 +166,8 @@ pub fn backup(source: &Path, destination: &Path) -> Result<()> {
         let mut manifest = File::create_new(work.join(MANIFEST))?;
         serde_json::to_writer_pretty(&mut manifest, &Manifest { schema: 1, files })?;
         manifest.sync_all()?;
-        verify(work)
+        verify(work)?;
+        check()
     })
 }
 
@@ -182,6 +195,18 @@ fn copy_files(source: &Path, destination: &Path, files: &Files) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
+fn sync_tree(path: &Path) -> Result<()> {
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            sync_tree(&entry.path())?
+        }
+    }
+    File::open(path)?.sync_all()?;
+    Ok(())
+}
+
 fn stage(source: &Path, target: &Path, action: impl FnOnce(&Path) -> Result<()>) -> Result<()> {
     let absolute = std::path::absolute(target)?;
     let parent = absolute
@@ -203,9 +228,11 @@ fn stage(source: &Path, target: &Path, action: impl FnOnce(&Path) -> Result<()>)
     ));
     fs::create_dir(&work)?;
     let result = action(&work).and_then(|()| {
+        #[cfg(unix)]
+        sync_tree(&work)?;
         ensure!(!destination.try_exists()?, "destination exists");
         fs::rename(&work, &destination)?;
-        Ok(())
+        crate::state_store::sync_parent(&destination)
     });
     if result.is_err() {
         let _ = fs::remove_dir_all(&work);

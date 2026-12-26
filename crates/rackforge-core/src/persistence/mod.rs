@@ -11,6 +11,7 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+pub mod changes;
 pub mod instrument;
 pub mod project;
 mod validation;
@@ -18,6 +19,7 @@ use instrument::InstrumentState;
 
 #[derive(Default)]
 struct Pending {
+    generation: u64,
     revision: Revision,
     session: Option<PendingCheckpoint>,
     instruments: BTreeMap<String, InstrumentState>,
@@ -88,6 +90,18 @@ impl SessionWriter {
         })
     }
 
+    pub fn stability_check(&self) -> impl FnOnce() -> Result<()> + Send + 'static + use<> {
+        let queue = self.pending.clone();
+        let generation = queue.lock().unwrap().generation;
+        move || {
+            anyhow::ensure!(
+                queue.lock().unwrap().generation == generation,
+                "session changed during backup"
+            );
+            Ok(())
+        }
+    }
+
     fn notify(&self) -> Result<()> {
         // A queued wake or barrier will also collect the latest values.
         match self.wake.try_send(Request::Publish) {
@@ -108,17 +122,18 @@ impl SessionWriter {
                 );
             }
             pending.revision = snapshot.revision;
+            pending.generation += 1;
             pending.session = Some(snapshot);
         }
         self.notify()
     }
 
     pub fn save_instrument(&self, state: InstrumentState) -> Result<()> {
-        self.pending
-            .lock()
-            .unwrap()
-            .instruments
-            .insert(state.plugin_id().into(), state);
+        {
+            let mut pending = self.pending.lock().unwrap();
+            pending.generation += 1;
+            pending.instruments.insert(state.plugin_id().into(), state);
+        }
         self.notify()
     }
 

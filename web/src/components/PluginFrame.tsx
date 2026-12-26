@@ -557,12 +557,22 @@ export function PluginFrame({
 
     let cancelled = false;
     let timer = 0;
+    let lastPanel: string | undefined;
     const synchronize = async () => {
       if (cancelled) return;
       if (document.visibilityState !== "hidden") {
         try {
           const result = await requestPluginParameters(instance.instance_id);
           if (cancelled) return;
+          if (result.instance_id === instance.instance_id && result.panel_base64 &&
+              result.panel_base64 !== lastPanel) {
+            lastPanel = result.panel_base64;
+            postToPlugin(frameRef.current, {
+              protocol: "rackforge.plugin.web@1",
+              kind: "panel_frame",
+              data: lastPanel,
+            });
+          }
           for (const parameter of result.values) {
             if (parameterValues.get(parameter.index) === parameter.value) continue;
             parameterValues.set(parameter.index, parameter.value);

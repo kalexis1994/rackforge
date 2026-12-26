@@ -275,6 +275,21 @@ pub struct PluginApiV1 {
     pub process: ProcessFnV1,
 }
 
+/// Optional opt-in for per-instance file replacement. Validate the candidate
+/// before the host persists it. ID and path are borrowed UTF-8 byte slices,
+/// valid only for this call on the control thread. Return STATUS_OK to accept.
+pub const VALIDATE_RESOURCE_SYMBOL_V1: &[u8] = b"rackforge_plugin_validate_resource_v1\0";
+pub type ValidateResourceFnV1 = unsafe extern "C" fn(*const u8, usize, *const u8, usize) -> i32;
+
+/// Optional native panel output. Connect once after create and before activate.
+/// The host context stays valid through destroy. The plugin must join producers
+/// before destroy returns. Call only from a non-audio thread. A null data pointer
+/// queries demand. Otherwise submit one complete plugin-defined binary frame.
+pub const PANEL_CONNECT_SYMBOL_V1: &[u8] = b"rackforge_plugin_connect_panel_v1\0";
+pub const MAX_PANEL_BYTES: usize = 128 * 1024;
+pub type PublishPanelFnV1 = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> bool;
+pub type ConnectPanelFnV1 = unsafe extern "C" fn(*mut c_void, *mut c_void, PublishPanelFnV1);
+
 pub type PluginEntryFnV1 = unsafe extern "C" fn() -> *const PluginApiV1;
 
 pub type ProgramExchangeJsonFnV1 = unsafe extern "C" fn(

@@ -5622,16 +5622,12 @@ impl DesktopApp {
                     .map_err(|error| error.to_string())
             });
         #[cfg(not(desktop_host))]
-        let result: std::result::Result<
-            (
-                rackforge_plugin_api::ParameterSchema,
-                Vec<rackforge_control_api::PluginParameterValue>,
-            ),
-            String,
-        > = Err("Desktop audio is unavailable".into());
+        let result: std::result::Result<rackforge_core::panel::ParameterSnapshot, String> =
+            Err("Desktop audio is unavailable".into());
 
         match result {
-            Ok((schema, values)) => ControlResponse::PluginParameters {
+            Ok((schema, values, panel)) => ControlResponse::PluginParameters {
+                panel_base64: panel.and_then(|reader| reader.read()),
                 instance_id: instance_id.clone(),
                 schema: Box::new(schema),
                 values,

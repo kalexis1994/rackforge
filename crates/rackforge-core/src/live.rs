@@ -2621,7 +2621,7 @@ fn audio_loop(context: AudioLoopContext<'_>) -> Result<()> {
                                         .map_err(|error| error.to_string())
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
-                            Ok((schema, values))
+                            Ok((schema, values, voice.instance.panel_reader()))
                         });
                     let _ = reply.send(result);
                 }

@@ -1739,6 +1739,7 @@ impl AndroidEngine {
                 PluginParameterControlCommand::Read { instance_id } => {
                     let (schema, values) = plugin_parameters(self.runtime.0, &mut self.instance.0)?;
                     ControlResponse::PluginParameters {
+                        panel_base64: None,
                         instance_id,
                         schema: Box::new(schema),
                         values,
@@ -1791,6 +1792,7 @@ impl AndroidEngine {
             PluginParameterControlCommand::Read { instance_id } => {
                 let (schema, values) = plugin_parameters(runtime.0, &mut voice.instance.0)?;
                 ControlResponse::PluginParameters {
+                    panel_base64: None,
                     instance_id,
                     schema: Box::new(schema),
                     values,

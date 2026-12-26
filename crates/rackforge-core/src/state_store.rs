@@ -30,6 +30,19 @@ pub struct PluginStateStore {
 }
 
 impl PluginStateStore {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn inspect(root: &Path, reference: &PluginStateReference) -> Result<()> {
+        reference.validate()?;
+        let digest = &reference.blob_sha256;
+        let path = root
+            .join(STATE_DIRECTORY)
+            .join("blobs")
+            .join(digest.get(..2).context("invalid digest")?)
+            .join(format!("{digest}.rfstate"));
+        let bytes = read_regular_file(&path, MAX_PLUGIN_STATE_BYTES)?;
+        Self::validate_bytes(reference, &bytes)
+    }
+
     pub fn new(data_root: Option<&Path>) -> Result<Self> {
         let root = data_root.map(|root| root.join(STATE_DIRECTORY));
         if let Some(root) = &root {
@@ -105,6 +118,11 @@ impl PluginStateStore {
                 .cloned()
                 .context("plugin state blob is missing")?
         };
+        Self::validate_bytes(reference, &bytes)?;
+        Ok(bytes)
+    }
+
+    fn validate_bytes(reference: &PluginStateReference, bytes: &[u8]) -> Result<()> {
         if bytes.len() != reference.byte_length as usize {
             bail!("plugin state length does not match its reference");
         }
@@ -112,12 +130,12 @@ impl PluginStateStore {
             &reference.plugin_id,
             &reference.plugin_version,
             reference.state_version,
-            &bytes,
+            bytes,
         );
         if digest != reference.blob_sha256 {
             bail!("plugin state checksum does not match its reference");
         }
-        Ok(bytes)
+        Ok(())
     }
 
     pub fn list_presets(&self, plugin_id: &str) -> Result<Vec<HostPresetSummary>> {
@@ -597,7 +615,7 @@ fn write_new_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
     sync_parent(destination)
 }
 
-fn write_replace_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_replace_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = temporary_path(destination);
     if temporary.exists() {
         fs::remove_file(&temporary)?;

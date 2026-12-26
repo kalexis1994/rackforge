@@ -47,6 +47,7 @@ use rackforge_controller_api::{
 use rackforge_controller_api::{HostActionBinding, HostControlBinding};
 use rackforge_core::controller_map_store::{ControllerMapStore, export_rfmap};
 use rackforge_core::performance::PerformanceRepository;
+use rackforge_core::persistence::{SessionWriter, instrument::InstrumentState};
 use rackforge_core::session_checkpoint::SessionCheckpointStore;
 use rackforge_core::{
     CompiledParameterLink, ControllerMapLinkContext, IsolatedPluginStateEditor, LoadedPlugin,
@@ -554,7 +555,7 @@ struct DesktopApp {
     menu: Menu,
     password_visible_until: Option<Instant>,
     session: Arc<RwLock<SessionState>>,
-    session_checkpoint: SessionCheckpointStore,
+    session_checkpoint: SessionWriter,
     button_down: [Option<Instant>; 4],
     keyboard_down: [Option<Instant>; 4],
     #[cfg(desktop_host)]
@@ -1005,7 +1006,7 @@ impl DesktopApp {
             menu,
             password_visible_until: None,
             session,
-            session_checkpoint,
+            session_checkpoint: SessionWriter::start(session_checkpoint)?,
             button_down: [None; 4],
             keyboard_down: [None; 4],
             #[cfg(desktop_host)]
@@ -1174,6 +1175,7 @@ impl DesktopApp {
             // restore their live state, so it has to be current first.
             #[cfg(desktop_host)]
             self.flush_live_state();
+            self.session_checkpoint.flush()?;
             // Catalog reloads replace every DSP instance. Retire the old
             // generation through the single audio hand-off path so Web MIDI
             // cannot keep a sender whose receiver dies with that generation.
@@ -2040,6 +2042,7 @@ impl DesktopApp {
         // because the periodic flush had not come round yet.
         #[cfg(desktop_host)]
         self.flush_live_state();
+        self.session_checkpoint.flush()?;
         // The stream comes down BEFORE the scan: enumerating instantiates
         // every ASIO driver, and instantiating the live one kills its
         // stream anyway (measured). Validation failures restore the
@@ -3175,12 +3178,14 @@ impl DesktopApp {
             let Some(audio) = self.audio.as_ref() else {
                 return;
             };
-            let active = self
-                .session
-                .read()
-                .expect("session lock poisoned")
-                .active_instance_id
-                .clone();
+            let active = {
+                let session = self.session.read().expect("session lock poisoned");
+                if session.audition.is_some() || session.program_draft.is_some() {
+                    self.live_state_dirty = Some(Instant::now());
+                    return;
+                }
+                session.active_instance_id.clone()
+            };
             let Some(active) = active else { return };
             let Some(plugin) = self
                 .plugins
@@ -3189,17 +3194,23 @@ impl DesktopApp {
             else {
                 return;
             };
-            match audio.save_active_state() {
-                Ok(bytes) => {
-                    let dir = self.live_state_dir();
-                    let path = live_state_path(&dir, &plugin.plugin_id);
-                    if let Err(error) =
-                        fs::create_dir_all(&dir).and_then(|_| fs::write(&path, &bytes))
-                    {
-                        eprintln!("DESKTOP_LIVE_STATE_WRITE_FAILED {error:#}");
+            match audio.begin_save_active_state() {
+                Ok(response) => {
+                    let state = InstrumentState::pending(
+                        &self.live_state_dir(),
+                        &plugin.plugin_id,
+                        &plugin.runtime.manifest().version,
+                        plugin.selected_sound_id.as_deref(),
+                        response,
+                    );
+                    if let Err(error) = self.session_checkpoint.save_instrument(state) {
+                        self.status = format!("Could not schedule instrument save: {error:#}");
                     }
                 }
-                Err(error) => eprintln!("DESKTOP_LIVE_STATE_SAVE_FAILED {error:#}"),
+                Err(error) => {
+                    self.live_state_dirty = Some(Instant::now());
+                    self.status = format!("Could not request plugin state: {error:#}");
+                }
             }
         }
     }
@@ -3546,7 +3557,7 @@ impl DesktopApp {
                         // The saved state is the selected program's: kept
                         // only while that program stays selected.
                         initial_state: (selected_sound_id == plugin.selected_sound_id)
-                            .then(|| read_live_state(&live_state_dir, &plugin.plugin_id))
+                            .then(|| read_live_state(&live_state_dir, plugin))
                             .flatten(),
                         restore_live_parameters: selected_sound_id == plugin.selected_sound_id,
                     })?;
@@ -3675,7 +3686,7 @@ impl DesktopApp {
                         // The saved state is the selected program's: kept
                         // only while that program stays selected.
                         initial_state: (selected_sound_id == plugin.selected_sound_id)
-                            .then(|| read_live_state(&live_state_dir, &plugin.plugin_id))
+                            .then(|| read_live_state(&live_state_dir, plugin))
                             .flatten(),
                         restore_live_parameters: selected_sound_id == plugin.selected_sound_id,
                     })?;
@@ -6036,7 +6047,7 @@ impl DesktopApp {
     }
 
     fn persist_session_checkpoint(&mut self) {
-        let snapshot = self.session.read().expect("session lock poisoned").clone();
+        let snapshot = self.session.read().expect("session lock poisoned");
         if let Err(error) = self.session_checkpoint.save(&snapshot) {
             eprintln!("SESSION_CHECKPOINT_ERROR {error:#}");
             self.status = format!("Session changed, but could not be saved: {error:#}");
@@ -6537,6 +6548,12 @@ impl DesktopApp {
             .position(|plugin| plugin.instance_id == instance_id.as_str())
             .ok_or_else(|| format!("Unknown plugin instance: {instance_id}"))?;
 
+        if self.live_state_dirty.is_some() {
+            self.flush_live_state();
+            if self.live_state_dirty.is_some() {
+                return Err("Could not capture the current instrument. Please retry.".into());
+            }
+        }
         #[cfg(desktop_host)]
         if let Some(audio) = &self.audio {
             audio
@@ -6660,13 +6677,6 @@ impl DesktopApp {
             .iter()
             .position(|plugin| plugin.instance_id == instance_id.as_str())
             .ok_or_else(|| format!("Unknown plugin instance: {instance_id}"))?;
-        self.plugins[index]
-            .instance
-            .load_preset(sound_id)
-            .map_err(|error| format!("Could not load {sound_id}: {error:#}"))?;
-        self.plugins[index].selected_sound_id = Some(sound_id.to_owned());
-        self.plugins[index].selected_host_preset = None;
-
         let active = self
             .session
             .read()
@@ -6674,6 +6684,23 @@ impl DesktopApp {
             .active_instance_id
             .as_ref()
             == Some(instance_id);
+        #[cfg(desktop_host)]
+        let previous = self.plugins[index].selected_sound_id.clone();
+        self.plugins[index]
+            .instance
+            .load_preset(sound_id)
+            .map_err(|error| format!("Could not load {sound_id}: {error:#}"))?;
+        // A full audio command queue must not commit a new program name.
+        #[cfg(desktop_host)]
+        if active
+            && let Some(audio) = &self.audio
+            && let Err(error) = audio.select_sound(instance_id.as_str(), sound_id)
+        {
+            self.restore_control_program(index, previous.as_deref())?;
+            return Err(format!("Could not schedule {sound_id}: {error:#}"));
+        }
+        self.plugins[index].selected_sound_id = Some(sound_id.to_owned());
+        self.plugins[index].selected_host_preset = None;
         if active {
             self.menu
                 .set_play_sounds(self.plugins[index].sounds.clone(), Some(sound_id));
@@ -6699,15 +6726,8 @@ impl DesktopApp {
         };
 
         self.status = format!("Loaded {sound_id}");
-        self.live_state_dirty = Some(Instant::now());
-        #[cfg(desktop_host)]
-        if active
-            && let Some(audio) = &self.audio
-            && let Err(error) = audio.select_sound(instance_id.as_str(), sound_id)
-        {
-            self.status = format!("Loaded {sound_id}, but audio did not switch: {error:#}");
-        }
         if active {
+            self.live_state_dirty = Some(Instant::now());
             self.sync_little_plugin_parameters();
         }
         self.persist_session_checkpoint();
@@ -7826,6 +7846,9 @@ impl DesktopApp {
 
 impl eframe::App for DesktopApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(error) = self.session_checkpoint.take_error() {
+            self.status = format!("Session save failed: {error}");
+        }
         if let Some(touched) = self.live_state_dirty
             && touched.elapsed() >= Duration::from_millis(1500)
         {
@@ -8253,19 +8276,26 @@ fn desktop_audio_specs(
             // From this start on, what is saved is this program's: dropped
             // here if it was another's, written by the next flush.
             let matches = plugin.live_state_matches.replace(true);
+            let initial_state = if matches {
+                read_live_state(live_state_dir, plugin)
+            } else {
+                discard_live_state(live_state_dir, &plugin.plugin_id);
+                None
+            };
+            // A tagged image that failed identity or integrity checks must not
+            // be bypassed by applying that program's old parameter overrides.
+            let tagged = live_state_dir
+                .join(format!("{}.rfresume", plugin.plugin_id))
+                .exists();
+            let restore_live_parameters = matches && (!tagged || initial_state.is_some());
             desktop_audio::VoiceSpec {
                 instance_id: plugin.instance_id.clone(),
                 small_readback: plugin.small_readback.clone(),
                 plugin: plugin.runtime,
                 preset_id: plugin.selected_sound_id.clone(),
                 resources: plugin.resources.clone(),
-                initial_state: if matches {
-                    read_live_state(live_state_dir, &plugin.plugin_id)
-                } else {
-                    discard_live_state(live_state_dir, &plugin.plugin_id);
-                    None
-                },
-                restore_live_parameters: matches,
+                initial_state,
+                restore_live_parameters,
             }
         })
         .collect()
@@ -8276,18 +8306,32 @@ fn live_state_path(dir: &Path, plugin_id: &str) -> PathBuf {
     dir.join(format!("{plugin_id}.rfstate"))
 }
 
-fn read_live_state(dir: &Path, plugin_id: &str) -> Option<Vec<u8>> {
-    fs::read(live_state_path(dir, plugin_id)).ok()
+fn read_live_state(dir: &Path, plugin: &DesktopPlugin) -> Option<Vec<u8>> {
+    InstrumentState::read(
+        dir,
+        &plugin.plugin_id,
+        &plugin.runtime.manifest().version,
+        plugin.selected_sound_id.as_deref(),
+    )
+    .unwrap_or_else(|error| {
+        eprintln!("DESKTOP_LIVE_STATE_IGNORED {error:#}");
+        None
+    })
 }
 
 /// Drops a plugin's saved live state: it belongs to a program no longer
 /// selected, and the next flush writes the one now playing.
 fn discard_live_state(dir: &Path, plugin_id: &str) {
-    match fs::remove_file(live_state_path(dir, plugin_id)) {
-        Ok(()) => eprintln!("DESKTOP_LIVE_STATE_DISCARDED plugin={plugin_id}"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            eprintln!("DESKTOP_LIVE_STATE_NOT_DISCARDED plugin={plugin_id} error={error}")
+    for path in [
+        live_state_path(dir, plugin_id),
+        dir.join(format!("{plugin_id}.rfresume")),
+    ] {
+        match fs::remove_file(path) {
+            Ok(()) => eprintln!("DESKTOP_LIVE_STATE_DISCARDED plugin={plugin_id}"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("DESKTOP_LIVE_STATE_NOT_DISCARDED plugin={plugin_id} error={error}")
+            }
         }
     }
 }
@@ -9130,6 +9174,9 @@ impl eframe::App for RackForgeApp {
         if let AppMode::Desktop(app) = &mut self.mode {
             if app.live_state_dirty.is_some() {
                 app.flush_live_state();
+            }
+            if let Err(error) = app.session_checkpoint.flush() {
+                eprintln!("SESSION_EXIT_SAVE_FAILED {error:#}");
             }
             if let Some(shutdown) = &app.controller_shutdown {
                 shutdown.store(true, std::sync::atomic::Ordering::Release);

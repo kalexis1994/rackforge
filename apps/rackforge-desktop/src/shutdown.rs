@@ -1,7 +1,5 @@
-use super::{DesktopApp, live_state_path};
+use super::DesktopApp;
 use eframe::egui::{self, Color32, RichText, Stroke};
-use std::fs;
-use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -323,77 +321,33 @@ impl Step {
     }
 }
 
-#[cfg(desktop_host)]
-struct PendingLiveStateSave {
-    response: Receiver<std::result::Result<Vec<u8>, String>>,
-    path: PathBuf,
-    deadline: Instant,
-}
-
 pub(super) struct DesktopShutdown {
     step: Step,
     started_at: Instant,
     cleanup_deadline: Option<Instant>,
-    #[cfg(desktop_host)]
-    state_save: Option<PendingLiveStateSave>,
+    state_save: Option<Receiver<anyhow::Result<()>>>,
     #[cfg(desktop_host)]
     audio_cleanup: Option<thread::JoinHandle<()>>,
     controller_cleanup: Option<thread::JoinHandle<()>>,
     warnings: Vec<String>,
 }
 
-impl DesktopApp {
-    #[cfg(desktop_host)]
-    fn begin_shutdown_state_save(&mut self) -> Option<PendingLiveStateSave> {
-        self.live_state_dirty.take()?;
-        let audio = self.audio.as_ref()?;
-        let active = self
-            .session
-            .read()
-            .expect("session lock poisoned")
-            .active_instance_id
-            .clone()?;
-        let plugin = self
-            .plugins
-            .iter()
-            .find(|plugin| plugin.instance_id == active.as_str())?;
-        match audio.begin_save_active_state() {
-            Ok(response) => Some(PendingLiveStateSave {
-                response,
-                path: live_state_path(&self.live_state_dir(), &plugin.plugin_id),
-                deadline: Instant::now() + STATE_TIMEOUT,
-            }),
-            Err(error) => {
-                eprintln!("DESKTOP_SHUTDOWN_STATE_REQUEST_FAILED {error:#}");
-                None
-            }
-        }
-    }
-}
-
 impl DesktopShutdown {
     pub(super) fn begin(app: &mut DesktopApp) -> Self {
         eprintln!("DESKTOP_SHUTDOWN_BEGIN");
-        #[cfg(desktop_host)]
-        let state_save = app.begin_shutdown_state_save();
-        let mut shutdown = Self {
+        if app.live_state_dirty.is_some() {
+            app.flush_live_state();
+        }
+        Self {
             step: Step::SavingPluginState,
             started_at: Instant::now(),
             cleanup_deadline: None,
-            #[cfg(desktop_host)]
-            state_save,
+            state_save: None,
             #[cfg(desktop_host)]
             audio_cleanup: None,
             controller_cleanup: None,
             warnings: Vec::new(),
-        };
-        #[cfg(desktop_host)]
-        if shutdown.state_save.is_none() {
-            shutdown.start_cleanup(app);
         }
-        #[cfg(not(desktop_host))]
-        shutdown.start_cleanup(app);
-        shutdown
     }
 
     fn start_cleanup(&mut self, app: &mut DesktopApp) {
@@ -419,44 +373,34 @@ impl DesktopShutdown {
         }
     }
 
-    #[cfg(desktop_host)]
-    fn poll_state_save(&mut self) -> bool {
-        let Some(pending) = self.state_save.as_ref() else {
-            return true;
-        };
-        match pending.response.try_recv() {
-            Ok(Ok(bytes)) => {
-                if let Some(parent) = pending.path.parent()
-                    && let Err(error) = fs::create_dir_all(parent)
-                {
-                    self.warnings
-                        .push(format!("Plugin state directory was not saved: {error}"));
-                } else if let Err(error) = fs::write(&pending.path, bytes) {
-                    self.warnings
-                        .push(format!("Plugin state was not saved: {error}"));
+    fn poll_state_save(&mut self, app: &DesktopApp) -> bool {
+        if self.state_save.is_none() {
+            match app.session_checkpoint.try_begin_flush() {
+                Ok(receiver) => self.state_save = receiver,
+                Err(error) => {
+                    self.warnings.push(error.to_string());
+                    return true;
                 }
-                self.state_save = None;
-                true
             }
-            Ok(Err(error)) => {
+        }
+        match self.state_save.as_ref().map(Receiver::try_recv) {
+            Some(Ok(Ok(()))) => true,
+            Some(Ok(Err(error))) => {
                 self.warnings
-                    .push(format!("Plugin state was not saved: {error}"));
-                self.state_save = None;
+                    .push(format!("Project state was not saved: {error:#}"));
                 true
             }
-            Err(TryRecvError::Disconnected) => {
+            Some(Err(TryRecvError::Disconnected)) => {
                 self.warnings
-                    .push("The audio engine closed before saving plugin state.".into());
-                self.state_save = None;
+                    .push("Session writer stopped before flush.".into());
                 true
             }
-            Err(TryRecvError::Empty) if Instant::now() >= pending.deadline => {
+            _ if self.started_at.elapsed() >= STATE_TIMEOUT => {
                 self.warnings
-                    .push("Plugin state save exceeded the shutdown deadline.".into());
-                self.state_save = None;
+                    .push("Session save exceeded the shutdown deadline.".into());
                 true
             }
-            Err(TryRecvError::Empty) => false,
+            _ => false,
         }
     }
 
@@ -468,11 +412,7 @@ impl DesktopShutdown {
     pub(super) fn poll(&mut self, app: &mut DesktopApp) {
         match self.step {
             Step::SavingPluginState => {
-                #[cfg(desktop_host)]
-                let complete = self.poll_state_save();
-                #[cfg(not(desktop_host))]
-                let complete = true;
-                if complete {
+                if self.poll_state_save(app) {
                     self.start_cleanup(app);
                 }
             }

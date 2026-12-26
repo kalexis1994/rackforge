@@ -28,6 +28,30 @@ For a changed valid session, publish the previous bytes to the backup first. Sta
 
 The performance, state and plugin data stores also use a direct replacement rename. Only session checkpoints implement the recovery table above. No migration or deletion of old backups from those other stores is performed.
 
+## Background saves
+
+[SessionWriter](../../crates/rackforge-core/src/persistence/mod.rs) serves Desktop and the Linux control server. It keeps the newest pending session and one pending audio response per instrument. The host captures stable fields under its existing session lock. Serialization, file locks, checksums, backup rotation and publication happen on the writer. A successful enqueue acknowledges acceptance. Only a completed flush reports the outcome of publication. Windows Desktop polls the flush on coordinated shutdown and waits before rebuilding the audio engine. The browser retains its page-local synchronous checkpoint path.
+
+Desktop requests an audio snapshot after the edit delay and before leaving a dirty instrument. The request captures the plugin, version and program. The writer waits for the audio reply for up to one second. An interrupted reply leaves the previous file intact. New images in `states/live/*.rfresume` carry these identifiers and a digest. An incompatible image cannot override a newly selected program. The previous raw `.rfstate` format is only a fallback when no tagged image exists. Legacy files lack provenance. The actual plugin callback still runs inside the audio engine. Moving disk work off the UI thread does not bound that callback.
+
+During a crash, edits still waiting for the debounce, an audio response or publication can be lost. Session metadata and instrument images have separate commit points. Save operations that require immediate confirmation, such as explicit program and library edits, keep their existing synchronous contracts. A rejected audio enqueue does not commit the newly selected program. An audio command accepted and later rejected by the engine still requires the generation protocol from R2.
+
+## Offline project recovery
+
+Close all writers before taking a snapshot. Use the native core tool and point it at the **data directory** containing `sessions`, not the installation directory. Choose two new sibling directories with existing parents. For example, from a checkout with the host prerequisites installed, run the following commands.
+
+```powershell
+cargo run --locked -p rackforge-core -- project backup ./data ./concert-backup
+cargo run --locked -p rackforge-core -- project verify ./concert-backup
+cargo run --locked -p rackforge-core -- project restore ./concert-backup ./recovered-data
+```
+
+[Project snapshots](../../crates/rackforge-core/src/persistence/project.rs) are explicit. The backup contains `rackforge-project.json` and a `data` directory. The inventory covers committed session files and backups, performance documents, state blobs and presets, live images, private plugin files including custom programs and artifacts, controller maps and controller settings. Private storage may include large or sensitive resources. Installed binaries, external libraries, drivers and device configuration outside these directories must be supplied separately. The manifest detects accidental changes and does not authenticate the source. Only restore trusted backups.
+
+The tool inventories source files again after copying, checks the staged contents and publishes by renaming a sibling directory. It refuses existing destinations, nested destinations, symbolic links and Windows reparse points. Normal temporary files are excluded. A backup is never merged into a running installation. Restore into a new data root, then qualify that copy with the required plugins before switching to it.
+
+[Validation](../../crates/rackforge-core/src/persistence/validation.rs) checks the session against the performance library, slot and preset blob lengths and digests, resume images, parameter document version, Play chain structure and custom program references for identifiable Desktop and secondary Play instances. Factory program availability and the internal meaning of opaque bytes require the actual instruments. An interrupted legacy checkpoint may remain in backup form until the next successful save.
+
 ## Regression checks
 
 Run `cargo test --locked -p rackforge-core session_checkpoint` and the [isolated Windows rehearsal](../../tools/audit/checkpoint_restart.py) with `python -B tools/audit/checkpoint_restart.py`. The latter recreates the old interrupted directory with different pending and committed modes and now expects Live on restart. A second case ends a child process holding the writer lock with a partial file staged. The next writer must acquire the released lock, read the old mode and save successfully. Both use disposable directories.
@@ -36,6 +60,6 @@ Run `cargo test --locked -p rackforge-core session_checkpoint` and the [isolated
 
 ## Remaining qualification
 
-- Measure synchronous backup and publication latency under Live activity. A separate audio generation protocol is needed for changes accepted after a control timeout.
+- Measure background publication latency and audio capture deadlines under Live activity. A separate audio generation protocol is needed for changes accepted after a control timeout.
 - Exercise forced termination at each publication boundary, disk exhaustion, abrupt power loss, browser persistence across tab reloads and native filesystems on each release target.
 - Verify migration and rollback with real user libraries. A checkpoint does not commit external plugin resources and performance documents in a single transaction.

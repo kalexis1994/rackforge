@@ -382,7 +382,7 @@ struct ControlContext {
     plugin_maximum_frames: u32,
     plugin_output_channels: u32,
     storage: Option<PluginStorage>,
-    checkpoint: Option<SessionCheckpointStore>,
+    checkpoint: Option<crate::persistence::SessionWriter>,
     dispatch_lock: Mutex<()>,
     lease_deadline: Mutex<Option<LeaseDeadline>>,
     next_draft_id: AtomicU64,
@@ -505,7 +505,10 @@ pub fn start(socket_path: &Path, options: ControlServerOptions) -> Result<Contro
         plugin_maximum_frames: options.plugin_maximum_frames,
         plugin_output_channels: options.plugin_output_channels,
         storage: options.storage,
-        checkpoint: options.checkpoint,
+        checkpoint: options
+            .checkpoint
+            .map(crate::persistence::SessionWriter::start)
+            .transpose()?,
         dispatch_lock: Mutex::new(()),
         lease_deadline: Mutex::new(None),
         next_draft_id: AtomicU64::new(1),

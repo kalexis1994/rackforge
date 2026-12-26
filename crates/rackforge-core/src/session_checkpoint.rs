@@ -87,6 +87,22 @@ pub struct SessionCheckpointStore {
     last_published: Arc<Mutex<rackforge_session_api::Revision>>,
 }
 
+pub(crate) struct PendingCheckpoint {
+    pub revision: rackforge_session_api::Revision,
+    id: SessionId,
+    document: SessionCheckpoint,
+}
+
+impl PendingCheckpoint {
+    pub fn capture(state: &SessionState) -> Self {
+        Self {
+            revision: state.revision,
+            id: state.session_id.clone(),
+            document: SessionCheckpoint::from_state(state),
+        }
+    }
+}
+
 impl SessionCheckpointStore {
     pub fn live(data_root: &Path) -> Self {
         Self {
@@ -143,9 +159,12 @@ impl SessionCheckpointStore {
     }
 
     pub fn save(&self, state: &SessionState) -> Result<()> {
-        let checkpoint = SessionCheckpoint::from_state(state);
-        let mut bytes =
-            serde_json::to_vec_pretty(&checkpoint).context("serializing session checkpoint")?;
+        self.publish(&PendingCheckpoint::capture(state))
+    }
+
+    pub(crate) fn publish(&self, pending: &PendingCheckpoint) -> Result<()> {
+        let mut bytes = serde_json::to_vec_pretty(&pending.document)
+            .context("serializing session checkpoint")?;
         bytes.push(b'\n');
         // Control clients take snapshots under the session lock and release it
         // before disk I/O. Their saves can therefore arrive out of order.
@@ -153,16 +172,16 @@ impl SessionCheckpointStore {
             .last_published
             .lock()
             .map_err(|_| anyhow::anyhow!("session checkpoint writer poisoned"))?;
-        if state.revision < *published {
+        if pending.revision < *published {
             anyhow::bail!(
                 "session revision {} was superseded by {}",
-                state.revision.get(),
+                pending.revision.get(),
                 published.get()
             );
         }
-        publication::save(&self.path, &state.session_id, &bytes)
+        publication::save(&self.path, &pending.id, &bytes)
             .with_context(|| format!("saving session checkpoint {}", self.path.display()))?;
-        *published = state.revision;
+        *published = pending.revision;
         Ok(())
     }
 

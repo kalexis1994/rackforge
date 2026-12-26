@@ -40,6 +40,8 @@ pub mod parameter_link;
 /// The parameter a control last moved, for LITTLE's header on every host.
 pub mod parameter_touch;
 pub mod performance;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod persistence;
 pub mod play_output;
 pub mod rack_graph;
 /// A LIVE Rack's Slots and their mix, for every host with a render pool:

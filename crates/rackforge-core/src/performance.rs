@@ -41,6 +41,18 @@ pub struct PerformanceRepository {
 }
 
 impl PerformanceRepository {
+    /// Inspect existing documents without migration, cleanup or writing a marker.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn inspect(root: &Path) -> Result<Self> {
+        let mut repository = Self {
+            root: Some(root.join(PERFORMANCE_DIRECTORY)),
+            library: PerformanceLibrary::empty(),
+        };
+        repository.load()?;
+        repository.library.validate()?;
+        Ok(repository)
+    }
+
     pub fn in_memory(library: PerformanceLibrary) -> Result<Self> {
         library.validate()?;
         Ok(Self {
@@ -493,6 +505,15 @@ fn load_documents<T: DeserializeOwned>(directory: &Path) -> Result<Vec<T>> {
                 "performance library contains a non-regular file {}",
                 entry.path().display()
             );
+        }
+        // An interrupted document write leaves a private staging file.
+        if entry.file_name().to_str().is_some_and(|name| {
+            name.starts_with('.')
+                && name
+                    .rsplit_once(".json.tmp.")
+                    .is_some_and(|(_, suffix)| suffix.parse::<u64>().is_ok())
+        }) {
+            continue;
         }
         if entry
             .path()

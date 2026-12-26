@@ -45,6 +45,15 @@ pub struct LiveParameterStateStore {
 }
 
 impl LiveParameterStateStore {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn validate_file(path: &Path) -> Result<()> {
+        let document: LiveParameterStateDocument = serde_json::from_slice(&fs::read(path)?)?;
+        anyhow::ensure!(
+            document.schema_version == LIVE_PARAMETER_STATE_SCHEMA_VERSION,
+            "unsupported live parameter schema"
+        );
+        Ok(())
+    }
     pub fn open(data_root: Option<&Path>) -> Result<Self> {
         let path = data_root.map(|root| root.join("states").join(LIVE_PARAMETER_STATE_FILE));
         let document = match path.as_ref().filter(|path| path.exists()) {
@@ -171,10 +180,6 @@ impl LiveParameterStateStore {
             )
         })?;
         drop(file);
-        if path.exists() {
-            fs::remove_file(path)
-                .with_context(|| format!("replacing live parameter state {}", path.display()))?;
-        }
         fs::rename(&temporary, path)
             .with_context(|| format!("committing live parameter state {}", path.display()))?;
         #[cfg(unix)]

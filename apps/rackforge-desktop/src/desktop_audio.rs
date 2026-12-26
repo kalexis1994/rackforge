@@ -1592,7 +1592,7 @@ impl DesktopAudio {
     pub fn plugin_parameters(
         &self,
         instance_id: &str,
-    ) -> Result<(ParameterSchema, Vec<PluginParameterValue>)> {
+    ) -> Result<rackforge_core::panel::ParameterSnapshot> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.send_command(AudioCommand::PluginParameters {
             instance_id: instance_id.into(),
@@ -1990,7 +1990,7 @@ enum AudioCommand {
     },
     PluginParameters {
         instance_id: String,
-        reply: SyncSender<Result<(ParameterSchema, Vec<PluginParameterValue>), String>>,
+        reply: SyncSender<Result<rackforge_core::panel::ParameterSnapshot, String>>,
     },
     ApplyPositionBank {
         instance_id: String,
@@ -3231,7 +3231,7 @@ impl AudioProcessor {
                                         .map_err(|error| error.to_string())
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
-                            Ok((schema, values))
+                            Ok((schema, values, voice.instance.0.panel_reader()))
                         });
                     let _ = reply.try_send(result);
                 }

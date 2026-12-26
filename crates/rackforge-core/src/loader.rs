@@ -37,6 +37,11 @@ pub(crate) struct NativeLoadedPlugin {
     midi_extension: Option<&'static MidiExtensionApiV1>,
     _host_context: Box<HostContext>,
     host_api: Box<HostApiV1>,
+    panel_connect: Option<rackforge_plugin_api::abi::ConnectPanelFnV1>,
+    validate_resource: Option<rackforge_plugin_api::abi::ValidateResourceFnV1>,
+    package: Box<PluginPackage>,
+    data_root: Option<PathBuf>,
+    initial_resources: BTreeMap<String, PathBuf>,
     _library: Library,
 }
 
@@ -224,6 +229,27 @@ impl NativeLoadedPlugin {
             midi_extension,
             _host_context: host_context,
             host_api,
+            // SAFETY: optional, versioned symbol retained with its library.
+            panel_connect: unsafe {
+                library
+                    .get::<rackforge_plugin_api::abi::ConnectPanelFnV1>(
+                        rackforge_plugin_api::abi::PANEL_CONNECT_SYMBOL_V1,
+                    )
+                    .ok()
+                    .map(|symbol| *symbol)
+            },
+            // SAFETY: optional versioned symbol retained with the library.
+            validate_resource: unsafe {
+                library
+                    .get::<rackforge_plugin_api::abi::ValidateResourceFnV1>(
+                        rackforge_plugin_api::abi::VALIDATE_RESOURCE_SYMBOL_V1,
+                    )
+                    .ok()
+                    .map(|symbol| *symbol)
+            },
+            package: Box::new(package.clone()),
+            data_root: data_root.map(Path::to_owned),
+            initial_resources: resource_overrides.clone(),
             _library: library,
         })
     }
@@ -245,13 +271,78 @@ impl NativeLoadedPlugin {
     }
 
     pub fn create_instance(&self) -> Result<NativePluginInstance<'_>> {
-        // SAFETY: host_api is boxed for a stable address and remains alive for
-        // at least as long as the returned borrowing instance.
-        let handle = unsafe { (self.api.create)(self.host_api.as_ref()) };
+        self.create_with_resources(&BTreeMap::new())
+    }
+
+    pub fn validate_resource_file(&self, id: &str, path: &Path) -> Result<()> {
+        let validate = self
+            .validate_resource
+            .context("native plugin has no resource validator")?;
+        if !self
+            .manifest
+            .resources
+            .iter()
+            .any(|r| r.id == id && r.kind == rackforge_plugin_api::ResourceKind::File)
+        {
+            bail!("unknown file resource {id:?}");
+        }
+        let path = path.to_str().context("resource path is not UTF-8")?;
+        // SAFETY: both UTF-8 strings live throughout the synchronous call.
+        if unsafe { validate(id.as_ptr(), id.len(), path.as_ptr(), path.len()) } != STATUS_OK {
+            bail!("native plugin rejected resource {id:?}");
+        }
+        Ok(())
+    }
+
+    pub fn create_with_resources(
+        &self,
+        overrides: &BTreeMap<String, PathBuf>,
+    ) -> Result<NativePluginInstance<'_>> {
+        // Opted-in plugins can outlive a resource change. Resolve again even
+        // on clear, without mutating any other live voice's host callbacks.
+        let binding = if self.validate_resource.is_some() {
+            let mut paths = self.initial_resources.clone();
+            paths.extend(overrides.clone());
+            let resolved = self
+                .package
+                .resolve_resources(&paths, self.data_root.as_deref())?;
+            let mut context = Box::new(HostContext {
+                resource_paths: resolved
+                    .into_iter()
+                    .map(|(id, path)| {
+                        let path = path.to_str().context("resource path is not UTF-8")?;
+                        Ok((id, path.as_bytes().to_vec()))
+                    })
+                    .collect::<Result<_>>()?,
+                plugin_data_path: self._host_context.plugin_data_path.clone(),
+                dynamic_presets: Mutex::new(None),
+            });
+            let mut api = self.host_api.clone();
+            api.context = std::ptr::from_mut(context.as_mut()).cast();
+            Some((api, context))
+        } else {
+            if !overrides.is_empty() {
+                bail!("native plugin does not support runtime resource replacement");
+            }
+            None
+        };
+        let api = binding
+            .as_ref()
+            .map_or(self.host_api.as_ref(), |(api, _)| api.as_ref());
+        // SAFETY: both the API and its context are boxed through destroy.
+        let handle = unsafe { (self.api.create)(api) };
         if handle.is_null() {
             bail!("plugin failed to create an instance");
         }
+        let panel = self.panel_connect.map(|connect| {
+            let reader = crate::panel::PanelReader::default();
+            // SAFETY: the instance owns the reader through the destroy call.
+            unsafe { connect(handle, reader.context(), crate::panel::publish) };
+            reader
+        });
         Ok(NativePluginInstance {
+            binding,
+            panel,
             plugin: self,
             handle,
             active: false,
@@ -266,6 +357,8 @@ struct HostContext {
 }
 
 pub(crate) struct NativePluginInstance<'plugin> {
+    binding: Option<(Box<HostApiV1>, Box<HostContext>)>,
+    pub(crate) panel: Option<crate::panel::PanelReader>,
     plugin: &'plugin NativeLoadedPlugin,
     handle: *mut c_void,
     active: bool,
@@ -426,9 +519,11 @@ impl NativePluginInstance<'_> {
     }
 
     pub fn preset_catalog(&self) -> Result<PresetCatalog> {
-        let dynamic = self
-            .plugin
-            ._host_context
+        let context = self
+            .binding
+            .as_ref()
+            .map_or(&self.plugin._host_context, |(_, context)| context);
+        let dynamic = context
             .dynamic_presets
             .lock()
             .map_err(|_| anyhow!("dynamic preset catalog lock is poisoned"))?;

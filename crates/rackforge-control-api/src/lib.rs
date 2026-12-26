@@ -857,6 +857,8 @@ pub enum ControlResponse {
     },
     PluginParameters {
         instance_id: InstanceId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        panel_base64: Option<String>,
         schema: Box<ParameterSchema>,
         values: Vec<PluginParameterValue>,
     },
@@ -1552,6 +1554,7 @@ mod tests {
         )
         .unwrap();
         let response = ControlResponse::PluginParameters {
+            panel_base64: None,
             instance_id: instance_id(),
             schema: Box::new(schema),
             values: vec![PluginParameterValue {

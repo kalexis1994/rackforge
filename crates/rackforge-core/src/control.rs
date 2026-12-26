@@ -23,8 +23,8 @@ use rackforge_audio_api::{
 };
 use rackforge_control_api::{
     ControlErrorCode, ControlRequest, ControlResponse, ControllerMap, MAX_CONTROL_MESSAGE_BYTES,
-    MidiLearnCandidate, MidiSourceStatus, PluginParameterValue, RegisteredController,
-    VirtualMidiMessage, decode_request, encode_line,
+    MidiLearnCandidate, MidiSourceStatus, RegisteredController, VirtualMidiMessage, decode_request,
+    encode_line,
 };
 use rackforge_midi_api::control_layout::ControlLayout;
 use rackforge_midi_api::{ControlTakeover, MidiSourceDescriptor};
@@ -40,7 +40,7 @@ use rackforge_performance_api::{
 };
 use rackforge_plugin_api::abi::MidiEventV1;
 use rackforge_plugin_api::{
-    Capability, ParameterSchema, PluginManifest, PreparedProgram, PresetCatalog, ProgramDocument,
+    Capability, PluginManifest, PreparedProgram, PresetCatalog, ProgramDocument,
     ProgramEditRequest, ProgramEditorView, ProgramFieldEditRequest, ResourceKind,
     SurfaceActivationRequest, SurfaceActivationResponse,
 };
@@ -208,7 +208,7 @@ pub enum AudioControlCommand {
     },
     PluginParameters {
         instance_id: InstanceId,
-        reply: SyncSender<Result<(ParameterSchema, Vec<PluginParameterValue>), String>>,
+        reply: SyncSender<Result<crate::panel::ParameterSnapshot, String>>,
     },
     SetPluginParameter {
         instance_id: InstanceId,
@@ -1479,7 +1479,8 @@ fn plugin_parameters(context: &ControlContext, instance_id: &InstanceId) -> Cont
         return failure.into_response();
     }
     match receive_audio(reply_receiver, "read plugin parameters") {
-        Ok((schema, values)) => ControlResponse::PluginParameters {
+        Ok((schema, values, panel)) => ControlResponse::PluginParameters {
+            panel_base64: panel.and_then(|reader| reader.read()),
             instance_id: instance_id.clone(),
             schema: Box::new(schema),
             values,

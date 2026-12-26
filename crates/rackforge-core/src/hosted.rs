@@ -192,32 +192,34 @@ impl LoadedPlugin {
         })
     }
 
-    /// Creates a portable instance after replacing any startup resource paths
-    /// with the supplied private/runtime overrides. Each resource is delivered
-    /// exactly once, before the plugin builds its dynamic catalog.
+    /// Each replacement owns its resource paths for its entire lifetime.
     pub fn create_instance_with_resource_overrides(
         &self,
         overrides: &BTreeMap<String, PathBuf>,
     ) -> Result<PluginInstance<'_>> {
-        let LoadedBackend::Portable(plugin) = &self.backend else {
-            bail!("runtime resource replacement requires a portable wasm-v1 plugin");
-        };
-        Ok(PluginInstance {
-            backend: PluginInstanceBackend::Portable(Box::new(
+        let backend = match &self.backend {
+            LoadedBackend::Native(plugin) => {
+                PluginInstanceBackend::Native(plugin.create_with_resources(overrides)?)
+            }
+            LoadedBackend::Portable(plugin) => PluginInstanceBackend::Portable(Box::new(
                 plugin.create_instance_with_resource_overrides(overrides)?,
             )),
+        };
+        Ok(PluginInstance {
+            backend,
             midi1_scratch: Vec::with_capacity(MAX_REALTIME_EVENTS),
             midi2_scratch: Vec::with_capacity(MAX_REALTIME_EVENTS),
             wide_scratch: Vec::with_capacity(MAX_REALTIME_EVENTS),
         })
     }
 
-    /// Lets a portable plugin authenticate one candidate resource in an empty
-    /// instance, without loading its existing resource set or initializing its
-    /// preset catalog.
+    /// Check one candidate before replacing a file in private storage.
     pub fn validate_resource_file(&self, id: &str, path: impl AsRef<Path>) -> Result<()> {
-        let LoadedBackend::Portable(plugin) = &self.backend else {
-            bail!("runtime resource validation requires a portable wasm-v1 plugin");
+        let plugin = match &self.backend {
+            LoadedBackend::Native(plugin) => {
+                return plugin.validate_resource_file(id, path.as_ref());
+            }
+            LoadedBackend::Portable(plugin) => plugin,
         };
         let mut instance = plugin.module.instantiate()?;
         instance
@@ -875,6 +877,14 @@ impl PluginInstance<'_> {
                 instance.instance.set_parameter(index, value)
             }
         }
+    }
+
+    pub fn panel_reader(&self) -> Option<crate::panel::PanelReader> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let PluginInstanceBackend::Native(instance) = &self.backend {
+            return instance.panel.clone();
+        }
+        None
     }
 
     pub fn get_parameter(&mut self, index: u32) -> Result<f64> {

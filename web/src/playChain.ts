@@ -170,11 +170,6 @@ export function isAddableSuggestion(suggestion: SuggestedEffect): boolean {
  * of unrelated ones: the Concert Grand asks for glue and then a ceiling, in
  * that order, each on a named preset. Taking the whole recommendation should
  * cost what taking a recommendation costs, which is one decision.
- *
- * What it does not do is take it for the player. A suggestion is an opinion
- * about where an instrument sits in a mix, and the instrument is already
- * voiced without it — so this runs when somebody asks, and never on their
- * behalf.
  */
 export function withSuggestedEffects(
   chain: PlayChain,
@@ -191,20 +186,21 @@ export function withSuggestedEffects(
 }
 
 /** A recorded chain, including an empty one, belongs to the player. */
-export function openingPianoChain(
-  instrument: PluginWebDescriptor,
+export function chainToAdopt(
   instrumentId: string,
   chains: PlayChain[] | undefined,
+  suggested: SuggestedChainEntry[] | undefined,
   plugins: PluginWebDescriptor[],
   instances: PluginInstance[],
+  sourcePluginId?: string,
 ): PlayChain | null {
-  if (instrument.plugin_id !== "org.rackforge.concert-grand"
-    || chains?.some((chain) => chain.instrument_id === instrumentId)) return null;
-  const room = instrument.suggested_chain?.find((entry) => entry.plugin === "org.rackforge.rf-reverb");
-  if (!room || !effectPlugins(plugins, instances).some((effect) => effect.plugin_id === room.plugin)) {
+  if (!suggested?.length || chains?.some((chain) => chain.instrument_id === instrumentId)) {
     return null;
   }
-  return withEffect(emptyChain(instrumentId), room.plugin, room.preset);
+  const available = effectPlugins(plugins, instances, sourcePluginId);
+  const empty = emptyChain(instrumentId);
+  const initial = withSuggestedEffects(empty, suggestedEffects(suggested, available, empty));
+  return initial.effects.length ? initial : null;
 }
 
 export type { PlayChainEffect };

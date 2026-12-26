@@ -963,6 +963,7 @@ export interface PluginParameterDescriptor {
 }
 
 export interface PluginParameterSnapshot {
+  panel_base64?: string;
   instance_id: string;
   schema: {
     schema_version: number;

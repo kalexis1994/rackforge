@@ -107,6 +107,32 @@ fn load(store: &Path) -> LoadedPlugin {
     unsafe { LoadedPlugin::load(&package, None, &BTreeMap::new(), None) }.unwrap()
 }
 
+/// Desktop PLAY passes a map even when the plugin uses its startup resources.
+#[test]
+#[ignore = "build rackforge-gain in the same profile first"]
+fn native_abi_accepts_empty_overrides_only() {
+    let package = PluginPackage::open(repository().join("plugins/gain/package")).unwrap();
+    let executable = std::env::current_exe().unwrap();
+    let library = executable.parent().unwrap().parent().unwrap().join(format!(
+        "{}rackforge_gain{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+    ));
+    // SAFETY: this is the workspace's own gain fixture.
+    let plugin =
+        unsafe { LoadedPlugin::load(&package, Some(&library), &BTreeMap::new(), None) }.unwrap();
+    let mut instance = plugin
+        .create_instance_with_resource_overrides(&BTreeMap::new())
+        .unwrap();
+    instance.activate(48_000.0, 256, 2, 2).unwrap();
+    let overrides = BTreeMap::from([("anything".into(), PathBuf::from("other"))]);
+    assert!(
+        plugin
+            .create_instance_with_resource_overrides(&overrides)
+            .is_err()
+    );
+}
+
 #[test]
 fn a_native_build_that_will_not_load_leaves_the_component() {
     let component = wat::parse_str(QUIET).unwrap();

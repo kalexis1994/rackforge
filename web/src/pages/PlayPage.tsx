@@ -9,7 +9,7 @@ import { RfLoader } from "../components/RfLoader";
 import { PluginPickerModal } from "../dialogs/PluginPickerModal";
 import { PresetModal } from "../dialogs/PresetModal";
 import { dispatchCommandAwait } from "../gateway";
-import { type PlayChain, chainOf, openingPianoChain, sameChain } from "../playChain";
+import { type PlayChain, chainOf, chainToAdopt, sameChain } from "../playChain";
 import { usePluginCatalog } from "../pluginCatalog";
 import { formatPluginVersion } from "../pluginPresentation";
 import { type SessionSnapshot } from "../types";
@@ -173,9 +173,11 @@ export function PlayPage({
       return;
     }
     const key = JSON.stringify([activeInstanceId, activeDescriptor.plugin_id]);
-    if (openingAttempt.current === key || pendingChain) return;
-    const initial = openingPianoChain(activeDescriptor, activeInstanceId, snapshot.play_chains,
-      installedPlugins, snapshot.instances);
+    if (openingAttempt.current === key ||
+        (pendingChain?.chain.instrument_id === activeInstanceId &&
+          pendingChain.revision === snapshot.revision)) return;
+    const initial = chainToAdopt(activeInstanceId, snapshot.play_chains,
+      activeDescriptor.suggested_chain, installedPlugins, snapshot.instances, activeDescriptor.plugin_id);
     if (initial) {
       openingAttempt.current = key;
       void dispatchCommandAwait({
@@ -183,7 +185,7 @@ export function PlayPage({
         instrument_id: initial.instrument_id,
         effects: initial.effects,
       }).catch(() => {
-        openingAttempt.current = null;
+        // The gateway reports the failure. Avoid retrying on every snapshot.
       });
     }
   }, [snapshot, pluginCatalog.status, activeDescriptor, activeInstanceId, installedPlugins,

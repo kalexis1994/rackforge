@@ -129,6 +129,8 @@ struct InstallSelectedPluginRequest {
 struct NativeResourcePickRequest {
     kind: ResourceEntryKind,
     #[serde(default)]
+    multiple: bool,
+    #[serde(default)]
     extensions: Vec<String>,
 }
 
@@ -1537,8 +1539,10 @@ async fn pick_native_resource(
 ) -> Response {
     #[cfg(desktop_host)]
     {
+        let multiple = request.multiple && matches!(request.kind, ResourceEntryKind::File);
         let picked = match tokio::task::spawn_blocking(move || {
             let mut dialog = rfd::FileDialog::new().set_title(match request.kind {
+                ResourceEntryKind::File if multiple => "Choose files",
                 ResourceEntryKind::File => "Choose a file",
                 ResourceEntryKind::Directory => "Choose a folder",
             });
@@ -1559,8 +1563,9 @@ async fn pick_native_resource(
                 }
             }
             match request.kind {
-                ResourceEntryKind::File => dialog.pick_file(),
-                ResourceEntryKind::Directory => dialog.pick_folder(),
+                ResourceEntryKind::File if multiple => dialog.pick_files(),
+                ResourceEntryKind::File => dialog.pick_file().map(|path| vec![path]),
+                ResourceEntryKind::Directory => dialog.pick_folder().map(|path| vec![path]),
             }
         })
         .await
@@ -1575,9 +1580,17 @@ async fn pick_native_resource(
             }
             Err(error) => return internal_error(error),
         };
-        match state.resource_browser.register_native_selection(picked) {
-            Ok(selection) => Json(selection).into_response(),
-            Err(error) => resource_error(error),
+        let mut selections = Vec::with_capacity(picked.len());
+        for path in picked {
+            match state.resource_browser.register_native_selection(path) {
+                Ok(selection) => selections.push(selection),
+                Err(error) => return resource_error(error),
+            }
+        }
+        if multiple {
+            Json(selections).into_response()
+        } else {
+            Json(selections.pop()).into_response()
         }
     }
     #[cfg(not(desktop_host))]

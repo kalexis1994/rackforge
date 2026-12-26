@@ -1003,6 +1003,7 @@ impl BrowserHost {
                 values.push(PluginParameterValue { index, value });
             }
             return Ok(ControlResponse::PluginParameters {
+                panel_base64: None,
                 instance_id: instance_id.clone(),
                 schema: Box::new(schema),
                 values,
@@ -1020,6 +1021,7 @@ impl BrowserHost {
             values.push(PluginParameterValue { index, value });
         }
         Ok(ControlResponse::PluginParameters {
+            panel_base64: None,
             instance_id: instance_id.clone(),
             schema: Box::new(schema),
             values,

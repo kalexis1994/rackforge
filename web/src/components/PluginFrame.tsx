@@ -517,6 +517,7 @@ export function PluginFrame({
           ? snapshot.audition
           : null,
       host: {
+        desktop_resource_picker: isDesktopHost(),
         active_mode: snapshot?.active_mode ?? "play",
         master_level: snapshot?.master_level ?? 0,
         master_pan: snapshot?.master_pan ?? 0,
@@ -557,12 +558,22 @@ export function PluginFrame({
 
     let cancelled = false;
     let timer = 0;
+    let lastPanel: string | undefined;
     const synchronize = async () => {
       if (cancelled) return;
       if (document.visibilityState !== "hidden") {
         try {
           const result = await requestPluginParameters(instance.instance_id);
           if (cancelled) return;
+          if (result.instance_id === instance.instance_id && result.panel_base64 &&
+              result.panel_base64 !== lastPanel) {
+            lastPanel = result.panel_base64;
+            postToPlugin(frameRef.current, {
+              protocol: "rackforge.plugin.web@1",
+              kind: "panel_frame",
+              data: lastPanel,
+            });
+          }
           for (const parameter of result.values) {
             if (parameterValues.get(parameter.index) === parameter.value) continue;
             parameterValues.set(parameter.index, parameter.value);
@@ -800,7 +811,9 @@ export function PluginFrame({
         }
       } else if (
         event.data.method === "plugin.select_resource" &&
-        surface === "config" &&
+        (surface === "config" || (surface === "play" && !isolated && isDesktopHost() &&
+          descriptor?.resources.some((resource) => resource.id === params.resource_id &&
+            resource.kind === "file" && !resource.required && resource.data_path))) &&
         typeof params.resource_id === "string"
       ) {
         const resource = descriptor?.resources.find(
@@ -821,12 +834,25 @@ export function PluginFrame({
                 )
                 .slice(0, 16)
             : undefined;
-          bindNativePluginResource({
-            plugin_id: instance.plugin_id,
-            resource_id: resource.id,
-            kind: resource.kind,
-            extensions,
-          })
+          const bind = async () => {
+            const target = { plugin_id: instance.plugin_id, resource_id: resource.id };
+            if (params.multiple === true && resource.kind === "file" && isDesktopHost()) {
+              const selections = await hostJson<ResourceSelection[]>("/api/v1/resources/native-pick", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ kind: "file", multiple: true, extensions }),
+              });
+              const grants: ResourceGrant[] = [];
+              for (const selection of selections) {
+                grants.push(await postResourceApi<ResourceGrant>("/api/v1/resources/bind-selection", {
+                  ...target, selection_id: selection.selection_id,
+                }));
+              }
+              return grants;
+            }
+            return bindNativePluginResource({ ...target, kind: resource.kind, extensions });
+          };
+          bind()
             .then((grant) => respond(true, undefined, grant))
             .catch((error: unknown) =>
               respond(
@@ -986,7 +1012,9 @@ export function PluginFrame({
           .finally(() => setResourceBusy(null));
       } else if (
         event.data.method === "plugin.clear_resource" &&
-        surface === "config" &&
+        (surface === "config" || (surface === "play" && !isolated && isDesktopHost() &&
+          descriptor?.resources.some((resource) => resource.id === params.target_resource_id &&
+            resource.kind === "file" && !resource.required && resource.data_path))) &&
         typeof params.target_resource_id === "string" &&
         descriptor?.resources.some(
           (resource) =>

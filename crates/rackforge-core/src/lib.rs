@@ -34,6 +34,7 @@ pub mod midi_activity;
 pub mod midi_hotplug;
 pub mod midi_trace;
 pub mod package;
+pub mod panel;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod parallel_render;
 pub mod parameter_link;

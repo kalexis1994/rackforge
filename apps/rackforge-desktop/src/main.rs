@@ -11,6 +11,7 @@ mod live_clips;
 mod live_mixer;
 #[cfg(desktop_host)]
 mod message_dialog;
+mod opening;
 #[cfg(desktop_host)]
 #[rustfmt::skip]
 mod paths;
@@ -142,6 +143,7 @@ impl LittleGeometry {
 }
 
 enum AppMode {
+    Opening(Box<opening::Opening>),
     Setup {
         state: Box<setup::SetupState>,
         web_preferences: web::WebServerPreferences,
@@ -694,6 +696,8 @@ struct DesktopApp {
     /// Joined on exit so the controller driver can restore its hardware
     /// before Desktop releases the process and MIDI stack.
     controller_supervisor: Option<std::thread::JoinHandle<()>>,
+    #[cfg(desktop_host)]
+    controller_start: Option<opening::ControllerStart>,
 }
 
 impl DesktopApp {
@@ -703,9 +707,15 @@ impl DesktopApp {
         options: &Options,
         web_servers: web::DesktopWebServers,
         web_control: Receiver<web::DesktopControlCall>,
-        recovery: recovery::Recovery,
+        prepared: opening::Prepared,
     ) -> Result<Self> {
-        let (mut plugins, mut warnings) = load_desktop_plugins(options)?;
+        let opening::Prepared {
+            recovery,
+            mut plugins,
+            mut warnings,
+            #[cfg(desktop_host)]
+            startup_inventory,
+        } = prepared;
         let session_checkpoint = SessionCheckpointStore::live(&options.data_root);
         let session_id = session
             .read()
@@ -808,8 +818,6 @@ impl DesktopApp {
         // the interface a second later with the stream already open --
         // measured at 636 ms of opening every WASAPI endpoint, the playing
         // interface's included, just after startup.
-        #[cfg(desktop_host)]
-        let startup_inventory = desktop_audio::AudioInventory::scan();
         #[cfg(desktop_host)]
         let startup_rows = startup_inventory.as_ref().ok().cloned();
         #[cfg(desktop_host)]
@@ -1101,6 +1109,8 @@ impl DesktopApp {
             next_midi_learn_id: 1,
             controller_shutdown: None,
             controller_supervisor: None,
+            #[cfg(desktop_host)]
+            controller_start: None,
         };
         app.sync_little_plugin_parameters();
         app.sync_little_play_chain();
@@ -8563,7 +8573,7 @@ fn offer_factory_controller_maps(
     store.seed_factory_maps(&factory_maps(&controllers, &layouts))
 }
 
-fn load_desktop_plugins(options: &Options) -> Result<(Vec<DesktopPlugin>, Vec<String>)> {
+fn discover_packages(options: &Options) -> Result<(Vec<PluginPackage>, Vec<String>)> {
     fs::create_dir_all(&options.plugins_root).with_context(|| {
         format!(
             "creating plugin directory {}",
@@ -8586,37 +8596,13 @@ fn load_desktop_plugins(options: &Options) -> Result<(Vec<DesktopPlugin>, Vec<St
     }
     package_roots.sort();
 
-    let mut selected = BTreeMap::<String, (Version, PluginPackage)>::new();
-    let mut warnings = Vec::new();
-    for root in package_roots {
-        let package = match PluginPackage::open(&root) {
-            Ok(package) => package,
-            Err(error) => {
-                warnings.push(format!("{}: {error:#}", root.display()));
-                continue;
-            }
-        };
-        let version = match Version::parse(&package.manifest().version) {
-            Ok(version) => version,
-            Err(error) => {
-                warnings.push(format!(
-                    "{}: invalid plugin version {:?}: {error}",
-                    root.display(),
-                    package.manifest().version
-                ));
-                continue;
-            }
-        };
-        let replace = selected
-            .get(&package.manifest().id)
-            .is_none_or(|(current, _)| version >= *current);
-        if replace {
-            selected.insert(package.manifest().id.clone(), (version, package));
-        }
-    }
+    Ok(PluginPackage::open_latest(package_roots))
+}
 
+fn load_desktop_plugins(options: &Options) -> Result<(Vec<DesktopPlugin>, Vec<String>)> {
+    let (packages, mut warnings) = discover_packages(options)?;
     let mut plugins = Vec::new();
-    for (_, package) in selected.into_values() {
+    for package in packages {
         match load_desktop_plugin(&package, &options.data_root) {
             Ok(plugin) => plugins.push(plugin),
             Err(error) => warnings.push(format!("{}: {error:#}", package.root().display())),
@@ -8684,6 +8670,10 @@ fn versioned_package_roots_with_activation(
 }
 
 fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<DesktopPlugin> {
+    instantiate_plugin(package, load_runtime(package, data_root)?)
+}
+
+fn load_runtime(package: &PluginPackage, data_root: &Path) -> Result<&'static LoadedPlugin> {
     if !matches!(
         package.manifest().kind,
         PluginKind::Instrument | PluginKind::Effect
@@ -8693,17 +8683,23 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
             package.manifest().kind
         );
     }
-    let instance_id = format!("desktop.{}", package.manifest().id);
-    InstanceId::new(instance_id.clone()).map_err(anyhow::Error::msg)?;
-    let version = Version::parse(&package.manifest().version)
-        .with_context(|| format!("invalid plugin version {:?}", package.manifest().version))?;
-
     // SAFETY: Desktop only scans the user's installed RackForge plugin root.
     // Native packages are trusted by the same boundary as the appliance host.
     let loaded = unsafe { LoadedPlugin::load(package, None, &BTreeMap::new(), Some(data_root)) }?;
     // Native plugin libraries are process-lifetime objects. Leaking this box is
     // intentional: unloading while an instance may hold ABI pointers is unsafe.
-    let loaded: &'static LoadedPlugin = Box::leak(Box::new(loaded));
+    Ok(Box::leak(Box::new(loaded)))
+}
+
+fn instantiate_plugin(
+    package: &PluginPackage,
+    loaded: &'static LoadedPlugin,
+) -> Result<DesktopPlugin> {
+    let instance_id = format!("desktop.{}", package.manifest().id);
+    InstanceId::new(instance_id.clone()).map_err(anyhow::Error::msg)?;
+    let version = Version::parse(&package.manifest().version)
+        .with_context(|| format!("invalid plugin version {:?}", package.manifest().version))?;
+
     let mut instance = loaded.create_instance()?;
     let catalog = instance.preset_catalog()?;
     let (banks, sound_summaries, sounds) = desktop_catalog_views(&catalog);
@@ -8754,9 +8750,7 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
     })
 }
 
-fn create_desktop(options: Options) -> Result<DesktopApp> {
-    let recovery = recovery::Recovery::open(&options.data_root)?;
-    let startup = rackforge_core::startup::StartupTimeline::new("desktop");
+fn install_startup_packages(options: &Options) -> Result<()> {
     if !options.install_archives.is_empty() {
         let store_root = options
             .plugin_store_root
@@ -8769,14 +8763,25 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         }
     }
 
-    install_bundled_default_plugin(&options)?;
-    install_bundled_official_plugins(&options)?;
+    install_bundled_default_plugin(options)?;
+    install_bundled_official_plugins(options)?;
     // The controllers RackForge describes from their makers' documentation,
     // installed before the MIDI inputs are matched against the store.
     rackforge_controller_catalog::install_bundled_and_report(
         &options.rackforge_root.join("controllers"),
     );
 
+    ensure_bundled_controller(&options.rackforge_root);
+    #[cfg(desktop_host)]
+    small_controls::ports::refresh(&options.rackforge_root.join("controllers"));
+    Ok(())
+}
+
+fn create_desktop(
+    options: Options,
+    prepared: opening::Prepared,
+    startup: rackforge_core::startup::StartupTimeline,
+) -> Result<DesktopApp> {
     let session = Arc::new(RwLock::new(SessionState::new(
         SessionId::new(DEFAULT_LIVE_SESSION_ID).expect("valid live session id"),
     )));
@@ -8793,9 +8798,6 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         web_control_sender,
     )?;
     let controller_root = options.rackforge_root.join("controllers");
-    ensure_bundled_controller(&options.rackforge_root);
-    #[cfg(desktop_host)]
-    small_controls::ports::refresh(&controller_root);
     let controller_address = web_servers.control_bridge_addr().to_string();
     let mut app = DesktopApp::new(
         Arc::clone(&session),
@@ -8803,7 +8805,7 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         &options,
         web_servers,
         web_control,
-        recovery,
+        prepared,
     )?;
     #[cfg(desktop_host)]
     if app.audio.is_some() {
@@ -8851,17 +8853,15 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
     };
     #[cfg(desktop_host)]
     if app.audio.is_some() {
-        if let Err(error) = controller_ready_receiver.recv_timeout(Duration::from_secs(2)) {
-            eprintln!("DESKTOP_CONTROLLER_STARTUP_DEGRADED error={error}");
-        }
-        startup.advance(rackforge_core::startup::StartupPhase::ControlReady)?;
-        if let Err(error) = app.web_servers.apply(options.web_preferences.clone()) {
-            eprintln!("DESKTOP_BACKGROUND_WEB_FAILED error={error:#}");
-            app.web_preferences.enabled = false;
-        }
-        startup.advance(rackforge_core::startup::StartupPhase::BackgroundReady)?;
+        app.controller_start = Some(opening::ControllerStart::new(
+            controller_ready_receiver,
+            startup,
+        ));
     }
-    app.web_servers.start_controller_displays();
+    #[cfg(desktop_host)]
+    if app.controller_start.is_none() {
+        app.web_servers.start_controller_displays();
+    }
     app.controller_shutdown = Some(controller_shutdown);
     app.controller_supervisor = Some(controller_supervisor);
     Ok(app)
@@ -8948,14 +8948,7 @@ impl RackForgeApp {
     fn initial_mode(startup: Startup) -> Result<AppMode> {
         let mode = match startup {
             Startup::Ready(options) => {
-                let root = options.data_root.clone();
-                match create_desktop(options) {
-                    Ok(app) => AppMode::Desktop(Box::new(app)),
-                    Err(error) => AppMode::Error(
-                        format!("{error:#}"),
-                        recovery::StartupRecovery::available(&root),
-                    ),
-                }
+                AppMode::Opening(Box::new(opening::Opening::start(options)?))
             }
             Startup::FirstStart {
                 web_preferences,
@@ -9048,6 +9041,7 @@ impl eframe::App for RackForgeApp {
         }
 
         let transition = match &mut self.mode {
+            AppMode::Opening(opening) => opening.poll(context).map(Ok),
             AppMode::Setup {
                 state,
                 web_preferences,
@@ -9064,11 +9058,14 @@ impl eframe::App for RackForgeApp {
                             layout,
                             std::mem::take(install_archives),
                         );
-                        create_desktop(options)
+                        opening::Opening::start(options)
+                            .map(|loading| AppMode::Opening(Box::new(loading)))
                     })
                 })
             }
             AppMode::Desktop(app) => {
+                #[cfg(desktop_host)]
+                app.poll_starting_controller();
                 #[cfg(desktop_host)]
                 app.poll_audio_error();
                 #[cfg(desktop_host)]
@@ -9136,7 +9133,7 @@ impl eframe::App for RackForgeApp {
 
         if let Some(result) = transition {
             self.mode = match result {
-                Ok(app) => AppMode::Desktop(Box::new(app)),
+                Ok(mode) => mode,
                 Err(error) => AppMode::Error(format!("{error:#}"), None),
             };
             context.request_repaint();

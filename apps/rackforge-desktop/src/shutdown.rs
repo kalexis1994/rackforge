@@ -686,8 +686,68 @@ impl DesktopShutdown {
     }
 }
 
+pub(super) fn render_opening(context: &egui::Context, phase: &str) {
+    let palette = Palette::for_context(context);
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE.fill(palette.chassis))
+        .show(context, |ui| {
+            let rect = ui.max_rect();
+            let center = rect.center();
+            let painter = ui.painter();
+            paint_glow(painter, center, rect.height() * 0.62, palette);
+            let width = (rect.width() * 0.24).min(rect.height() * 0.38).min(192.);
+            let mark = egui::Rect::from_center_size(
+                center - egui::vec2(0., 38.),
+                MARK_SIZE * (width / MARK_SIZE.x),
+            );
+            paint_mark(painter, mark, palette, palette.chassis);
+            let y = mark.bottom() + 28.;
+            painter.text(
+                egui::pos2(center.x, y),
+                egui::Align2::CENTER_CENTER,
+                "RACKFORGE",
+                egui::FontId::proportional(18.),
+                palette.ink,
+            );
+            let line = egui::Rect::from_center_size(
+                egui::pos2(center.x, y + 28.),
+                egui::vec2(width * 1.25, 3.),
+            );
+            painter.rect_filled(line, 1., palette.line);
+            let t = context.input(|i| (i.time * 3.3).sin() as f32);
+            let segment = egui::Rect::from_center_size(
+                line.center() + egui::vec2(line.width() * 0.38 * t, 0.),
+                egui::vec2(line.width() * 0.24, 3.),
+            );
+            painter.rect_filled(segment, 1., palette.acid);
+            painter.text(
+                egui::pos2(center.x, y + 54.),
+                egui::Align2::CENTER_CENTER,
+                phase,
+                egui::FontId::proportional(14.),
+                palette.muted,
+            );
+        });
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn opening_renders_before_the_web_server_and_audio_are_available() {
+        let context = eframe::egui::Context::default();
+        for dark in [false, true] {
+            context.set_visuals(if dark {
+                eframe::egui::Visuals::dark()
+            } else {
+                eframe::egui::Visuals::light()
+            });
+            let output = context.run(Default::default(), |context| {
+                super::render_opening(context, "Preparing RF-Organ")
+            });
+            assert!(!output.shapes.is_empty());
+        }
+    }
+
     use super::*;
 
     #[test]

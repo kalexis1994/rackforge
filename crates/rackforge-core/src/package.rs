@@ -15,7 +15,42 @@ pub struct PluginPackage {
 
 impl PluginPackage {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let requested = path.as_ref();
+        Self::read_manifest(path.as_ref())?.check_assets()
+    }
+
+    /// Rank by manifest version before reading potentially large branding files.
+    /// Equal versions keep the last root. Fall back if a candidate is incomplete.
+    pub fn open_latest(roots: Vec<PathBuf>) -> (Vec<Self>, Vec<String>) {
+        let mut groups = BTreeMap::<String, Vec<(semver::Version, Self)>>::new();
+        let mut warnings = Vec::new();
+        for root in roots {
+            match Self::read_manifest(&root).and_then(|package| {
+                Ok((semver::Version::parse(&package.manifest.version)?, package))
+            }) {
+                Ok((version, package)) => groups
+                    .entry(package.manifest.id.clone())
+                    .or_default()
+                    .push((version, package)),
+                Err(error) => warnings.push(format!("{}: {error:#}", root.display())),
+            }
+        }
+        let mut selected = Vec::with_capacity(groups.len());
+        for mut candidates in groups.into_values() {
+            candidates.sort_by(|a, b| a.0.cmp(&b.0));
+            for (_, candidate) in candidates.into_iter().rev() {
+                match candidate.check_assets() {
+                    Ok(package) => {
+                        selected.push(package);
+                        break;
+                    }
+                    Err(error) => warnings.push(format!("{error:#}")),
+                }
+            }
+        }
+        (selected, warnings)
+    }
+
+    fn read_manifest(requested: &Path) -> Result<Self> {
         let manifest_path = if requested.is_dir() {
             requested.join(MANIFEST_FILE)
         } else {
@@ -32,9 +67,13 @@ impl PluginPackage {
             .parent()
             .context("plugin manifest has no parent directory")?
             .to_path_buf();
-        validate_branding_assets(&manifest, &root)
-            .with_context(|| format!("validating branding in {}", root.display()))?;
         Ok(Self { root, manifest })
+    }
+
+    fn check_assets(self) -> Result<Self> {
+        validate_branding_assets(&self.manifest, &self.root)
+            .with_context(|| format!("validating branding in {}", self.root.display()))?;
+        Ok(self)
     }
 
     pub fn manifest(&self) -> &PluginManifest {
@@ -156,6 +195,53 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     static SERIAL: AtomicU64 = AtomicU64::new(0);
+
+    #[test]
+    fn catalog_skips_invalid_latest_assets_and_breaks_ties_by_root_order() {
+        let temp = std::env::temp_dir().join(format!(
+            "rf-catalog-{}-{}",
+            std::process::id(),
+            SERIAL.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut roots = Vec::new();
+        for (label, version) in [("first", "1.0.0"), ("broken", "2.0.0"), ("last", "1.0.0")] {
+            let root = temp.join(label);
+            fs::create_dir_all(&root).unwrap();
+            let mut manifest = format!(
+                r#"
+schema_version = 1
+id = "org.rackforge.test-catalog"
+name = "Test"
+vendor = "RackForge"
+version = "{version}"
+kind = "instrument"
+state_version = 1
+[api]
+major = 1
+minor = 5
+[binaries]
+windows-x86_64 = "plugin.dll"
+"#
+            );
+            if label == "broken" {
+                manifest.push_str(
+                    r#"
+[branding]
+icon = "icon.png"
+banner = "banner.png"
+splash = "splash.png"
+"#,
+                );
+            }
+            fs::write(root.join(MANIFEST_FILE), manifest).unwrap();
+            roots.push(root);
+        }
+        let (selected, warnings) = PluginPackage::open_latest(roots);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].root(), temp.join("last"));
+        fs::remove_dir_all(temp).unwrap();
+    }
 
     #[test]
     fn identifies_the_development_platform() {

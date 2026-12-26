@@ -23,7 +23,6 @@ use rackforge_resource_api::{
 };
 use rackforge_resource_host::NativeResourceBrowser;
 use rackforge_session_api::SessionState;
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -2803,17 +2802,9 @@ fn discover_web_packages(state: &WebState) -> anyhow::Result<BTreeMap<String, Pl
     if let Some(store_root) = state.plugin_store_root.as_deref() {
         roots.extend(crate::all_versioned_package_roots(store_root)?);
     }
-    let mut packages = BTreeMap::<String, (Version, PluginWebPackage)>::new();
-    for root in roots {
-        let package = match PluginPackage::open(&root) {
-            Ok(package) => package,
-            Err(_) => continue,
-        };
+    let mut packages = BTreeMap::new();
+    for package in PluginPackage::open_latest(roots).0 {
         let manifest = package.manifest();
-        let version = match Version::parse(&manifest.version) {
-            Ok(version) => version,
-            Err(_) => continue,
-        };
         let root = fs::canonicalize(package.root())?;
         let mut surfaces = Vec::new();
         if let Some(web_ui) = &manifest.web_ui {
@@ -2878,17 +2869,8 @@ fn discover_web_packages(state: &WebState) -> anyhow::Result<BTreeMap<String, Pl
                 resources: manifest.resources.clone(),
             },
         };
-        let replace = packages
-            .get(&manifest.id)
-            .is_none_or(|(current, _)| version >= *current);
-        if replace {
-            packages.insert(manifest.id.clone(), (version, candidate));
-        }
+        packages.insert(manifest.id.clone(),candidate);
     }
-    let packages: BTreeMap<String, PluginWebPackage> = packages
-        .into_iter()
-        .map(|(id, (_, package))| (id, package))
-        .collect();
     *state.web_packages_cache.lock().expect("web package cache") =
         Some((revision, packages.clone()));
     Ok(packages)

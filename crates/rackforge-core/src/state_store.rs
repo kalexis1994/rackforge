@@ -632,27 +632,8 @@ fn temporary_path(destination: &Path) -> PathBuf {
     ))
 }
 
-#[cfg(unix)]
 fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
     fs::rename(temporary, destination).context("atomically replacing state document")
-}
-
-#[cfg(not(unix))]
-fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    if !destination.exists() {
-        return fs::rename(temporary, destination).context("installing state document");
-    }
-    let backup = destination.with_extension("previous-rackforge-state");
-    if backup.exists() {
-        fs::remove_file(&backup)?;
-    }
-    fs::rename(destination, &backup)?;
-    if let Err(error) = fs::rename(temporary, destination) {
-        let _ = fs::rename(&backup, destination);
-        return Err(error).context("installing state document");
-    }
-    fs::remove_file(backup)?;
-    Ok(())
 }
 
 #[cfg(unix)]

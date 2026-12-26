@@ -867,68 +867,27 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
         .data_root
         .as_deref()
         .map(SessionCheckpointStore::live);
-    let (
-        persisted_mode,
-        persisted_active_instance_id,
-        persisted_sound_id,
-        persisted_master_level,
-        persisted_master_pan,
-        persisted_live,
-        persisted_parameter_links,
-    ) = match checkpoint.as_ref() {
-        Some(store) => match (
-            store.active_mode(&session_id),
-            store.active_instance_id(&session_id),
-            store.selected_sound(&session_id, DEFAULT_LIVE_INSTANCE_ID),
-            store.master_level(&session_id),
-            store.master_pan(&session_id),
-            store.live_state(&session_id),
-            store.parameter_links(&session_id),
-        ) {
-            (
-                Ok(mode),
-                Ok(active_instance),
-                Ok(sound_id),
-                Ok(master_level),
-                Ok(master_pan),
-                Ok(live),
-                Ok(parameter_links),
-            ) => (
-                mode,
-                active_instance,
-                sound_id,
-                master_level,
-                master_pan,
-                live,
-                parameter_links,
-            ),
-            (mode, active_instance, sound_id, master_level, master_pan, live, parameter_links) => {
-                if let Err(error) = mode {
-                    eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                }
-                if let Err(error) = sound_id {
-                    eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                }
-                if let Err(error) = active_instance {
-                    eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                }
-                if let Err(error) = master_level {
-                    eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                }
-                if let Err(error) = master_pan {
-                    eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                }
-                if let Err(error) = live {
-                    eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                }
-                if let Err(error) = parameter_links {
-                    eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                }
-                (None, None, None, None, None, None, Vec::new())
-            }
-        },
-        None => (None, None, None, None, None, None, Vec::new()),
+    let restored = checkpoint
+        .as_ref()
+        .map(|store| store.restore(&session_id))
+        .transpose();
+    let (checkpoint, restored) = match restored {
+        Ok(snapshot) => (checkpoint, snapshot.unwrap_or_default()),
+        Err(error) => {
+            eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
+            (None, Default::default())
+        }
     };
+    if restored.recovered_from_backup {
+        eprintln!("SESSION_CHECKPOINT_RECOVERED source=backup");
+    }
+    let persisted_mode = restored.active_mode;
+    let persisted_active_instance_id = restored.active_instance_id;
+    let persisted_sound_id = restored.selected_sounds.get(DEFAULT_LIVE_INSTANCE_ID);
+    let persisted_master_level = restored.master_level;
+    let persisted_master_pan = restored.master_pan;
+    let persisted_live = restored.live;
+    let persisted_parameter_links = restored.parameter_links;
     let packages = discover_plugin_packages(&config.package)?;
     // What each installed plugin lays out for the keyboards, read while the
     // packages still name their roots.
@@ -1006,19 +965,12 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
             );
         }
         let presets = instance.preset_catalog()?;
-        let secondary_persisted = (!is_primary)
-            .then(|| {
-                checkpoint
-                    .as_ref()
-                    .and_then(|store| store.selected_sound(&session_id, instance_id.as_str()).ok())
-                    .flatten()
-            })
-            .flatten();
         let persisted = if is_primary {
-            persisted_sound_id.as_deref()
+            persisted_sound_id
         } else {
-            secondary_persisted.as_deref()
-        };
+            restored.selected_sounds.get(instance_id.as_str())
+        }
+        .map(String::as_str);
         let requested = if is_primary {
             persisted.or(config.preset.as_deref())
         } else {
@@ -1447,16 +1399,8 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
     // The chains the checkpoint kept, less any instrument or effect that
     // is no longer here: a plugin removed since is left out of its chain,
     // and an empty chain preserves the choice to play dry.
-    let persisted_play_chains: Vec<PlayChainState> = checkpoint
-        .as_ref()
-        .and_then(|store| match store.play_chains(&session_id) {
-            Ok(chains) => Some(chains),
-            Err(error) => {
-                eprintln!("SESSION_CHECKPOINT_IGNORED {error:#}");
-                None
-            }
-        })
-        .unwrap_or_default()
+    let persisted_play_chains: Vec<PlayChainState> = restored
+        .play_chains
         .into_iter()
         .filter(|chain| {
             session_instances
@@ -1502,7 +1446,9 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
         }
         None => Vec::new(),
     };
-    if let Some(checkpoint) = &checkpoint {
+    if persisted_mode.is_none()
+        && let Some(checkpoint) = &checkpoint
+    {
         checkpoint
             .save(&session)
             .context("saving initial LIVE session checkpoint")?;

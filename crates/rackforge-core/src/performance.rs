@@ -590,29 +590,9 @@ fn delete_document(directory: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
     fs::rename(temporary, destination)
         .with_context(|| format!("publishing {}", destination.display()))
-}
-
-#[cfg(not(unix))]
-fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    if !destination.exists() {
-        return fs::rename(temporary, destination)
-            .with_context(|| format!("publishing {}", destination.display()));
-    }
-    let backup = destination.with_extension("previous-rackforge-performance");
-    if backup.exists() {
-        fs::remove_file(&backup).with_context(|| format!("removing {}", backup.display()))?;
-    }
-    fs::rename(destination, &backup)
-        .with_context(|| format!("backing up {}", destination.display()))?;
-    if let Err(error) = fs::rename(temporary, destination) {
-        let _ = fs::rename(&backup, destination);
-        return Err(error).with_context(|| format!("publishing {}", destination.display()));
-    }
-    fs::remove_file(&backup).with_context(|| format!("removing {}", backup.display()))
 }
 
 #[cfg(unix)]

@@ -243,12 +243,25 @@ impl BrowserHost {
         let session_id = SessionId::new("browser").map_err(|message| anyhow!(message))?;
         let checkpoint = SessionCheckpointStore::live(&data_root);
 
+        let snapshot = checkpoint.restore(&session_id);
+        let first_start = snapshot
+            .as_ref()
+            .is_ok_and(|state| state.active_mode.is_none());
+        let restored = snapshot.unwrap_or_else(|error| {
+            warnings.push(format!("Could not restore the previous session: {error:#}"));
+            Default::default()
+        });
+        if restored.recovered_from_backup {
+            warnings.push("Recovered the previous session from its backup".into());
+        }
         // What the previous visit left playing. Anything unreadable or no
         // longer installed is ignored rather than refused: a performer opening
         // RackForge should get an instrument, not an explanation.
         for plugin in &mut plugins {
-            if let Ok(Some(sound)) =
-                checkpoint.selected_sound(&session_id, plugin.instance_id.as_str())
+            if let Some(sound) = restored
+                .selected_sounds
+                .get(plugin.instance_id.as_str())
+                .cloned()
                 && plugin
                     .presets
                     .presets
@@ -283,10 +296,8 @@ impl BrowserHost {
             .filter(|instance| !instance.effect)
             .cloned()
             .collect();
-        let restored_instance = checkpoint
-            .active_instance_id(&session_id)
-            .ok()
-            .flatten()
+        let restored_instance = restored
+            .active_instance_id
             .and_then(|id| InstanceId::new(id).ok())
             .filter(|id| {
                 instruments
@@ -302,28 +313,16 @@ impl BrowserHost {
         let session = SessionState {
             schema_version: SESSION_SCHEMA_VERSION,
             revision: Revision::ZERO,
-            active_mode: checkpoint
-                .active_mode(&session_id)
-                .ok()
-                .flatten()
-                .unwrap_or(SurfaceMode::Play),
-            master_level: checkpoint
-                .master_level(&session_id)
-                .ok()
-                .flatten()
-                .unwrap_or(MasterLevel::UNITY),
-            master_pan: checkpoint
-                .master_pan(&session_id)
-                .ok()
-                .flatten()
-                .unwrap_or(MasterPan::CENTER),
+            active_mode: restored.active_mode.unwrap_or(SurfaceMode::Play),
+            master_level: restored.master_level.unwrap_or(MasterLevel::UNITY),
+            master_pan: restored.master_pan.unwrap_or(MasterPan::CENTER),
             live: performance.initial_live_state(),
             active_instance_id,
             instances,
             audition: None,
             program_draft: None,
             parameter_links: Vec::new(),
-            play_chains: checkpoint.play_chains(&session_id).unwrap_or_default(),
+            play_chains: restored.play_chains,
             session_id,
         };
 
@@ -378,7 +377,9 @@ impl BrowserHost {
             eprintln!("PLAY_CHAIN_RESTORE_FAILED reason={}", failure.message);
         }
         host.sync_controller();
-        host.save_checkpoint();
+        if first_start {
+            host.save_checkpoint();
+        }
         Ok(host)
     }
 

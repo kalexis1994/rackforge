@@ -707,38 +707,26 @@ impl DesktopApp {
             .expect("session lock poisoned")
             .session_id
             .clone();
-        let restored_mode = match session_checkpoint.active_mode(&session_id) {
-            Ok(mode) => mode,
+        let (restored, first_start) = match session_checkpoint.restore(&session_id) {
+            Ok(snapshot) => {
+                let missing = snapshot.active_mode.is_none();
+                (snapshot, missing)
+            }
             Err(error) => {
                 warnings.push(format!(
-                    "Could not restore the previous session ({error:#}); using safe defaults"
+                    "Could not restore the previous session ({error:#}). Using safe defaults."
                 ));
-                None
+                (Default::default(), false)
             }
         };
-        let restored_active_instance = if restored_mode.is_some() {
-            session_checkpoint
-                .active_instance_id(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!(
-                        "Could not restore the active plugin ({error:#}); using the first available plugin"
-                    ));
-                    None
-                })
-        } else {
-            None
-        };
+        if restored.recovered_from_backup {
+            warnings.push("Recovered the previous session from its backup".into());
+        }
+        let restored_mode = restored.active_mode;
+        let restored_active_instance = restored.active_instance_id;
         if restored_mode.is_some() {
             for plugin in &mut plugins {
-                let restored_sound = session_checkpoint
-                    .selected_sound(&session_id, &plugin.instance_id)
-                    .unwrap_or_else(|error| {
-                        warnings.push(format!(
-                            "Could not restore {}'s program ({error:#})",
-                            plugin.name
-                        ));
-                        None
-                    });
+                let restored_sound = restored.selected_sounds.get(&plugin.instance_id).cloned();
                 let Some(sound_id) = restored_sound else {
                     continue;
                 };
@@ -777,33 +765,10 @@ impl DesktopApp {
                 "Saved plugin instance {restored:?} is unavailable; using the first available plugin"
             ));
         }
-        let restored_master_level =
-            session_checkpoint
-                .master_level(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!("Could not restore master volume: {error:#}"));
-                    None
-                });
-        let restored_master_pan =
-            session_checkpoint
-                .master_pan(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!("Could not restore master pan: {error:#}"));
-                    None
-                });
-        let restored_parameter_links = session_checkpoint
-            .parameter_links(&session_id)
-            .unwrap_or_else(|error| {
-                warnings.push(format!("Could not restore MIDI parameter links: {error:#}"));
-                Vec::new()
-            });
-        let restored_play_chains =
-            session_checkpoint
-                .play_chains(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!("Could not restore the PLAY effects: {error:#}"));
-                    Vec::new()
-                });
+        let restored_master_level = restored.master_level;
+        let restored_master_pan = restored.master_pan;
+        let restored_parameter_links = restored.parameter_links;
+        let restored_play_chains = restored.play_chains;
         let performance_repository = PerformanceRepository::load_or_empty(Some(&options.data_root))
             .context("loading Desktop performance library")?;
         // Where LIVE was, kept across a restart. The saved session was
@@ -812,21 +777,17 @@ impl DesktopApp {
         // again once the app exists, through the same path as LOAD; until
         // then nothing is claimed to be playing.
         let mut restored_live_target = None;
-        let restored_live = match session_checkpoint.live_state(&session_id) {
-            Ok(Some(mut live)) if live.validate(performance_repository.library()).is_ok() => {
+        let restored_live = match restored.live {
+            Some(mut live) if live.validate(performance_repository.library()).is_ok() => {
                 restored_live_target = live.active.take();
                 live.deactivate();
                 Some(live)
             }
-            Ok(Some(_)) => {
+            Some(_) => {
                 warnings.push("The saved LIVE position no longer matches the library".into());
                 None
             }
-            Ok(None) => None,
-            Err(error) => {
-                warnings.push(format!("Could not restore the LIVE position: {error:#}"));
-                None
-            }
+            None => None,
         };
         *performance_revision_shared
             .write()
@@ -997,10 +958,13 @@ impl DesktopApp {
                 warnings.push(format!("Could not restore the PLAY effects: {error}"));
             }
         }
-        if let Err(error) =
-            session_checkpoint.save(&session.read().expect("session lock poisoned").clone())
-        {
-            warnings.push(format!("Could not save the restored session: {error:#}"));
+        // Never publish the transient, deactivated LIVE target. A successful
+        // activation saves its own checkpoint, as do subsequent user edits.
+        if first_start {
+            let initial = session.read().expect("session lock poisoned").clone();
+            if let Err(error) = session_checkpoint.save(&initial) {
+                warnings.push(format!("Could not save the initial session: {error:#}"));
+            }
         }
 
         let status = if plugins.is_empty() {

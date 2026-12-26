@@ -10,6 +10,39 @@ ROOT = Path(__file__).resolve().parents[2]
 
 PROBE = r'''
 #[test]
+fn restart_after_writer_exits_without_cleanup() {
+    use std::process::Command;
+    const CHILD: &str = "RACKFORGE_REHEARSAL_WRITER";
+    let root = std::env::current_dir().unwrap().join("abandoned-writer");
+    let store = SessionCheckpointStore::live(&root);
+    let id = SessionId::new("audit.session").unwrap();
+    let mut state = SessionState::new(id.clone());
+    state.active_mode = SurfaceMode::Live;
+    let pending = store.path.with_extension("json.tmp");
+    if std::env::var_os(CHILD).is_some() {
+        let writer = fs::File::options().write(true).open(store.path.with_extension("lock")).unwrap();
+        writer.try_lock().unwrap();
+        fs::write(&pending, b"{").unwrap();
+        // Exit without dropping the lock or running any cleanup code.
+        std::process::exit(23);
+    }
+    assert!(!root.exists());
+    store.save(&state).unwrap();
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "restart_after_writer_exits_without_cleanup"])
+        .env(CHILD, "1")
+        .status().unwrap();
+    assert_eq!(status.code(), Some(23));
+    assert_eq!(fs::read(&pending).unwrap(), b"{");
+    let restarted = SessionCheckpointStore::live(&root);
+    assert_eq!(restarted.active_mode(&id).unwrap(), Some(SurfaceMode::Live));
+    state.active_mode = SurfaceMode::Play;
+    restarted.save(&state).unwrap();
+    assert_eq!(restarted.active_mode(&id).unwrap(), Some(SurfaceMode::Play));
+    assert!(!pending.exists());
+}
+
+#[test]
 fn restart_between_backup_and_publish() {
     let dir = std::env::current_dir().unwrap().join("fixture");
     assert!(!dir.exists());
@@ -42,7 +75,8 @@ def main():
     output = ROOT / "target" / "audit-v1"
     output.mkdir(exist_ok=True, parents=True)
     source = ROOT / "crates/rackforge-core/src/session_checkpoint.rs"
-    if "previous-rackforge-session" not in source.read_text(encoding="utf-8"):
+    protocol = source.with_suffix("") / "publication.rs"
+    if "previous-rackforge-session" not in protocol.read_text(encoding="utf-8"):
         raise SystemExit("Checkpoint protocol changed. Review the simulated interruption.")
     with tempfile.TemporaryDirectory(dir=output) as directory:
         work = Path(directory)

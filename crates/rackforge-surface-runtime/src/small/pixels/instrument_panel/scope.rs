@@ -22,7 +22,15 @@ fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
             let side = if channel == 0 { 1. } else { -1. };
             0.5 + side * (0.24 + 0.2 * amount * phase.sin())
         }
-        Diagram::TinePiano
+        Diagram::GrandPiano
+        | Diagram::PianoAction
+        | Diagram::PianoStrings
+        | Diagram::Dampers
+        | Diagram::Microphones
+        | Diagram::AcousticRoom
+        | Diagram::KeyAttack
+        | Diagram::MechanicalNoise
+        | Diagram::TinePiano
         | Diagram::Hammer
         | Diagram::Tonebar
         | Diagram::Pickup

@@ -543,6 +543,7 @@ fn inspect_small_instrument_actions() -> anyhow::Result<()> {
                 | "org.rackforge.lab.rf-d-voice"
                 | "org.rackforge.rf-epiano"
                 | "org.rackforge.rftines"
+                | "org.rackforge.concert-grand"
         ) {
             menu.sync_active_mode(rackforge_surface_runtime::ActiveMode::Play);
             menu.show_small_active_mode();

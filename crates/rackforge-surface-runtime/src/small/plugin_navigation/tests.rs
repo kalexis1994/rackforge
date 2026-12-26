@@ -722,9 +722,15 @@ fn preview_instrument_sections() {
         use crate::small::instrument_panel::Diagram;
         if matches!(
             section.diagram,
-            Diagram::ReedPiano | Diagram::Tremolo | Diagram::Crossfade
+            Diagram::ReedPiano | Diagram::Tremolo | Diagram::Crossfade | Diagram::GrandPiano
         ) {
-            for control in &section.controls {
+            let grand = section.diagram == Diagram::GrandPiano;
+            let animated = if grand {
+                &section.controls[..1]
+            } else {
+                &section.controls[..]
+            };
+            for control in animated {
                 let schema = menu.plugin_parameter_schema.as_ref().unwrap();
                 let parameter = schema
                     .parameters
@@ -734,12 +740,25 @@ fn preview_instrument_sections() {
                 let index = parameter.index;
                 let original = menu.plugin_parameter_value(parameter);
                 let mut drawings = std::collections::BTreeSet::new();
-                for setting in [0., 0.5, 1.] {
+                let settings = if grand {
+                    let positions: Vec<_> = spec["actions"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter(|action| action["parameter"] == control.parameter)
+                        .map(|action| action["value"].as_f64().unwrap())
+                        .collect();
+                    assert_eq!(positions.len(), 4);
+                    positions
+                } else {
+                    vec![0., 0.5, 1.]
+                };
+                for setting in settings {
                     menu.sync_instance_parameter("one", index, setting);
                     let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
                     let frame = screen.artwork().encode(PixelFormat::MonoPages);
                     // Compare only the illustration, excluding text, dial readouts and footer.
-                    let width = if section.diagram == Diagram::ReedPiano {
+                    let width = if grand || section.diagram == Diagram::ReedPiano {
                         56
                     } else {
                         80
@@ -830,7 +849,8 @@ fn preview_instrument_sections() {
                 );
             }
         }
-        if section.uses_rotary_controls()
+        if section.diagram.is_acoustic_panel()
+            || section.uses_rotary_controls()
             || matches!(
                 section.diagram,
                 Diagram::TinePiano
@@ -848,6 +868,17 @@ fn preview_instrument_sections() {
             )
         {
             for binding in &section.controls {
+                if binding.optional
+                    && !menu
+                        .plugin_parameter_schema
+                        .as_ref()
+                        .unwrap()
+                        .parameters
+                        .iter()
+                        .any(|p| p.id == binding.parameter)
+                {
+                    continue;
+                }
                 enter(&mut menu, &ui, &[EncoderPress]);
                 assert_eq!(
                     menu.page,

@@ -26,11 +26,21 @@ pub(super) struct Binding {
     pub label: String,
     #[serde(default)]
     pub choice_labels: Vec<String>,
+    #[serde(default)]
+    pub optional: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Diagram {
+    GrandPiano,
+    PianoAction,
+    PianoStrings,
+    Dampers,
+    Microphones,
+    AcousticRoom,
+    KeyAttack,
+    MechanicalNoise,
     TinePiano,
     Hammer,
     Tonebar,
@@ -73,6 +83,22 @@ pub(crate) struct Panel {
     pub count: usize,
 }
 
+impl Diagram {
+    pub(super) fn is_acoustic_panel(self) -> bool {
+        matches!(
+            self,
+            Self::GrandPiano
+                | Self::PianoAction
+                | Self::PianoStrings
+                | Self::Dampers
+                | Self::Microphones
+                | Self::AcousticRoom
+                | Self::KeyAttack
+                | Self::MechanicalNoise
+        )
+    }
+}
+
 impl Section {
     pub(super) fn uses_rotary_controls(&self) -> bool {
         self.rotary_controls
@@ -113,7 +139,17 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
             return Err("Unexpected mixer rows".into());
         }
         let range = match section.diagram {
-            Diagram::Hammer | Diagram::StereoPulse | Diagram::ReedPiano => 3..=3,
+            Diagram::GrandPiano
+            | Diagram::PianoAction
+            | Diagram::Dampers
+            | Diagram::AcousticRoom
+            | Diagram::MechanicalNoise
+            | Diagram::Hammer
+            | Diagram::StereoPulse
+            | Diagram::ReedPiano => 3..=3,
+            Diagram::PianoStrings => 3..=4,
+            Diagram::Microphones => 4..=4,
+            Diagram::KeyAttack => 2..=2,
             Diagram::TinePiano => 3..=4,
             Diagram::Tonebar | Diagram::Pickup => 4..=4,
             Diagram::Tremolo | Diagram::Crossfade => 1..=1,
@@ -140,6 +176,9 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
                     | Diagram::Stereo
             ))
             || !range.contains(&section.controls.len())
+            || section.controls.iter().enumerate().any(|(index, binding)| {
+                binding.optional && (index < *range.start() || index + 1 != section.controls.len())
+            })
             || section.when.as_ref().is_some_and(|condition| {
                 !clean(&condition.parameter) || condition.parameter.len() > 96
             })

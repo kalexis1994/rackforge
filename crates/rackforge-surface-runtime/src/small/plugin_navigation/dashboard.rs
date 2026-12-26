@@ -83,10 +83,16 @@ impl Menu {
         let mut levels = Vec::new();
         let mut steps = Vec::new();
         for (slot, control) in section.controls.iter().enumerate() {
-            let descriptor = schema
+            let Some(descriptor) = schema
                 .parameters
                 .iter()
-                .find(|p| p.id == control.parameter && !p.flags.read_only)?;
+                .find(|p| p.id == control.parameter && !p.flags.read_only)
+            else {
+                if control.optional {
+                    continue;
+                }
+                return None;
+            };
             let current = self.plugin_parameter_value(descriptor);
             if section.diagram == Diagram::Scanner && slot == 0 {
                 let crate::ParameterKind::Enum { choices, .. } = &descriptor.kind else {

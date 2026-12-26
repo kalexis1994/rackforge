@@ -21,7 +21,8 @@ impl Canvas {
                 | Diagram::Pickup
                 | Diagram::StereoPulse
         );
-        let split = if tines {
+        let acoustic = panel.diagram.is_acoustic_panel();
+        let split = if acoustic || tines {
             (width * 44 / 100).min(width.saturating_sub(59))
         } else if panel.diagram == Diagram::ReedPiano {
             (width * 46 / 100).min(width.saturating_sub(57))
@@ -38,7 +39,9 @@ impl Canvas {
         };
         self.ink = Role::Face;
         self.fill(drawing.x, drawing.y, drawing.width, drawing.height);
-        if tines {
+        if acoustic {
+            self.acoustic_panel(drawing, panel, home.selected);
+        } else if tines {
             self.tine_panel(drawing, panel, home.selected);
         } else if panel.diagram == Diagram::ReedPiano {
             self.reed_piano(drawing, panel, home.selected);
@@ -69,7 +72,9 @@ impl Canvas {
                 width: width - split - 2 * pad,
                 height: top + (index + 1) * height / rows - y - gap,
             };
-            let accent = if tines {
+            let accent = if acoustic {
+                super::acoustic::accent(panel.diagram)
+            } else if tines {
                 super::tine_piano::accent(panel.diagram)
             } else if panel.diagram == Diagram::ReedPiano {
                 super::reed_piano::DIAL_COLORS[index]
@@ -86,7 +91,9 @@ impl Canvas {
             };
             if spacious {
                 let inset = (line.height / 6).max(2);
-                let label_width = if tines {
+                let label_width = if acoustic {
+                    line.width * 43 / 100
+                } else if tines {
                     line.width / 2
                 } else if panel.diagram == Diagram::ReedPiano {
                     line.width * 3 / 5

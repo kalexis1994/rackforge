@@ -8,8 +8,10 @@ use crate::small::{
     instrument_panel::{Diagram, Panel},
 };
 
+mod acoustic;
 mod analog;
 mod console;
+mod drawing;
 mod fm;
 mod focus;
 mod illustrated;
@@ -36,6 +38,9 @@ impl Canvas {
         }
         if w >= 100 && h >= 30 {
             match panel.diagram {
+                diagram if diagram.is_acoustic_panel() && h >= 32 => {
+                    return self.illustrated_panel(home, panel);
+                }
                 Diagram::TinePiano
                 | Diagram::Hammer
                 | Diagram::Tonebar

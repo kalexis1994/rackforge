@@ -134,6 +134,27 @@ Example section from an envelope panel
 }
 ```
 
+## Acoustic piano panels
+
+The following diagrams expect controls in the order shown. Artwork follows
+the current settings, including the action type and lid opening.
+
+| Diagram | Controls |
+| --- | --- |
+| `grand_piano` | Lid opening, brightness, output level |
+| `piano_action` | Action type, dynamics, strike point |
+| `piano_strings` | Length, tension, unison, optional reference pitch |
+| `dampers` | Decay, damper strength, last damped note |
+| `microphones` | Distance, stereo width, pattern, gain |
+| `acoustic_room` | Room size, wall hardness, air |
+| `key_attack` | Thump and chiff |
+| `mechanical_noise` | Action, release and pedal levels |
+
+A final binding beyond the diagram's minimum count may declare
+`"optional": true`. SMALL omits that row and its encoder stop when the
+installed schema lacks a writable parameter. Required bindings still
+participate in the normal fallback checks.
+
 ## Illustrated instrument sections
 
 Use `illustrated` with three editable controls. The first control supplies

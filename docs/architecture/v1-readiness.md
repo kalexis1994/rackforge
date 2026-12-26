@@ -6,7 +6,7 @@ Baseline [fc83dbda](https://github.com/kalexis1994/rackforge/tree/fc83dbda52610d
 
 This is a review of the host workspace. It covers the architecture of all 41 Cargo members, the web client and packaging, with deeper source tracing of the Windows performance path. External instruments, firmware and controller repositories are consumers at the boundary. This review does not certify their DSP, audit every line, or qualify physical devices. The proposed release scope and thresholds below require product approval.
 
-**Stage 2 follow-up.** The [recovery implementation and rehearsal](session-recovery.md) supersede the original Windows R1 result below. The interruption regression now passes. Isolated Desktop program installation covers failed program saves. R2 remains open for Live rack activation and lost replies.
+**Stage 2 follow-up.** The [recovery implementation and rehearsal](session-recovery.md) supersede the original Windows R1 result below. The interruption regression now passes. Isolated Desktop program installation covers failed program saves. [Stage 3](live-performance.md#desktop-activation-and-cancellation) covers Desktop rack cancellation and lost replies. R2 remains open for end-to-end device qualification and recovery after editing an active rack.
 
 ## Decision register
 

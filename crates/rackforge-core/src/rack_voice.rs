@@ -12,6 +12,7 @@
 //! hardware capture and telemetry between them. A host without that loop
 //! uses [`RackEngine`], which is the same pieces in the same order.
 
+pub mod handoff;
 mod main_send;
 pub use main_send::MainSendControl;
 

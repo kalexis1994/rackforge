@@ -899,6 +899,9 @@ pub const LANE_SLOTS: usize = 4;
 /// control on the surface. The library's Part bindings count the same deck.
 pub const MAX_SEQUENCER_LANES: usize = MAX_PART_PATTERN_BINDINGS;
 
+mod part_activation;
+pub use part_activation::PartActivation;
+
 /// Translates one pressed host action — the transport-independent vocabulary
 /// a `.rfcontroller` maps its buttons to — into the sequencer command it
 /// means, against the host's current state. `TapTempo` translates to nothing
@@ -2477,6 +2480,27 @@ mod tests {
             }
             other => panic!("unexpected command {other:?}"),
         }
+
+        let mut incoming = part.clone();
+        incoming.patterns.push(SongPartPatternBinding {
+            lane: 3,
+            pattern_id: library_patterns[0].id.clone(),
+        });
+        let (mut plan, warnings) = PartActivation::prepare(&incoming, &library_patterns);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("pattern.deleted"));
+        let mut staged = SequencerEngine::new(48_000.0).unwrap();
+        plan.arm(&mut staged);
+        plan.arm(&mut staged);
+        let boundary = staged.boundary(SequencerQuantize::NextBar);
+        for index in [2, 3] {
+            assert_eq!(
+                staged.lanes[index].pending.as_ref().unwrap().at_beat,
+                boundary
+            );
+            assert_eq!(staged.slot_names[index][0].as_deref(), Some("four"));
+        }
+        assert!(!staged.status().lanes[5].queued);
 
         // And the commands drive the engine as-is: lane 2 ends up armed.
         let mut engine = SequencerEngine::new(48_000.0).expect("engine");

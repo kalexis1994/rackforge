@@ -113,6 +113,18 @@ released. The Raspberry Pi 4 profile currently admits up to eight simultaneous
 enabled Slots; the persisted contract remains independent of that platform
 capacity.
 
+## Desktop activation and cancellation
+
+[Desktop](../../apps/rackforge-desktop/src/live_activation.rs) builds the candidate rack, parameter links, mixer and Part launch plan before delivery. It checks that the proposed session events apply before submitting a rack change. Desktop holds the session write guard while waiting for confirmation. A stalled device can delay session readers during the control timeout.
+
+Each audio stream has one [exchange slot](../../crates/rackforge-core/src/rack_voice/handoff.rs). A command carries its generation and a wake-up channel. At the block boundary the renderer tries the slot once, checks the generation and swaps the rack. The renderer leaves the displaced engine and pattern references in the slot. The control thread reclaims them after the exchange. A queue rejection or a cancellation before the swap leaves the previous rack active. A delayed command cannot claim the next generation.
+
+After the three-second wait, Desktop checks the applied generation under the same guard used for the exchange. If the callback already swapped the rack, a missing wake-up produces `LIVE_RACK_RECONCILED` and a successful activation. Otherwise taking the candidate cancels the change. The wait deadline bounds the notification wait. A callback already inside the short exchange must finish before Desktop can read the decision. Only a confirmed change publishes the new slot identities, mixer, session and asynchronous checkpoint request. Session durability still requires the writer to flush.
+
+The [Part plan](../../crates/rackforge-core/src/sequencer/part_activation.rs) compiles valid bindings off the audio thread. One block arms all resolved lanes for the same next bar. Missing, duplicate or rejected bindings appear in Desktop status and the `LIVE_PART_PARTIAL` log. Unbound lanes retain their manual launches. Rack previews and reloads do not trigger Part patterns.
+
+Run `cargo test --locked -p rackforge-core handoff`, `cargo test --locked -p rackforge-core --test rack_engine cancelled_activation` and `cargo test --locked -p rackforge-core a_part_activation`. The tests exercise a lost acknowledgement, rejection, stale delivery during a retry, disposal on the control thread, note release and mixed output from distinct Wasm instruments. Live library edits have a separate durable commit point. A reload failure after editing an active rack still requires operator attention. Device loss, sustained pedal changes and effect tails need hardware qualification.
+
 ## Bootstrap and evolution
 
 An installation without performance documents imports the plugin's current

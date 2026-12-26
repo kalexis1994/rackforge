@@ -1,5 +1,12 @@
 mod master_effects;
 mod program_swap;
+use rackforge_core::rack_voice::handoff as rack_handoff;
+
+struct RackChange {
+    rack: Option<Box<DesktopRack>>,
+    part: rackforge_core::sequencer::PartActivation,
+}
+type RackHandoff = Arc<rack_handoff::Handoff<RackChange>>;
 
 use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -1039,6 +1046,7 @@ pub struct DesktopAudio {
     _input_stream: Option<cpal::Stream>,
     midi_supervisor: MidiSupervisor,
     command_sender: SyncSender<AudioCommand>,
+    rack_handoff: RackHandoff,
     /// Notes played on a surface, sharing the hardware MIDI queue.
     injected_midi: SyncSender<MidiPacket>,
     last_strike: Arc<AtomicU64>,
@@ -1207,7 +1215,9 @@ impl DesktopAudio {
         let callback_channels = device_channels;
         let (clock_sender, clock_receiver) = mpsc::sync_channel::<u8>(1024);
         spawn_clock_writer(clock_receiver);
+        let rack_handoff = RackHandoff::default();
         let mut processor = AudioProcessor {
+            rack_handoff: rack_handoff.clone(),
             pending_program: None,
             voices,
             active_voice,
@@ -1371,6 +1381,7 @@ impl DesktopAudio {
             _input_stream: input_stream,
             midi_supervisor,
             command_sender,
+            rack_handoff,
             injected_midi,
             last_strike: Arc::clone(&last_strike),
             controller_receiver,
@@ -1707,18 +1718,27 @@ impl DesktopAudio {
         self.send_command(AudioCommand::ReplaceVoice(voice))
     }
 
-    /// Puts a LIVE Rack on stage in place of the active voice, or takes it
-    /// off with `None`. The Rack it replaces is dropped here, never on the
-    /// audio thread.
-    pub fn set_rack(&self, rack: Option<RackEngine<'static>>) -> Result<()> {
-        let (reply, receiver) = mpsc::sync_channel(1);
-        self.send_command(AudioCommand::SetRack {
+    pub fn set_rack(
+        &self,
+        rack: Option<RackEngine<'static>>,
+        part: rackforge_core::sequencer::PartActivation,
+    ) -> Result<u64> {
+        let change = RackChange {
             rack: rack.map(|rack| Box::new(DesktopRack(rack))),
-            reply,
-        })?;
-        let retired = receive_control_response(receiver, "change the LIVE Rack")?;
-        drop(retired);
-        Ok(())
+            part,
+        };
+        let confirmation =
+            self.rack_handoff
+                .submit(change, CONTROL_RESPONSE_TIMEOUT, |request| {
+                    self.send_command(AudioCommand::SetRack(request))
+                })?;
+        if confirmation.reconciled {
+            eprintln!(
+                "LIVE_RACK_RECONCILED generation={}",
+                confirmation.generation
+            );
+        }
+        Ok(confirmation.generation)
     }
 
     pub fn set_master_level(&self, level: MasterLevel) -> Result<()> {
@@ -1932,12 +1952,7 @@ impl DesktopAudio {
 
 enum AudioCommand {
     SelectPlugin(String),
-    /// Puts a Rack on stage, or takes it off with `None`; the Rack it
-    /// replaces comes back, to be dropped off the audio thread.
-    SetRack {
-        rack: Option<Box<DesktopRack>>,
-        reply: SyncSender<std::result::Result<Option<Box<DesktopRack>>, String>>,
-    },
+    SetRack(rack_handoff::Request),
     SaveActiveState {
         reply: SyncSender<std::result::Result<Vec<u8>, String>>,
     },
@@ -2426,6 +2441,7 @@ impl MasterBalance {
 }
 
 struct AudioProcessor {
+    rack_handoff: RackHandoff,
     pending_program: Option<program_swap::Pending<AudioVoice>>,
     voices: Vec<AudioVoice>,
     active_voice: usize,
@@ -2968,11 +2984,11 @@ impl AudioProcessor {
         }
         while let Ok(command) = self.command_receiver.try_recv() {
             match command {
-                AudioCommand::SetRack { rack, reply } => {
-                    let retired = std::mem::replace(&mut self.rack, rack);
-                    // Handed back to be dropped off this thread. Only when the
-                    // caller has already given up waiting does it drop here.
-                    let _ = reply.try_send(Ok(retired));
+                AudioCommand::SetRack(request) => {
+                    self.rack_handoff.process(request, |change| {
+                        std::mem::swap(&mut self.rack, &mut change.rack);
+                        change.part.arm(&mut self.sequencer);
+                    });
                 }
                 AudioCommand::SelectPlugin(instance_id) => {
                     let index = self

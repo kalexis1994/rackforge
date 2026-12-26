@@ -4,6 +4,7 @@
 mod desktop_audio;
 #[cfg(desktop_host)]
 mod desktop_webview;
+mod live_activation;
 #[cfg(desktop_host)]
 mod live_clips;
 #[cfg(desktop_host)]
@@ -5983,7 +5984,13 @@ impl DesktopApp {
         let after = active(self.performance_repository.library(), &session);
         drop(session);
         match (before, after) {
-            (Some(_), None) => self.take_rack_off_stage(),
+            (Some(_), None) => {
+                if let Err(error) = self.take_rack_off_stage() {
+                    self.status =
+                        format!("Rack removed from library but audio release failed: {error}");
+                    eprintln!("LIVE_RACK_RELEASE_FAILED error={error}");
+                }
+            }
             (Some(a), Some(b)) if a != b => self.reload_live_rack("saved"),
             _ => {}
         }
@@ -6104,142 +6111,6 @@ impl DesktopApp {
     /// Puts a LIVE target on stage: every Slot of its Rack, built and played
     /// in place of the active voice, then the Part's sequencer freight,
     /// quantised to the next bar. LIVE records the Rack only once it plays.
-    fn activate_live_target(
-        &mut self,
-        location: rackforge_performance_api::LiveLocation,
-        command: Option<CommandRef>,
-    ) -> Result<Vec<EventEnvelope>, String> {
-        let active_mode = self
-            .session
-            .read()
-            .expect("session lock poisoned")
-            .active_mode;
-        if active_mode != SurfaceMode::Live {
-            return Err("LIVE targets can only be activated while LIVE is active".into());
-        }
-        let (rack, part_commands) = {
-            let library = self.performance_repository.library();
-            // Every saved Rack is offered and every saved Rack loads, as on
-            // the appliance: `enabled` stays in the data, unused.
-            let rack = library
-                .resolve_playable(&location)
-                .map_err(|error| error.to_string())?;
-            let commands = library
-                .resolve_part(&location)
-                .map(|part| {
-                    rackforge_core::sequencer::part_launch_commands(part, &library.patterns)
-                })
-                .unwrap_or_default();
-            (rack, commands)
-        };
-        self.put_rack_on_stage(self.performance_repository.library(), &rack)?;
-        self.previewed_rack_name = None;
-        let events = self.apply_program_events(
-            vec![SessionEvent::LiveTargetActivated {
-                location,
-                rack_id: rack.id.clone(),
-            }],
-            command,
-        )?;
-        self.persist_session_checkpoint();
-        // The Part's patterns go out once the Rack is on stage: queued
-        // before, a load that failed left them playing over the old one. A
-        // binding that fails never fails the activation; the show goes on
-        // with the lanes that resolve.
-        for part_command in part_commands {
-            match self
-                .audio
-                .as_ref()
-                .map(|audio| audio.sequencer_command(part_command))
-            {
-                Some(Ok(Ok(()))) => {}
-                Some(Ok(Err(reason))) => {
-                    eprintln!("SEQUENCER_PART_QUEUE_REJECTED reason={reason}");
-                }
-                Some(Err(error)) => {
-                    eprintln!("SEQUENCER_PART_QUEUE_UNREACHABLE reason={error:#}");
-                    break;
-                }
-                None => break,
-            }
-        }
-        Ok(events)
-    }
-
-    /// Builds a Rack's Slots from the loaded plugins -- each Slot's own
-    /// instance, with its sound from the store and the links to its
-    /// parameters -- and puts it on stage in place of the active voice. The
-    /// voice and its chain are left as they are, for PLAY.
-    fn put_rack_on_stage(
-        &self,
-        library: &rackforge_performance_api::PerformanceLibrary,
-        rack: &rackforge_performance_api::RackDefinition,
-    ) -> Result<(), String> {
-        #[cfg(desktop_host)]
-        {
-            let audio = self
-                .audio
-                .as_ref()
-                .ok_or("The audio engine is not running; the Rack cannot be loaded")?;
-            let specs =
-                rackforge_core::rack_voice::rack_runtime_specs(library, rack, &self.state_store)
-                    .map_err(|error| format!("{} cannot be built: {error:#}", rack.name))?;
-            if let Some(missing) = specs.iter().find(|spec| {
-                !self
-                    .plugins
-                    .iter()
-                    .any(|plugin| plugin.plugin_id == spec.plugin_id)
-            }) {
-                return Err(format!(
-                    "{} needs {}, which is not installed here",
-                    rack.name, missing.plugin_id
-                ));
-            }
-            let plugins = self
-                .plugins
-                .iter()
-                .map(|plugin| (plugin.plugin_id.clone(), plugin.runtime))
-                .collect();
-            let mut engine = rackforge_core::rack_voice::RackEngine::build(
-                &plugins,
-                &specs,
-                audio.sample_rate(),
-                desktop_audio::MAX_RACK_BLOCK_FRAMES,
-                2,
-            )
-            .map_err(|error| format!("{} cannot be built: {error:#}", rack.name))?;
-            // Retain only slot identities and schemas. MIDI Learn can then
-            // refresh links off the audio thread without reloading the Rack.
-            let staged_slots: Vec<_> = specs
-                .iter()
-                .filter_map(|spec| {
-                    Some((
-                        spec.slot_id.clone(),
-                        engine.link_target_plugin(&spec.slot_id)?,
-                    ))
-                })
-                .collect();
-            let links = self
-                .session
-                .read()
-                .expect("session lock poisoned")
-                .parameter_links
-                .clone();
-            engine.set_parameter_links(self.rack_parameter_links(&links, &staged_slots));
-            let slots = engine.slot_count();
-            let mixer = live_mixer::LiveMixer::attach(&mut engine, rack, audio.sample_rate());
-            audio
-                .set_rack(Some(engine))
-                .map_err(|error| format!("{} cannot be put on stage: {error:#}", rack.name))?;
-            self.staged_slots.replace(staged_slots);
-            self.live_mixer.replace(mixer);
-            println!("LIVE_RACK_ON_STAGE rack={} slots={slots}", rack.id);
-        }
-        #[cfg(not(desktop_host))]
-        let _ = (library, rack);
-        Ok(())
-    }
-
     /// The session's links that name one of this Rack's Slots, compiled
     /// against the Slot's plugin. A controller that is not connected waits.
     #[cfg(desktop_host)]
@@ -6304,22 +6175,6 @@ impl DesktopApp {
             }
         }
         compiled_links
-    }
-
-    /// Takes the Rack off the stage; the active voice plays again.
-    fn take_rack_off_stage(&mut self) {
-        #[cfg(desktop_host)]
-        if let Some(audio) = &self.audio
-            && let Err(error) = audio.set_rack(None)
-        {
-            eprintln!("LIVE_RACK_RELEASE_FAILED error={error:#}");
-            return;
-        }
-        #[cfg(desktop_host)]
-        self.live_mixer.take();
-        #[cfg(desktop_host)]
-        self.staged_slots.take();
-        self.previewed_rack_name = None;
     }
 
     /// The Rack LIVE names, built again: after its definition changed, or
@@ -6408,21 +6263,15 @@ impl DesktopApp {
         }
 
         let events = {
-            let mut session = self.session.write().expect("session lock poisoned");
+            let shared = self.session.clone();
+            let mut session = shared.write().expect("session lock poisoned");
+            let mut candidate = session.clone();
             let session_events = desktop_active_mode_events(&session, mode);
-
-            let mut events = Vec::with_capacity(session_events.len());
-            for session_event in session_events {
-                let revision = session.revision.next()?;
-                let event = EventEnvelope {
-                    schema_version: SESSION_SCHEMA_VERSION,
-                    revision,
-                    command: command.clone(),
-                    event: session_event,
-                };
-                session.apply(&event)?;
-                events.push(event);
+            let events = Self::apply_events_to(&mut candidate, session_events, command)?;
+            if mode == SurfaceMode::Play {
+                self.take_rack_off_stage()?;
             }
+            *session = candidate;
             events
         };
 
@@ -6431,9 +6280,6 @@ impl DesktopApp {
         if mode == SurfaceMode::Play {
             let snapshot = self.performance_snapshot();
             self.menu.sync_performance_snapshot(snapshot);
-            // PLAY's voice never left: taking the Rack off the stage is all
-            // there is to going back.
-            self.take_rack_off_stage();
         }
 
         self.status = format!("Active mode: {active_mode:?}");

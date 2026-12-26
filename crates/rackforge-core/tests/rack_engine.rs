@@ -251,6 +251,54 @@ fn both_slots() -> Vec<RackSlotRuntimeSpec> {
 }
 
 #[test]
+fn cancelled_activation_preserves_a_held_note_and_skips_stale_rack_on_retry() {
+    use rackforge_core::rack_voice::handoff::Handoff;
+    use std::time::Duration;
+
+    let specs = both_slots();
+    let mut active = Harness::new(&specs[..1], 0);
+    let cancelled = Harness::new(&specs, 0);
+    let next = Harness::new(&specs[1..], 0);
+    let exchange = Handoff::default();
+    let mut delayed = None;
+    active
+        .engine
+        .route(note(0x90, 60), None, &mut Default::default());
+    assert_eq!(active.block(FRAMES), 1.0);
+    // Keep B's notification channel open and starve the consumer past
+    // the deadline. Deliver its queue entry only after C is ready.
+    let result = exchange.submit(cancelled.engine, Duration::ZERO, |request| {
+        delayed = Some(request);
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(active.block(FRAMES), 1.0);
+    let confirmed = exchange
+        .submit(next.engine, Duration::from_secs(1), |request| {
+            exchange.process(delayed.unwrap(), |rack| {
+                std::mem::swap(rack, &mut active.engine)
+            });
+            assert_eq!(active.block(FRAMES), 1.0);
+            active
+                .engine
+                .route(note(0x80, 60), None, &mut Default::default());
+            assert_eq!(active.block(FRAMES), 0.0);
+            exchange.process(request, |rack| std::mem::swap(rack, &mut active.engine));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(confirmed.generation, 2);
+    active
+        .engine
+        .route(note(0x90, 60), None, &mut Default::default());
+    assert_eq!(active.block(FRAMES), 10.0);
+    active
+        .engine
+        .route(note(0x80, 60), None, &mut Default::default());
+    assert_eq!(active.block(FRAMES), 0.0);
+}
+
+#[test]
 fn every_instrument_in_a_rack_sounds_at_once() {
     for workers in [0, 4] {
         let mut rack = Harness::new(&both_slots(), workers);

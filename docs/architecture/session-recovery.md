@@ -120,6 +120,6 @@ Rendering alone exceeded the block budget zero times across 18,000 blocks. One l
 
 ## Remaining qualification
 
-- Qualify audio interface deadlines with production instruments, real devices and long shows. A separate audio generation protocol is needed for rack activation after a control timeout.
+- Qualify audio interface deadlines with production instruments, real devices and long shows. Exercise the [Desktop generation protocol](live-performance.md#desktop-activation-and-cancellation) during hardware failure and recovery.
 - Exercise forced termination at each publication boundary, disk exhaustion, abrupt power loss, browser persistence across tab reloads and native filesystems on each release target.
 - Verify migration and rollback with real user libraries. A session checkpoint alone cannot replace a verified project backup.

@@ -6,7 +6,7 @@ Baseline [fc83dbda](https://github.com/kalexis1994/rackforge/tree/fc83dbda52610d
 
 This is a review of the host workspace. It covers the architecture of all 41 Cargo members, the web client and packaging, with deeper source tracing of the Windows performance path. External instruments, firmware and controller repositories are consumers at the boundary. This review does not certify their DSP, audit every line, or qualify physical devices. The proposed release scope and thresholds below require product approval.
 
-**Stage 2 follow-up.** The [recovery implementation and rehearsal](session-recovery.md) supersede the original Windows R1 result below. The interruption regression now passes. Isolated Desktop program installation covers failed program saves. [Stage 3](live-performance.md#desktop-activation-and-cancellation) covers Desktop rack cancellation and lost replies. R2 remains open for end-to-end device qualification and recovery after editing an active rack.
+**Stage 2 follow-up.** The [recovery implementation and rehearsal](session-recovery.md) supersede the original Windows R1 result below. The interruption regression now passes. Isolated Desktop program installation covers failed program saves. [Stage 3](live-performance.md#desktop-activation-and-cancellation) covers Desktop rack cancellation and lost replies. Desktop stages active edits under the undo journal and restores documents on audio rejection. Windows testing covered RF-Concert Grand through RF-Rig Ambient Wash, RF-Organ, sustained changes and one physical Arturia disconnect with a held organ note. The player heard the note release and played again after reconnect without restarting Desktop. The same rack and MIDI source returned. The WASAPI run used approximately 480 frames at 48 kHz. Lower latencies, device loss during the journal decision and failure of the compensating reload still need separate qualification.
 
 ## Decision register
 
@@ -15,7 +15,7 @@ P0 blocks the affected release promise. P1 requires evidence or a documented res
 | ID | Priority | Evidence | Responsible area | Release condition |
 | --- | --- | --- | --- | --- |
 | R1 | P0 | Reproduced on Windows | Core storage | Interrupted replacement recovers committed state |
-| R2 | P0 | Reachable ordering, fault test pending | Desktop and session | A timed-out change never silently diverges from the audible rack |
+| R2 | P0 | Desktop fault tests and Windows rehearsal passed, additional device coverage pending | Desktop and session | A timed-out change never silently diverges from the audible rack |
 | R3 | P0 for hang survival | Source and published capability | Runtime and parallel render | Demonstrate containment per execution profile or narrow the promise |
 | R4 | P0 for merge | CI and local reproduction | Build | Required contracts run to completion on the candidate |
 | R5 | P1 | Callback work identified | Audio and sequencer | Bound command cost and measure the render deadline under load |

@@ -100,13 +100,22 @@ impl PerformanceRepository {
         candidate: &PerformanceLibrary,
         checkpoint: Option<&SessionState>,
     ) -> Result<()> {
+        self.publish_with_stage(candidate, checkpoint, || Ok(()))
+    }
+
+    fn publish_with_stage(
+        &self,
+        candidate: &PerformanceLibrary,
+        checkpoint: Option<&SessionState>,
+        activate: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
         let Some(directory) = &self.root else {
-            return Ok(());
+            return activate();
         };
         let root = directory.parent().context("missing project root")?;
         let changes = documents(&self.library, candidate)?;
         if changes.is_empty() && checkpoint.is_none() {
-            return Ok(());
+            return activate();
         }
         let paths = changes.iter().map(Document::path);
         #[cfg(not(target_arch = "wasm32"))]
@@ -122,7 +131,8 @@ impl PerformanceRepository {
             if let Some(state) = checkpoint {
                 SessionCheckpointStore::live(root).save(state)?;
             }
-            Ok(())
+            // A rejected audio exchange is still inside the undo journal.
+            activate()
         })
     }
 }
@@ -137,6 +147,22 @@ impl PerformanceRepository {
         edits: impl IntoIterator<Item = PerformanceEdit>,
         session: &mut SessionState,
         writer: &SessionWriter,
+    ) -> Result<()> {
+        self.commit_staged_edits(expected, edits, session, writer, |_, _| {
+            Ok(None::<fn() -> Result<()>>)
+        })
+    }
+
+    /// Prepare before touching disk. Run the returned exchange after all writes
+    /// and before retiring the journal. A staged rack also checkpoints its
+    /// current target when the edit did not change the session revision.
+    pub fn commit_staged_edits<F: FnOnce() -> Result<()>>(
+        &mut self,
+        expected: &LibraryRevision,
+        edits: impl IntoIterator<Item = PerformanceEdit>,
+        session: &mut SessionState,
+        writer: &SessionWriter,
+        prepare: impl FnOnce(&PerformanceLibrary, &SessionState) -> Result<Option<F>>,
     ) -> Result<()> {
         let (candidate, live) = self.prepare_live_edits(expected, edits, &session.live)?;
         let updated = if session.live != live {
@@ -154,7 +180,15 @@ impl PerformanceRepository {
         } else {
             None
         };
-        self.commit_candidate(candidate, updated.as_ref(), Some(writer))?;
+        let next = updated.as_ref().unwrap_or(session);
+        if let Some(activate) = prepare(&candidate, next)? {
+            writer.commit_revision(next.revision, || {
+                self.publish_with_stage(&candidate, Some(next), activate)
+            })?;
+            self.library = candidate;
+        } else {
+            self.commit_candidate(candidate, updated.as_ref(), Some(writer))?;
+        }
         if let Some(state) = updated {
             *session = state
         }

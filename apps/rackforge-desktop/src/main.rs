@@ -5959,45 +5959,6 @@ impl DesktopApp {
         }
     }
 
-    fn commit_performance(
-        &mut self,
-        expected: &rackforge_performance_api::LibraryRevision,
-        edits: impl IntoIterator<Item = rackforge_performance_api::PerformanceEdit>,
-    ) -> Result<()> {
-        let _change = rackforge_core::persistence::changes::writing(&self.options.data_root);
-        let active = |library: &rackforge_performance_api::PerformanceLibrary,
-                      session: &SessionState| {
-            session
-                .live
-                .active_rack_id
-                .as_ref()
-                .and_then(|id| library.racks.iter().find(|rack| &rack.id == id).cloned())
-        };
-        let mut session = self.session.write().expect("session lock poisoned");
-        let before = active(self.performance_repository.library(), &session);
-        self.performance_repository.commit_live_edits(
-            expected,
-            edits,
-            &mut session,
-            &self.session_checkpoint,
-        )?;
-        let after = active(self.performance_repository.library(), &session);
-        drop(session);
-        match (before, after) {
-            (Some(_), None) => {
-                if let Err(error) = self.take_rack_off_stage() {
-                    self.status =
-                        format!("Rack removed from library but audio release failed: {error}");
-                    eprintln!("LIVE_RACK_RELEASE_FAILED error={error}");
-                }
-            }
-            (Some(a), Some(b)) if a != b => self.reload_live_rack("saved"),
-            _ => {}
-        }
-        self.publish_performance_revision();
-        Ok(())
-    }
-
     /// Publishes the library's revision to the web layer; each session
     /// socket compares and pushes a fresh snapshot to its own client.
     fn publish_performance_revision(&self) {

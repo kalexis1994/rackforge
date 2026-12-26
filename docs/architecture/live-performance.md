@@ -123,7 +123,11 @@ After the three-second wait, Desktop checks the applied generation under the sam
 
 The [Part plan](../../crates/rackforge-core/src/sequencer/part_activation.rs) compiles valid bindings off the audio thread. One block arms all resolved lanes for the same next bar. Missing, duplicate or rejected bindings appear in Desktop status and the `LIVE_PART_PARTIAL` log. Unbound lanes retain their manual launches. Rack previews and reloads do not trigger Part patterns.
 
-Run `cargo test --locked -p rackforge-core handoff`, `cargo test --locked -p rackforge-core --test rack_engine cancelled_activation` and `cargo test --locked -p rackforge-core a_part_activation`. The tests exercise a lost acknowledgement, rejection, stale delivery during a retry, disposal on the control thread, note release and mixed output from distinct Wasm instruments. Live library edits have a separate durable commit point. A reload failure after editing an active rack still requires operator attention. Device loss, sustained pedal changes and effect tails need hardware qualification.
+Run `cargo test --locked -p rackforge-core handoff`, `cargo test --locked -p rackforge-core --test rack_engine cancelled_activation` and `cargo test --locked -p rackforge-core a_part_activation`. The tests exercise a lost acknowledgement, rejection, stale delivery during a retry, disposal on the control thread, note release and mixed output from distinct Wasm instruments. The [Desktop edit coordinator](../../apps/rackforge-desktop/src/live_activation/edits.rs) resolves the sounding location on both sides of an edit. It compares child rack routes even if the active Song Part keeps the same root. Inactive edits bypass audio. A replacement prepares its plugins, parameter links and mixer before any file changes. Removing the active target uses the same exchange to release the rack.
+
+The [transaction](../../crates/rackforge-core/src/performance/transaction.rs) writes documents and a checkpoint under the pending undo journal, then requests the block boundary exchange. Rejection restores the original files and leaves the old session and library revision visible. After confirmation, retiring the journal commits the edit. If retirement itself fails, Desktop attempts to rebuild the previous rack. A failure of that compensating exchange requires a restart. Rebuilding a graph cannot rewind samples already played or reproduce exact internal effect state. The session write lock covers preparation, storage and confirmation, so readers can wait during slow edits.
+
+Run `cargo test --locked -p rackforge-core staged_` to exercise preparation failure, checkpoint failure, rejection after the writes and recovery on reopen. The controller release test counts overlapping attacks per channel and key. The multi-source stress test runs 48 disconnect cycles across three racks and checks the mixed output after each release.
 
 ### Held notes, sustain and effect tails
 
@@ -135,7 +139,7 @@ The stage reserves space for two outgoing racks. Rapid changes keep racks with h
 
 Held notes have no time limit within that capacity. After release, a rack retires after two consecutive seconds below a stereo peak of 0.00001 or eight seconds of tail playback. The last 40 ms before the hard limit fade to zero. This bounds continuous output but can truncate very long reverbs or delays with gaps of two seconds or more.
 
-Run `cargo test --locked -p rackforge-core --test rack_engine continuity` for deterministic transitions. Run `cargo test --locked --release -p rackforge-core --test rack_engine measure_overlapping_racks -- --ignored --nocapture` for 10,000 blocks per overlap level at 48 kHz and 64 frames. Each rack contains a single synthetic Wasm instrument. Hardware qualification still needs real instrument and effect chains under load.
+Run `cargo test --locked -p rackforge-core --test rack_engine continuity` for deterministic transitions. Run `cargo test --locked --release -p rackforge-core --test rack_engine measure_overlapping_racks -- --ignored --nocapture` for 10,000 blocks per overlap level at 48 kHz and 64 frames. Each rack contains a single synthetic Wasm instrument. The [Windows rehearsal](v1-readiness.md) exercised one instrument and effect chain. Qualify heavier loads separately.
 
 ## Bootstrap and evolution
 

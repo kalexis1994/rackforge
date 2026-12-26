@@ -1,5 +1,6 @@
 //! Publish the session and mixer only after the block boundary confirms the rack.
 use super::*;
+mod edits;
 use rackforge_core::sequencer::PartActivation;
 use rackforge_performance_api::{LiveLocation, PerformanceLibrary, RackDefinition};
 
@@ -74,6 +75,21 @@ impl DesktopApp {
         library: &PerformanceLibrary,
         rack: &RackDefinition,
     ) -> Result<PreparedRack, String> {
+        let links = self
+            .session
+            .read()
+            .expect("session lock poisoned")
+            .parameter_links
+            .clone();
+        self.prepare_with_links(library, rack, &links)
+    }
+
+    fn prepare_with_links(
+        &self,
+        library: &PerformanceLibrary,
+        rack: &RackDefinition,
+        links: &[ParameterLink],
+    ) -> Result<PreparedRack, String> {
         #[cfg(desktop_host)]
         {
             let audio = self
@@ -118,13 +134,7 @@ impl DesktopApp {
                     ))
                 })
                 .collect();
-            let links = self
-                .session
-                .read()
-                .expect("session lock poisoned")
-                .parameter_links
-                .clone();
-            engine.set_parameter_links(self.rack_parameter_links(&links, &staged_slots));
+            engine.set_parameter_links(self.rack_parameter_links(links, &staged_slots));
             let mixer = live_mixer::LiveMixer::attach(&mut engine, rack, audio.sample_rate());
 
             Ok(PreparedRack {
@@ -135,7 +145,7 @@ impl DesktopApp {
         }
         #[cfg(not(desktop_host))]
         {
-            let _ = (library, rack);
+            let _ = (library, rack, links);
             Ok(PreparedRack {})
         }
     }
@@ -169,6 +179,12 @@ impl DesktopApp {
     }
 
     pub(super) fn take_rack_off_stage(&mut self) -> Result<(), String> {
+        self.release_stage()?;
+        self.previewed_rack_name = None;
+        Ok(())
+    }
+
+    fn release_stage(&self) -> Result<(), String> {
         #[cfg(desktop_host)]
         {
             if let Some(audio) = &self.audio {
@@ -179,7 +195,6 @@ impl DesktopApp {
             self.live_mixer.take();
             self.staged_slots.take();
         }
-        self.previewed_rack_name = None;
         Ok(())
     }
 }

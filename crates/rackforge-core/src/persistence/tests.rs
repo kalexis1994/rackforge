@@ -472,3 +472,145 @@ fn failed_program_install_restores_artifacts_program_and_selection() -> Result<(
     );
     Ok(())
 }
+
+#[test]
+fn staged_edit_rejection_restores_disk_session_and_revision_before_retry() -> Result<()> {
+    use rackforge_performance_api::PerformanceEdit::*;
+    let fixture = Fixture::new();
+    fixture.project()?;
+    let root = fixture.data();
+    let mut repository = PerformanceRepository::inspect(&root)?;
+    let mut session = fixture.session();
+    session.active_mode = SurfaceMode::Live;
+    session.live = repository.initial_live_state();
+    let store = SessionCheckpointStore::live(&root);
+    store.save(&session)?;
+    let writer = SessionWriter::start(store.clone())?;
+    let revision = repository.revision();
+    let initial = session.live.clone();
+    let original = repository.library().clone();
+    let edits = [
+        DeleteSetlist {
+            setlist_id: original.setlists[0].id.clone(),
+        },
+        DeleteSong {
+            song_id: original.songs[0].id.clone(),
+        },
+        DeleteRack {
+            rack_id: original.racks[0].id.clone(),
+        },
+    ];
+    let initial_revision = session.revision;
+    let rejected = repository.commit_staged_edits(
+        &revision,
+        edits.clone(),
+        &mut session,
+        &writer,
+        |candidate, next| {
+            assert!(candidate.racks.is_empty());
+            assert!(next.live.active.is_none());
+            assert!(!root.join(".rackforge-edit.pending").exists());
+            Ok(Some(|| {
+                assert!(root.join(".rackforge-edit.pending").exists());
+                assert!(
+                    PerformanceRepository::inspect(&root)?
+                        .library()
+                        .racks
+                        .is_empty()
+                );
+                anyhow::bail!("audio queue full")
+            }))
+        },
+    );
+    assert!(
+        rejected
+            .unwrap_err()
+            .to_string()
+            .contains("audio queue full")
+    );
+    assert_eq!(session.revision, initial_revision);
+    assert_eq!(session.live, initial);
+    assert_eq!(repository.revision(), revision);
+    assert_eq!(PerformanceRepository::inspect(&root)?.library(), &original);
+    assert_eq!(store.live_state(&session.session_id)?, Some(initial));
+    assert!(!root.join(".rackforge-edit.pending").exists());
+    repository.commit_staged_edits(&revision, edits, &mut session, &writer, |_, _| {
+        Ok(Some(|| Ok(())))
+    })?;
+    assert!(session.live.active.is_none());
+    assert!(
+        PerformanceRepository::inspect(&root)?
+            .library()
+            .racks
+            .is_empty()
+    );
+    assert_eq!(
+        store.live_state(&session.session_id)?,
+        Some(session.live.clone())
+    );
+    Ok(())
+}
+
+#[test]
+fn staged_rack_replacement_never_activates_after_a_failed_write() -> Result<()> {
+    use rackforge_performance_api::PerformanceEdit::PutRack;
+    let fixture = Fixture::new();
+    fixture.project()?;
+    let root = fixture.data();
+    let mut repository = PerformanceRepository::inspect(&root)?;
+    let mut session = fixture.session();
+    session.active_mode = SurfaceMode::Live;
+    session.live = repository.initial_live_state();
+    let store = SessionCheckpointStore::live(&root);
+    // A different committed checkpoint forces a real write. An identical
+    // snapshot is deliberately deduplicated before opening the temp file.
+    store.save(&fixture.session())?;
+    let writer = SessionWriter::start(store.clone())?;
+    let revision = repository.revision();
+    let mut rack = repository.library().racks[0].clone();
+    rack.name = "Replacement".into();
+    let edit = PutRack { rack };
+    let blocked = root.join("sessions/live.main.json.tmp");
+    fs::create_dir(&blocked)?;
+    let error = repository.commit_staged_edits::<fn() -> Result<()>>(
+        &revision,
+        [edit.clone()],
+        &mut session,
+        &writer,
+        |_, _| anyhow::bail!("missing instrument"),
+    );
+    assert_eq!(error.unwrap_err().to_string(), "missing instrument");
+    let error =
+        repository.commit_staged_edits(&revision, [edit.clone()], &mut session, &writer, |_, _| {
+            Ok(Some(|| panic!("audio changed before disk was ready")))
+        });
+    assert!(error.is_err());
+    assert_eq!(repository.revision(), revision);
+    assert_eq!(PerformanceRepository::inspect(&root)?.revision(), revision);
+    fs::remove_dir(blocked)?;
+    let applied = std::cell::Cell::new(false);
+    repository.commit_staged_edits(&revision, [edit], &mut session, &writer, |library, next| {
+        assert_eq!(
+            library
+                .resolve_playable(next.live.active.as_ref().unwrap())?
+                .name,
+            "Replacement"
+        );
+        Ok(Some(|| {
+            applied.set(true);
+            Ok(())
+        }))
+    })?;
+    assert!(applied.get());
+    let reopened = PerformanceRepository::inspect(&root)?;
+    assert_eq!(repository.revision(), reopened.revision());
+    let live = store.live_state(&session.session_id)?.unwrap();
+    assert_eq!(
+        reopened
+            .library()
+            .resolve_playable(live.active.as_ref().unwrap())?
+            .name,
+        "Replacement"
+    );
+    Ok(())
+}

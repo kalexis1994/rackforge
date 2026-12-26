@@ -246,3 +246,29 @@ fn measure_overlapping_racks() {
         );
     }
 }
+
+#[test]
+fn repeated_disconnects_across_racks_keep_the_other_keyboard_playing() {
+    let mut stage = Stage::new(false);
+    for generation in 0..48 {
+        let port = 10 + generation;
+        stage.send(port, [0xb0, 64, 127]);
+        stage.send(port, [0x90, 60, 80]);
+        stage.expect(1.);
+        stage.change(10.);
+        stage.send(port, [0x90, 60, 90]);
+        stage.expect(11.);
+        stage.change(100.);
+        stage.send(2, [0x90, 60, 100]);
+        stage.expect(111.);
+        // The controller disconnects with both attacks and the pedal down.
+        stage.send(port, [0xb0, 64, 0]);
+        stage.send(port, [0x80, 60, 0]);
+        stage.send(port, [0x80, 60, 0]);
+        stage.expect(100.);
+        stage.send(2, [0x90, 60, 0]);
+        stage.expect(0.);
+        stage.change(1.);
+        stage.expect(0.);
+    }
+}

@@ -399,6 +399,21 @@ undo, minimum and maximum positions on monochrome and color screens.
 Run `cargo test --locked -p rackforge-surface-runtime --lib plugin_interface`
 and `cargo test --locked -p rackforge-desktop small_symbols` for host checks.
 
+## Conditional instrument pages and tine pianos
+
+An optional section `when` matches an enum parameter and its numeric value,
+just like a menu item. Page counts and navigation include only visible
+sections. Put mutually exclusive layouts next to one another and optional
+pages last to keep shared pages at stable positions. The selecting control
+keeps focus across variants even when its position changes.
+
+The `tine_piano` view binds two portable or three console dials followed by
+the panel selector. `hammer` takes hardness, mass and touch. `tonebar` takes
+tine mass, sustain, bell and twist. `pickup` takes gap, alignment, pole radius
+and model. These drawings illustrate settings, not calibrated geometry.
+The `stereo_pulse` view uses enable, speed and depth to illustrate opposing
+gain curves. It does not sample the output or run a second audio clock.
+
 ## Reed piano and single-control views
 
 The `reed_piano` section takes three controls in rail order. Their normalized

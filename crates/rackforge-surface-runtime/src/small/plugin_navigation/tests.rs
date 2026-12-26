@@ -600,6 +600,30 @@ fn instrument_sections_separate_page_turns_from_control_focus() {
 }
 
 #[test]
+fn switching_variant_keeps_the_selector_focused_and_hides_inactive_pages() {
+    let ui = parse(r#"{"schema_version":2,"plugin_id":"test","home":{"layout":"instrument","sections":[
+        {"title":"Soft","diagram":"analog","when":{"parameter":"shape","value":10},
+         "controls":[{"parameter":"gain","label":"Vol"},{"parameter":"shape","label":"Panel"}]},
+        {"title":"Hard","diagram":"analog","when":{"parameter":"shape","value":20},
+         "controls":[{"parameter":"gain","label":"Vol"},{"parameter":"enabled","label":"On"},{"parameter":"shape","label":"Panel"}]},
+        {"title":"Extra","diagram":"analog","when":{"parameter":"shape","value":20},
+         "controls":[{"parameter":"gain","label":"Vol"},{"parameter":"enabled","label":"On"}]}
+    ]}}"#).unwrap();
+    let mut menu = instrument();
+    assert_eq!(
+        enter(&mut menu, &ui, &[EncoderPress, EncoderRight]).title,
+        "Soft"
+    );
+    menu.sync_instance_parameter("one", 2, 20.);
+    let home = menu.plugin_dashboard(&ui).unwrap();
+    assert_eq!(home.tiles[home.selected].label, "Panel");
+    assert_eq!(enter(&mut menu, &ui, &[Button3]).title, "Extra");
+    menu.sync_instance_parameter("one", 2, 10.);
+    assert_eq!(enter(&mut menu, &ui, &[]).title, "Soft");
+    assert_eq!(menu.plugin_dashboard(&ui).unwrap().panel.unwrap().count, 1);
+}
+
+#[test]
 fn mixer_requires_matching_waveform_switches_in_channel_order() {
     let spec = r#"{"schema_version":2,"plugin_id":"test","home":{"layout":"instrument","sections":[
         {"title":"Mixer","diagram":"oscillator_mixer","illustration_rows":[
@@ -658,11 +682,22 @@ fn preview_instrument_sections() {
     menu.sync_active_plugin("one", id, &name, vec![], None);
     menu.sync_plugin_parameters(schema, values);
     menu.page = Page::PluginLibrary;
-    for i in 0..ui.sections.len() {
+    let sections: Vec<_> = ui
+        .sections
+        .iter()
+        .filter(|section| {
+            section
+                .when
+                .as_ref()
+                .is_none_or(|c| menu.matches_choice(c) == Some(true))
+        })
+        .collect();
+    assert!(!sections.is_empty());
+    for (i, section) in sections.into_iter().enumerate() {
         for (w, h) in [(64, 32), (108, 56), (128, 64), (240, 128), (480, 272)] {
             let viewport = Viewport::new(w, h).unwrap();
             let mut screen = menu.render_small_with_interface(viewport, |_| Some(&ui));
-            assert_eq!(screen.title, ui.sections[i].title);
+            assert_eq!(screen.title, section.title);
             screen.stage = Some(
                 crate::small::StageHeader::Play {
                     plugin: name.clone(),
@@ -686,10 +721,10 @@ fn preview_instrument_sections() {
         }
         use crate::small::instrument_panel::Diagram;
         if matches!(
-            ui.sections[i].diagram,
+            section.diagram,
             Diagram::ReedPiano | Diagram::Tremolo | Diagram::Crossfade
         ) {
-            for control in &ui.sections[i].controls {
+            for control in &section.controls {
                 let schema = menu.plugin_parameter_schema.as_ref().unwrap();
                 let parameter = schema
                     .parameters
@@ -704,7 +739,7 @@ fn preview_instrument_sections() {
                     let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
                     let frame = screen.artwork().encode(PixelFormat::MonoPages);
                     // Compare only the illustration, excluding text, dial readouts and footer.
-                    let width = if ui.sections[i].diagram == Diagram::ReedPiano {
+                    let width = if section.diagram == Diagram::ReedPiano {
                         56
                     } else {
                         80
@@ -725,7 +760,7 @@ fn preview_instrument_sections() {
                 menu.sync_instance_parameter("one", index, original);
             }
         }
-        for row in &ui.sections[i].illustration_rows {
+        for row in &section.illustration_rows {
             let schema = menu.plugin_parameter_schema.as_ref().unwrap();
             let wave = schema
                 .parameters
@@ -769,7 +804,7 @@ fn preview_instrument_sections() {
             menu.sync_instance_parameter("one", index, previous_wave);
             menu.sync_instance_parameter("one", switch, previous_switch);
         }
-        if let Some(spec) = &ui.sections[i].fm {
+        if let Some(spec) = &section.fm {
             let schema = menu.plugin_parameter_schema.as_ref().unwrap();
             let index = schema
                 .parameters
@@ -795,10 +830,15 @@ fn preview_instrument_sections() {
                 );
             }
         }
-        if ui.sections[i].uses_rotary_controls()
+        if section.uses_rotary_controls()
             || matches!(
-                ui.sections[i].diagram,
-                crate::small::instrument_panel::Diagram::Illustrated
+                section.diagram,
+                Diagram::TinePiano
+                    | Diagram::Hammer
+                    | Diagram::Tonebar
+                    | Diagram::Pickup
+                    | Diagram::StereoPulse
+                    | crate::small::instrument_panel::Diagram::Illustrated
                     | crate::small::instrument_panel::Diagram::ReedPiano
                     | crate::small::instrument_panel::Diagram::Tremolo
                     | crate::small::instrument_panel::Diagram::Crossfade
@@ -807,7 +847,7 @@ fn preview_instrument_sections() {
                     | crate::small::instrument_panel::Diagram::Bellows
             )
         {
-            for binding in &ui.sections[i].controls {
+            for binding in &section.controls {
                 enter(&mut menu, &ui, &[EncoderPress]);
                 assert_eq!(
                     menu.page,

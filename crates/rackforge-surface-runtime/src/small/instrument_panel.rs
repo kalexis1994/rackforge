@@ -8,6 +8,7 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 pub(super) struct Section {
     pub title: String,
+    pub when: Option<super::plugin_interface::ChoiceCondition>,
     pub short_title: Option<String>,
     pub diagram: Diagram,
     pub fm: Option<fm::Spec>,
@@ -30,6 +31,11 @@ pub(super) struct Binding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Diagram {
+    TinePiano,
+    Hammer,
+    Tonebar,
+    Pickup,
+    StereoPulse,
     ReedPiano,
     Tremolo,
     Crossfade,
@@ -107,7 +113,9 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
             return Err("Unexpected mixer rows".into());
         }
         let range = match section.diagram {
-            Diagram::ReedPiano => 3..=3,
+            Diagram::Hammer | Diagram::StereoPulse | Diagram::ReedPiano => 3..=3,
+            Diagram::TinePiano => 3..=4,
+            Diagram::Tonebar | Diagram::Pickup => 4..=4,
             Diagram::Tremolo | Diagram::Crossfade => 1..=1,
             Diagram::OscillatorMixer => 6..=6,
             Diagram::WaveSelector | Diagram::Ads => 3..=4,
@@ -132,6 +140,9 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
                     | Diagram::Stereo
             ))
             || !range.contains(&section.controls.len())
+            || section.when.as_ref().is_some_and(|condition| {
+                !clean(&condition.parameter) || condition.parameter.len() > 96
+            })
             || !clean(&section.title)
             || section.title.len() > 16
             || section

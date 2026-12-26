@@ -16,7 +16,17 @@ fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
     match panel.diagram {
         // A depth guide over two cycles, independent of the oscillator clock.
         Diagram::Tremolo => 0.5 + 0.43 * level(0) * (2. * TAU * t).sin(),
-        Diagram::ReedPiano
+        Diagram::StereoPulse => {
+            let amount = level(0) * level(2);
+            let phase = TAU * t * (1. + level(1) * 4.);
+            let side = if channel == 0 { 1. } else { -1. };
+            0.5 + side * (0.24 + 0.2 * amount * phase.sin())
+        }
+        Diagram::TinePiano
+        | Diagram::Hammer
+        | Diagram::Tonebar
+        | Diagram::Pickup
+        | Diagram::ReedPiano
         | Diagram::Crossfade
         | Diagram::OscillatorMixer
         | Diagram::WaveSelector
@@ -106,7 +116,8 @@ impl Canvas {
                     Role::Rule;
             }
         }
-        let stereo = panel.diagram == Diagram::Stereo && panel.levels[0].at(2) > 0;
+        let stereo = panel.diagram == Diagram::StereoPulse
+            || (panel.diagram == Diagram::Stereo && panel.levels[0].at(2) > 0);
         for channel in 0..=usize::from(stereo) {
             let mut previous = None;
             for x in 0..width {

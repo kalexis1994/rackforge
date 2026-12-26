@@ -1,4 +1,4 @@
-//! A live illustration beside three engraved nameplates.
+//! A live illustration beside a stack of engraved nameplates.
 use super::super::footer::condensed_width;
 use super::{Align, Area, Canvas, Diagram, Face, Panel, PluginHome, Role};
 
@@ -13,7 +13,17 @@ impl Canvas {
         } else {
             1
         };
-        let split = if panel.diagram == Diagram::ReedPiano {
+        let tines = matches!(
+            panel.diagram,
+            Diagram::TinePiano
+                | Diagram::Hammer
+                | Diagram::Tonebar
+                | Diagram::Pickup
+                | Diagram::StereoPulse
+        );
+        let split = if tines {
+            (width * 44 / 100).min(width.saturating_sub(59))
+        } else if panel.diagram == Diagram::ReedPiano {
             (width * 46 / 100).min(width.saturating_sub(57))
         } else if spacious {
             width * 36 / 100
@@ -28,7 +38,9 @@ impl Canvas {
         };
         self.ink = Role::Face;
         self.fill(drawing.x, drawing.y, drawing.width, drawing.height);
-        if panel.diagram == Diagram::ReedPiano {
+        if tines {
+            self.tine_panel(drawing, panel, home.selected);
+        } else if panel.diagram == Diagram::ReedPiano {
             self.reed_piano(drawing, panel, home.selected);
         } else if panel.diagram == Diagram::Bellows {
             self.accordion_bellows(drawing, panel);
@@ -46,16 +58,20 @@ impl Canvas {
                 Role::Value,
             );
         }
+        let rows = home.tiles.len();
+        let gap = pad.min((height / rows).saturating_sub(7));
         for (index, tile) in home.tiles.iter().enumerate() {
             let active = index == home.selected;
-            let y = top + index * height / 3;
+            let y = top + index * height / rows;
             let line = Area {
                 x: split + pad,
-                y: y + pad / 2,
+                y: y + gap / 2,
                 width: width - split - 2 * pad,
-                height: top + (index + 1) * height / 3 - y - pad,
+                height: top + (index + 1) * height / rows - y - gap,
             };
-            let accent = if panel.diagram == Diagram::ReedPiano {
+            let accent = if tines {
+                super::tine_piano::accent(panel.diagram)
+            } else if panel.diagram == Diagram::ReedPiano {
                 super::reed_piano::DIAL_COLORS[index]
             } else {
                 Role::Value
@@ -70,7 +86,9 @@ impl Canvas {
             };
             if spacious {
                 let inset = (line.height / 6).max(2);
-                let label_width = if panel.diagram == Diagram::ReedPiano {
+                let label_width = if tines {
+                    line.width / 2
+                } else if panel.diagram == Diagram::ReedPiano {
                     line.width * 3 / 5
                 } else {
                     line.width * 2 / 5

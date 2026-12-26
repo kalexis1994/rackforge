@@ -7,7 +7,7 @@ pub(super) const DIAL_COLORS: [Role; 3] = [Role::Meter, Role::Brand, Role::Value
 impl Canvas {
     // At LCD scale a tick ring merges with the pointer. Cut the pointer out
     // of a solid cap so it stays readable across the full 270-degree sweep.
-    fn miniature_dial(&mut self, area: Area, position: Position, color: Role) {
+    pub(super) fn miniature_dial(&mut self, area: Area, position: Position, color: Role) {
         let radius = (area.width.saturating_sub(1) / 2) as i32;
         let (sin, cos) =
             ((position.at(1000) as f64 / 500. - 1.) * std::f64::consts::PI * 0.75).sin_cos();
@@ -29,6 +29,44 @@ impl Canvas {
                     1,
                     1,
                 );
+            }
+        }
+    }
+
+    pub(super) fn piano_keys(
+        &mut self,
+        x: usize,
+        top: usize,
+        width: usize,
+        keys: usize,
+        trim: usize,
+    ) {
+        let whites = if width >= 120 {
+            28
+        } else if width >= 50 {
+            14
+        } else {
+            7
+        };
+        // Square end cheeks meet the keys beneath the rounded hood.
+        self.ink = Role::Rule;
+        self.fill(x, top, width, keys);
+        let left = x + 2 * trim;
+        let span = width - 4 * trim;
+        self.ink = Role::Background;
+        self.fill(left, top, span, keys);
+        for key in 0..whites {
+            let start = left + key * span / whites;
+            let end = left + (key + 1) * span / whites;
+            self.ink = Role::Label;
+            self.fill(start, top + trim, end - start - 1, keys - 2 * trim);
+        }
+        self.ink = Role::Background;
+        for key in 1..whites {
+            if !matches!(key % 7, 0 | 3) {
+                let center = left + key * span / whites;
+                let black = (span * 3 / (whites * 5)).max(2);
+                self.fill(center - black.div_ceil(2), top, black, keys * 2 / 3);
             }
         }
     }
@@ -90,34 +128,7 @@ impl Canvas {
                 self.fill(center - size / 4, y + rail - trim, size / 2, trim);
             }
         }
-        let whites = if width >= 120 {
-            28
-        } else if width >= 54 {
-            14
-        } else {
-            7
-        };
-        // Square end cheeks meet the keys beneath the rounded hood.
-        self.ink = Role::Rule;
-        self.fill(x, y + rail, width, keys);
-        let left = x + 2 * trim;
-        let span = width - 4 * trim;
-        self.ink = Role::Background;
-        self.fill(left, y + rail, span, keys);
-        for key in 0..whites {
-            let start = left + key * span / whites;
-            let end = left + (key + 1) * span / whites;
-            self.ink = Role::Label;
-            self.fill(start, y + rail + trim, end - start - 1, keys - 2 * trim);
-        }
-        self.ink = Role::Background;
-        for key in 1..whites {
-            if !matches!(key % 7, 0 | 3) {
-                let center = left + key * span / whites;
-                let black = (span * 3 / (whites * 5)).max(2);
-                self.fill(center - black.div_ceil(2), y + rail, black, keys * 2 / 3);
-            }
-        }
+        self.piano_keys(x, y + rail, width, keys, trim);
         self.ink = Role::Secondary;
         for dy in 0..height - rail - keys {
             let inset = width / 8 - dy / 3;

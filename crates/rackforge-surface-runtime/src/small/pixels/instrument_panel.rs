@@ -16,6 +16,7 @@ mod illustrated;
 mod oscillator_mixer;
 mod reed_piano;
 mod scope;
+mod tine_piano;
 
 impl Canvas {
     pub(super) fn instrument_panel(&mut self, home: &PluginHome, panel: &Panel) {
@@ -35,6 +36,15 @@ impl Canvas {
         }
         if w >= 100 && h >= 30 {
             match panel.diagram {
+                Diagram::TinePiano
+                | Diagram::Hammer
+                | Diagram::Tonebar
+                | Diagram::Pickup
+                | Diagram::StereoPulse
+                    if h >= 32 =>
+                {
+                    return self.illustrated_panel(home, panel);
+                }
                 Diagram::ReedPiano => return self.illustrated_panel(home, panel),
                 Diagram::Tremolo | Diagram::Crossfade => return self.focus_panel(home, panel),
                 _ => {}

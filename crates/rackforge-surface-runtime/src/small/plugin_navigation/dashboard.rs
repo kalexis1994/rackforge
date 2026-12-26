@@ -69,8 +69,15 @@ impl PluginHome {
 impl Menu {
     fn instrument_dashboard(&self, ui: &PluginInterface) -> Option<PluginHome> {
         use crate::small::instrument_panel::{Diagram, Panel, position};
-        let index = self.small_plugin.section_index.min(ui.sections.len() - 1);
-        let section = &ui.sections[index];
+        let visible = ui.sections.iter().filter(|section| {
+            section
+                .when
+                .as_ref()
+                .is_none_or(|c| self.matches_choice(c) == Some(true))
+        });
+        let count = visible.clone().count();
+        let index = self.small_plugin.section_index.min(count.checked_sub(1)?);
+        let section = visible.into_iter().nth(index)?;
         let schema = self.plugin_parameter_schema.as_ref()?;
         let mut tiles = Vec::new();
         let mut levels = Vec::new();
@@ -145,8 +152,14 @@ impl Menu {
             } else {
                 None
             };
+            // The selector can move when its own value changes the panel layout.
+            const VARIANT_SELECTOR: usize = usize::MAX;
+            let selector = section
+                .when
+                .as_ref()
+                .is_some_and(|c| c.parameter == control.parameter);
             tiles.push(Tile {
-                slot,
+                slot: if selector { VARIANT_SELECTOR } else { slot },
                 label: control.label.clone(),
                 value,
                 drawbars,
@@ -157,7 +170,7 @@ impl Menu {
         Some(PluginHome {
             panel: Some(Panel {
                 index,
-                count: ui.sections.len(),
+                count,
                 title: section.title.clone(),
                 short_title: section.short_title.clone(),
                 diagram: section.diagram,
@@ -171,7 +184,10 @@ impl Menu {
                 levels,
                 steps,
             }),
-            selected: self.small_plugin.home_index.min(tiles.len() - 1),
+            selected: tiles
+                .iter()
+                .position(|tile| tile.slot == self.small_plugin.home_index)
+                .unwrap_or(0),
             tiles,
             memory: None,
             knobs: vec![],

@@ -1,8 +1,8 @@
 //! A plugin's control layout: which of its parameters a keyboard's controls
 //! move, named by slot rather than by keyboard.
 //!
-//! A plugin says what goes in each slot -- its eight most played continuous
-//! controls in `control-1`, the next eight in `control-2`, its switches in
+//! A plugin says what goes in each slot -- up to nine continuous controls
+//! in `control-1`, the next row in `control-2`, its switches in
 //! `switch-1` -- and a controller package says which of its controls fills
 //! each slot. RackForge puts the two together into the map each keyboard
 //! is offered, so a plugin is laid out once for every keyboard, a keyboard
@@ -29,7 +29,8 @@ pub const CONTROL_LAYOUT_SCHEMA_VERSION: u32 = 1;
 pub const CONTROL_LAYOUT_FILE: &str = "metadata/control-layout.json";
 /// Continuous rows and switch banks there are, and slots in each.
 pub const SLOT_ROWS: u8 = 3;
-pub const SLOTS_PER_ROW: u8 = 8;
+pub const SLOTS_PER_ROW: u8 = 9;
+pub const SWITCHES_PER_BANK: u8 = 8;
 /// Pairs of step buttons there are.
 pub const STEP_PAIRS: u8 = 2;
 
@@ -37,7 +38,7 @@ pub const STEP_PAIRS: u8 = 2;
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum ControlSlot {
     /// A knob, fader or encoder in one of three rows, by importance:
-    /// `control-1.3`. Row 1 holds the eight controls played most.
+    /// `control-1.3`. Row 1 holds the controls played most.
     Control { row: u8, index: u8 },
     /// A button or pad in one of three banks: `switch-2.5`. Bank 1 holds
     /// the switches played most.
@@ -97,7 +98,7 @@ impl FromStr for ControlSlot {
         }
         if let Some(bank) = head.strip_prefix("switch-") {
             let bank = number(bank, 1, SLOT_ROWS).ok_or_else(unknown)?;
-            let index = number(tail, 1, SLOTS_PER_ROW).ok_or_else(unknown)?;
+            let index = number(tail, 1, SWITCHES_PER_BANK).ok_or_else(unknown)?;
             return Ok(Self::Switch { bank, index });
         }
         // The first pair is `step`; the others carry their number.
@@ -133,6 +134,10 @@ impl<'de> Deserialize<'de> for ControlSlot {
 #[serde(deny_unknown_fields)]
 pub struct SlotMapping {
     pub slot: ControlSlot,
+    /// Alternate continuous control when a keyboard lacks the primary slot.
+    /// Reserved on larger keyboards so missing rows cannot change its purpose.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_slot: Option<ControlSlot>,
     /// The parameter's stable schema `id`.
     pub parameter_id: String,
     #[serde(default)]
@@ -179,6 +184,18 @@ impl ControlLayout {
         for mapping in &self.slots {
             if !slots.insert(mapping.slot) {
                 return Err(invalid(format!("slot {} appears twice", mapping.slot)));
+            }
+            if let Some(fallback) = mapping.fallback_slot {
+                if !matches!(mapping.slot, ControlSlot::Control { .. })
+                    || !matches!(fallback, ControlSlot::Control { .. })
+                {
+                    return Err(invalid(
+                        "only continuous rows support fallback slots".into(),
+                    ));
+                }
+                if !slots.insert(fallback) {
+                    return Err(invalid(format!("slot {fallback} appears twice")));
+                }
             }
             if mapping.parameter_id.trim().is_empty()
                 || mapping.parameter_id.chars().any(char::is_control)
@@ -247,11 +264,23 @@ pub fn derive_controller_map(
             _ => None,
         })
         .collect();
+    let available: BTreeSet<_> = inputs.iter().map(|input| input.slot).collect();
     let fn_slot = fn_layer_shift(inputs);
     for layout in layouts {
+        // Resolve before both the base and Fn passes so the spare control
+        // is never bound to the same parameter alongside the preferred one.
+        let slot_for = |mapping: &SlotMapping| {
+            if let Some(spare) = mapping.fallback_slot
+                && !available.contains(&mapping.slot)
+                && available.contains(&spare)
+            {
+                return spare;
+            }
+            mapping.slot
+        };
         let mut placed: Vec<(&SlottedInput, &SlotMapping, MapLayer)> = Vec::new();
         for mapping in &layout.slots {
-            if let Some(input) = inputs.iter().find(|input| input.slot == mapping.slot) {
+            if let Some(input) = inputs.iter().find(|input| input.slot == slot_for(mapping)) {
                 placed.push((input, mapping, MapLayer::Base));
             }
         }
@@ -261,18 +290,17 @@ pub fn derive_controller_map(
             .slots
             .iter()
             .filter(|mapping| {
-                matches!(mapping.slot, ControlSlot::Control { row, .. } if !rows.contains(&row))
+                matches!(slot_for(mapping), ControlSlot::Control { row, .. } if !rows.contains(&row))
             })
             .collect::<Vec<_>>();
-        movers.sort_by_key(|mapping| mapping.slot);
+        movers.sort_by_key(|mapping| slot_for(mapping));
         let mut gaps = inputs
             .iter()
             .filter(|input| {
                 matches!(input.slot, ControlSlot::Control { .. })
-                    && !layout
-                        .slots
-                        .iter()
-                        .any(|mapping| mapping.slot == input.slot)
+                    && !layout.slots.iter().any(|mapping| {
+                        mapping.slot == input.slot || mapping.fallback_slot == Some(input.slot)
+                    })
             })
             .collect::<Vec<_>>();
         gaps.sort_by_key(|input| input.slot);
@@ -292,7 +320,11 @@ pub fn derive_controller_map(
             let Some(target) = fn_slot(input.slot) else {
                 continue;
             };
-            if let Some(mapping) = layout.slots.iter().find(|mapping| mapping.slot == target) {
+            if let Some(mapping) = layout
+                .slots
+                .iter()
+                .find(|mapping| slot_for(mapping) == target)
+            {
                 placed.push((input, mapping, MapLayer::Fn));
             }
         }
@@ -461,6 +493,7 @@ mod tests {
     fn direct(slot_name: &str, parameter: &str) -> SlotMapping {
         SlotMapping {
             slot: slot(slot_name),
+            fallback_slot: None,
             parameter_id: parameter.into(),
             mode: ParameterLinkMode::Direct,
             invert: false,
@@ -483,6 +516,7 @@ mod tests {
         for text in [
             "control-1.1",
             "control-3.8",
+            "control-1.9",
             "switch-2.5",
             "step.down",
             "step-2.up",
@@ -493,7 +527,8 @@ mod tests {
         for text in [
             "control-0.1",
             "control-4.1",
-            "control-1.9",
+            "control-1.10",
+            "switch-1.9",
             "control-1.01",
             "switch-1.0",
             "step-1.up",
@@ -505,6 +540,37 @@ mod tests {
         ] {
             assert!(text.parse::<ControlSlot>().is_err(), "{text}");
         }
+    }
+
+    #[test]
+    fn an_optional_ninth_control_falls_back_only_on_smaller_keyboards() {
+        let mut ninth = direct("control-1.9", "drawbar-1");
+        ninth.fallback_slot = Some(slot("control-2.8"));
+        let inputs = [
+            cc_input("control-2.8", "knob", 103),
+            cc_input("control-1.9", "fader", 113),
+        ];
+        let organ = layout(vec![ninth.clone(), direct("control-3.1", "leakage")]);
+        organ.validate().unwrap();
+        for (count, expected) in [(1, "knob"), (2, "fader")] {
+            let map = derive_controller_map(
+                "org.test.keys",
+                "Keys",
+                &inputs[..count],
+                None,
+                std::slice::from_ref(&organ),
+            );
+            let mappings = &map.plugins[0].mappings;
+            assert_eq!(mappings.len(), 1);
+            assert_eq!(mappings[0].input.id, expected);
+        }
+        assert!(
+            layout(vec![ninth.clone(), direct("control-2.8", "expression")])
+                .validate()
+                .is_err()
+        );
+        ninth.fallback_slot = Some(slot("switch-2.8"));
+        assert!(layout(vec![ninth]).validate().is_err());
     }
 
     #[test]

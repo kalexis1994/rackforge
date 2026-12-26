@@ -4,6 +4,7 @@ mod editor;
 mod focus;
 mod frame;
 mod input;
+pub mod symbols;
 mod text;
 
 pub use component::{Component, ComponentEvent, ComponentId, VisualState};

@@ -78,12 +78,7 @@ impl OutboundMessage {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum InputPhase {
-    Press,
-    Release,
-    Turn,
-}
+pub use rackforge_surface_runtime::little_adapter::InputPhase;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ControllerEvent {

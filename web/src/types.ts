@@ -792,6 +792,7 @@ export interface CoreCommandAppliedMessage {
 }
 
 export interface WebPublicConfig {
+  project_recovery?: boolean;
   enabled: boolean;
   access: "local" | "lan";
   port: number;

@@ -1,0 +1,9 @@
+# Saved edits apply while linked. Invalid edits leave the last valid settings active.
+hold_ms=650
+transitions=2
+reverse=false
+brightness=45
+# Logical soft key for each physical position, from left to right.
+keys=1234
+# Use auto for Desktop feedback or a six-digit RGB hex value per physical key.
+colors=auto auto auto auto

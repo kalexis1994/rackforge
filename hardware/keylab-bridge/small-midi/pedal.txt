@@ -1,0 +1,5 @@
+# Use one line. The two numbers are the measured released and pressed ADC values.
+# Examples only, replace with readings from your pedal.
+# continuous 3980 105
+# switch 0 4095
+raw

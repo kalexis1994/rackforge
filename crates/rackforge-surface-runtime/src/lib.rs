@@ -1,6 +1,9 @@
-//! RackForge-owned LITTLE surface state and plugin navigation.
+//! RackForge-owned LITTLE and SMALL surfaces share navigation and commands.
 //!
 //! This crate has no MIDI, SysEx, USB or controller-model knowledge.
+
+pub mod little_adapter;
+pub mod small;
 
 use rackforge_audio_api::{
     AudioDeviceDescriptor, AudioDeviceSelector, AudioFallbackPolicy, AudioOutputProfile,
@@ -260,6 +263,8 @@ impl ScreenMailbox {
 pub struct PlaySound {
     pub id: String,
     pub name: String,
+    /// Original case and length for graphical surfaces.
+    pub display_name: String,
     pub bank: String,
     pub detail: String,
     pub editable: bool,
@@ -294,9 +299,11 @@ impl PlaySound {
         bank: impl Into<String>,
         detail: impl Into<String>,
     ) -> Self {
+        let name = name.into();
         Self {
             id: id.into(),
-            name: normalized_display_text(&name.into(), "UNNAMED").to_ascii_uppercase(),
+            name: normalized_display_text(&name, "UNNAMED").to_ascii_uppercase(),
+            display_name: clean_surface_text(&name, "UNNAMED"),
             bank: bank.into(),
             detail: normalized_display_text(&detail.into(), " "),
             editable: false,
@@ -323,6 +330,7 @@ pub struct PlayChainEffectItem {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlayPlugin {
+    pub symbol: small::PlaySymbol,
     pub instance_id: String,
     pub plugin_id: String,
     pub full_name: String,
@@ -342,6 +350,7 @@ impl PlayPlugin {
         let full_name = clean_surface_text(&name.into(), "PLUGIN");
         let name = normalized_display_text(&full_name, "PLUGIN");
         Self {
+            symbol: small::PlaySymbol::default(),
             instance_id: instance_id.into(),
             plugin_id: plugin_id.into(),
             short_name: compact_plugin_name(&name),
@@ -356,6 +365,11 @@ impl PlayPlugin {
 
     pub fn config_available(mut self, available: bool) -> Self {
         self.config_available = available;
+        self
+    }
+
+    pub fn with_symbol(mut self, symbol: small::PlaySymbol) -> Self {
+        self.symbol = symbol;
         self
     }
 
@@ -934,6 +948,7 @@ pub struct Menu {
     audio_spinner: Spinner,
     audio_result: Option<(bool, String)>,
     plugin_library_index: usize,
+    small_plugin: small::PluginNavigation,
     plugin_preset_index: usize,
     plugin_program_bank_index: usize,
     plugin_parameter_page_index: usize,
@@ -1194,6 +1209,7 @@ impl Default for Menu {
             audio_spinner: Spinner::ascii("audio-loader", "APPLYING", "PLEASE WAIT"),
             audio_result: None,
             plugin_library_index: 0,
+            small_plugin: Default::default(),
             plugin_preset_index: 0,
             plugin_program_bank_index: 0,
             plugin_parameter_page_index: 0,
@@ -1414,6 +1430,9 @@ impl Menu {
             return false;
         }
         let plugin_id = plugin_id.into();
+        if self.active_plugin_instance_id.as_deref() != Some(instance_id.as_str()) {
+            self.small_plugin = Default::default();
+        }
         if self.active_plugin_id != plugin_id {
             self.plugin_presets.clear();
             self.plugin_active_preset_id = None;
@@ -4154,6 +4173,7 @@ impl Menu {
                         Page::PlayEffects
                     }
                     Page::Play if !self.play_plugins.is_empty() => {
+                        self.small_plugin = Default::default();
                         if let Some(plugin) = self.play_plugins.get(self.play_index).cloned()
                             && self.active_plugin_instance_id.as_deref()
                                 != Some(plugin.instance_id.as_str())
@@ -5041,36 +5061,25 @@ impl Menu {
         )
     }
 
-    fn render_rack_slot_editor(&self) -> Screen {
-        if self.keyboard_parts_editing {
-            let part = self.keyboard_part_config();
-            let detail = match self.performance_child_editor_index {
-                0 => part.midi_channel.to_string(),
-                1 => midi_note_name(self.keyboard_split_key()),
-                2 => {
-                    let octave = part.transpose / 12;
-                    if octave == 0 {
-                        "ORIGINAL".into()
-                    } else {
-                        format!("{octave:+}")
-                    }
+    fn keyboard_part_detail(&self, index: usize) -> String {
+        let part = self.keyboard_part_config();
+        match index {
+            0 => part.midi_channel.to_string(),
+            1 => midi_note_name(self.keyboard_split_key()),
+            2 => {
+                let octave = part.transpose / 12;
+                if octave == 0 {
+                    "ORIGINAL".into()
+                } else {
+                    format!("{octave:+}")
                 }
-                _ => " ".into(),
-            };
-            return Screen::with_header(
-                indexed_title(
-                    &format!("PART {}", self.keyboard_parts_index + 1),
-                    self.performance_child_editor_index,
-                    KEYBOARD_PART_EDITOR_ITEMS.len(),
-                ),
-                KEYBOARD_PART_EDITOR_ITEMS[self.performance_child_editor_index],
-                normalized_display_text(&detail, " "),
-            );
+            }
+            _ => " ".into(),
         }
-        let Some(slot) = self.focused_rack_slot() else {
-            return Screen::with_header("SLOT", "EMPTY", "BACK");
-        };
-        let detail = match self.performance_child_editor_index {
+    }
+
+    fn rack_slot_detail(&self, slot: &RackSlot, index: usize) -> String {
+        match index {
             0 => slot.name.clone(),
             1 if slot.plugin_id == self.active_plugin_id => self.active_plugin_name.clone(),
             1 => slot.plugin_id.clone(),
@@ -5111,7 +5120,26 @@ impl Menu {
                 }
             }
             _ => "Remove Slot".into(),
+        }
+    }
+
+    fn render_rack_slot_editor(&self) -> Screen {
+        if self.keyboard_parts_editing {
+            let detail = self.keyboard_part_detail(self.performance_child_editor_index);
+            return Screen::with_header(
+                indexed_title(
+                    &format!("PART {}", self.keyboard_parts_index + 1),
+                    self.performance_child_editor_index,
+                    KEYBOARD_PART_EDITOR_ITEMS.len(),
+                ),
+                KEYBOARD_PART_EDITOR_ITEMS[self.performance_child_editor_index],
+                normalized_display_text(&detail, " "),
+            );
+        }
+        let Some(slot) = self.focused_rack_slot() else {
+            return Screen::with_header("SLOT", "EMPTY", "BACK");
         };
+        let detail = self.rack_slot_detail(slot, self.performance_child_editor_index);
         Screen::with_header(
             indexed_title(
                 "SLOT",
@@ -5496,8 +5524,8 @@ impl Menu {
         )
     }
 
-    fn render_audio(&self) -> Screen {
-        let detail = match (&self.audio_state, self.audio_index) {
+    fn audio_setting_detail(&self, index: usize) -> String {
+        match (&self.audio_state, index) {
             (Some(state), 0) => match &state.active_device {
                 Some(device) => normalized_display_text(&device.name, "OUTPUT"),
                 None => "NO OUTPUT".to_owned(),
@@ -5509,7 +5537,11 @@ impl Menu {
                 state.active_profile.nominal_buffer_latency_ms(),
             ),
             (None, _) => "UNAVAILABLE".into(),
-        };
+        }
+    }
+
+    fn render_audio(&self) -> Screen {
+        let detail = self.audio_setting_detail(self.audio_index);
         Screen::with_header(
             indexed_title("AUDIO", self.audio_index, AUDIO_ITEMS.len()),
             AUDIO_ITEMS[self.audio_index],
@@ -7190,33 +7222,30 @@ impl Menu {
         )
     }
 
-    fn render_plugin_library(&self) -> Screen {
-        let (mut names, mut details): (Vec<&str>, Vec<String>) =
-            if self.plugin_play_context == PluginPlayContext::RackSlot {
-                (
-                    vec!["PROGRAMS"],
-                    vec![format!("{} AVAILABLE", self.plugin_sounds.len())],
-                )
-            } else {
-                (
-                    vec!["PRESETS", "PROGRAMS"],
-                    vec![
-                        format!("{} SAVED", self.plugin_presets.len()),
-                        format!("{} AVAILABLE", self.plugin_sounds.len()),
-                    ],
-                )
-            };
+    fn plugin_library_entries(&self) -> Vec<(&'static str, usize, &'static str)> {
+        let mut entries = Vec::with_capacity(3);
+        if self.plugin_play_context != PluginPlayContext::RackSlot {
+            entries.push(("PRESETS", self.plugin_presets.len(), "SAVED"));
+        }
+        entries.push(("PROGRAMS", self.plugin_sounds.len(), "AVAILABLE"));
         if self.plugin_play_context == PluginPlayContext::Standalone
             && !self.plugin_parameter_pages().is_empty()
         {
-            names.push("CONTROLS");
-            details.push(format!(
-                "{} PARAMETERS",
-                self.plugin_parameter_schema
-                    .as_ref()
-                    .map_or(0, |schema| schema.parameters.len())
-            ));
+            let count = self
+                .plugin_parameter_schema
+                .as_ref()
+                .map_or(0, |schema| schema.parameters.len());
+            entries.push(("CONTROLS", count, "PARAMETERS"));
         }
+        entries
+    }
+
+    fn render_plugin_library(&self) -> Screen {
+        let (names, details): (Vec<_>, Vec<_>) = self
+            .plugin_library_entries()
+            .into_iter()
+            .map(|(name, count, unit)| (name, format!("{count} {unit}")))
+            .unzip();
         let detail_refs = details.iter().map(String::as_str).collect::<Vec<_>>();
         self.plugin_simple_screen(
             compact_indexed_context("PLAY", self.plugin_library_index, names.len()),
@@ -7507,13 +7536,17 @@ impl Menu {
         else {
             return Vec::new();
         };
+        self.parameters_on_page(&page.id)
+    }
+
+    fn parameters_on_page(&self, page: &str) -> Vec<&ParameterDescriptor> {
         let Some(schema) = &self.plugin_parameter_schema else {
             return Vec::new();
         };
         let mut parameters = schema
             .parameters
             .iter()
-            .filter(|parameter| parameter.page == page.id)
+            .filter(|parameter| parameter.page == page)
             .collect::<Vec<_>>();
         parameters.sort_by(|left, right| {
             left.order
@@ -7637,6 +7670,11 @@ impl Menu {
         let (Some(instance_id), Some(value)) = (self.parameter_instance_id(), value) else {
             return;
         };
+        // The live editor already sends changes on each step. Closing an
+        // unchanged control must not mark the sound as edited.
+        if self.plugin_parameter_value(parameter) == value {
+            return;
+        }
         self.plugin_parameter_values.insert(parameter.index, value);
         self.pending_command = Some(MenuCommand::SetPluginParameter {
             instance_id,
@@ -9503,7 +9541,7 @@ mod tests {
         assert_eq!(menu.page, Page::PluginCustomPrograms);
     }
 
-    fn test_live_parameter_schema() -> ParameterSchema {
+    pub(super) fn test_live_parameter_schema() -> ParameterSchema {
         use rackforge_plugin_api::{
             EnumChoice, PARAMETER_SCHEMA_VERSION, PageDescriptor, ParameterFlags, SuggestedControl,
         };
@@ -9739,7 +9777,7 @@ mod tests {
         }
     }
 
-    fn test_performance_snapshot() -> PerformanceSnapshot {
+    pub(super) fn test_performance_snapshot() -> PerformanceSnapshot {
         let rack_id = RackId::new("rack.stage-piano").unwrap();
         let song_id = SongId::new("song.opener").unwrap();
         let part_id = SongPartId::new("part.intro").unwrap();
@@ -10414,7 +10452,7 @@ mod tests {
         }
     }
 
-    fn draft(draft_id: u64, preview_sound_id: &str) -> ProgramDraftState {
+    pub(super) fn draft(draft_id: u64, preview_sound_id: &str) -> ProgramDraftState {
         ProgramDraftState {
             draft_id,
             instance_id: InstanceId::new("live.main.instrument.1").unwrap(),

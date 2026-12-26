@@ -3,8 +3,8 @@ kind = "controller"
 id = "org.rackforge.arturia-keylab-essential-mk3"
 name = "Arturia KeyLab Essential mk3"
 vendor = "Arturia"
-version = "0.6.0"
-controller_api = "^1.0"
+version = "0.27.0"
+controller_api = "^1.5"
 # The identity the controls had under schema 1: what a player learnt on them
 # stays linked across the move.
 source_id = "controller.arturia.keylab-essential-mk3.midi"
@@ -104,9 +104,7 @@ group = "Knobs"
 midi = { cc = 103, channel = 0 }
 slot = "control-2.8"
 
-# Knob 9 is declared an encoder, reading absolute values, only so its pan
-# role can follow it relatively (see the role below): a package reads only
-# an encoder relatively.
+# Stock MIDI sends positions. SMALL sends signed steps on this same CC.
 [[inputs]]
 id = "encoder-9"
 name = "Knob 9"
@@ -184,6 +182,7 @@ name = "Fader 9"
 kind = "fader"
 group = "Faders"
 midi = { cc = 113, channel = 0 }
+slot = "control-1.9"
 
 # The pads play notes on MIDI channel 11. Bank 1 starts its top row at 40
 # and its bottom row at 36; bank 2 the same, eight notes up. A pad mapped as
@@ -412,10 +411,8 @@ group = "Wheels"
 midi = { cc = 1, channel = 0 }
 slot = "mod-wheel"
 
-# RackForge Control Profile v1. The first eight knobs and faders are
-# transport-independent controls. Knob 9 and fader 9 use the same semantic
-# vocabulary for RackForge's global pan and level; they are not private
-# controller shortcuts. Plugins opt in by publishing matching roles.
+# The first eight knobs and faders publish synth roles. The ninth
+# fader is available to instrument layouts, including all nine drawbars.
 [[roles]]
 input = "encoder-1"
 role = "synth.oscillator.pulse_width"
@@ -448,11 +445,10 @@ role = "synth.lfo.delay"
 input = "encoder-8"
 role = "synth.amplifier.level"
 
-# Moves the pan by how far the knob turned, from where the pan already is:
-# the first reading only anchors it, so the mix never jumps to the knob.
+# Anchor the first stock reading at the session volume to avoid jumps.
 [[roles]]
 input = "encoder-9"
-role = "rackforge.master.pan"
+role = "rackforge.master.level"
 mode = "relative"
 
 [[roles]]
@@ -486,10 +482,6 @@ role = "synth.lfo.rate"
 [[roles]]
 input = "fader-8"
 role = "synth.lfo.depth"
-
-[[roles]]
-input = "fader-9"
-role = "rackforge.master.level"
 
 [[actions]]
 input = "part"
@@ -542,6 +534,266 @@ soft_keys = 4
 [surfaces.gestures]
 soft_key_long_press = true
 emergency_home_chord = true
+
+# Dedicated RackForge firmware. The stock endpoints above still use LITTLE.
+[[surfaces]]
+layout_id = "small@1"
+quality = "native"
+priority = 1
+
+[surfaces.display]
+emulator = true
+performance_midi = true
+width = 128
+height = 64
+format = "mono_pages"
+max_fps = 30
+soft_keys = 4
+encoder = true
+partial_updates = true
+rgb_lights = 36
+parameter_controls = true
+dedicated_midi_port = "RackForge SMALL MIDI"
+
+[surfaces.display.mapping]
+source_id = "rackforge.small.keylab"
+source_name = "KeyLab SMALL"
+inherit_controller_links = true
+stock_ports = [
+  "KL Essential 61 mk3 MIDI", "KeyLab Essential 61 mk3 MIDI",
+  "KL Essential 61 mk3", "KeyLab Essential 61 mk3",
+  "Arturia KeyLab Essential 61 mk3", "Arturia KeyLab Essential 61 mk3 MIDI",
+  "KeyLab Essential 61 mk3:KL Essential 61 mk3 MIDI",
+  "KeyLab Essential 61 mk3:KeyLab Essential 61 mk3 MIDI",
+]
+relative = [{ controllers = [96,97,98,99,100,101,102,103,104], encoding = "twos_complement" }]
+legacy_cc = [
+  { from = 73, to = 105 },
+  { from = 75, to = 106 },
+  { from = 79, to = 107 },
+  { from = 72, to = 108 },
+  { from = 80, to = 109 },
+  { from = 81, to = 110 },
+  { from = 82, to = 111 },
+  { from = 83, to = 112 },
+  { from = 85, to = 113 },
+  { from = 74, to = 96 },
+  { from = 71, to = 97 },
+  { from = 76, to = 98 },
+  { from = 77, to = 99 },
+  { from = 93, to = 100 },
+  { from = 18, to = 101 },
+  { from = 19, to = 102 },
+  { from = 16, to = 103 },
+  { from = 17, to = 104 },
+]
+
+# The SMALL driver owns the transport of these logical switches.
+[surfaces.display.mapping.actions]
+guide = "bank"
+actions_only = ["org.rackforge.rf-106"]
+controls = [
+  { input = "pad1", label = "Pad 1", reports_hold = true }, { input = "pad2", label = "Pad 2", reports_hold = true },
+  { input = "pad3", label = "Pad 3", reports_hold = true }, { input = "pad4", label = "Pad 4", reports_hold = true },
+  { input = "pad5", label = "Pad 5", reports_hold = true }, { input = "pad6", label = "Pad 6", reports_hold = true },
+  { input = "pad7", label = "Pad 7", reports_hold = true }, { input = "pad8", label = "Pad 8", reports_hold = true },
+  { input = "arp", label = "Arp" }, { input = "chord", label = "Chord" },
+  { input = "save", label = "Save" },
+  { input = "scale", label = "Scale" },
+  { input = "rewind", label = "Rewind" }, { input = "forward", label = "Forward" },
+  { input = "stop", label = "Stop" }, { input = "play", label = "Play" },
+  { input = "record", label = "Rec" }, { input = "tap", label = "Tap" },
+]
+[surfaces.display.mapping.actions.live]
+pads = ["pad1", "pad2", "pad3", "pad4", "pad5", "pad6", "pad7", "pad8"]
+levels = [105, 106, 107, 108, 109, 110, 111, 112]
+pans = [96, 97, 98, 99, 100, 101, 102, 103]
+transport = { rewind = "previous", forward = "next", play = "play", stop = "stop", record = "capture", tap = "tap" }
+
+[surfaces.display.mapping.actions.plugins]
+"org.rackforge.rftines" = [
+  "bell-felt", "bell-bark", "bell-bright", "bell-glass",
+  "panel-low", "panel-medium", "panel-high", "panel-full", "panel", "panel-switch"
+]
+"org.rackforge.rf-epiano" = [
+  "trem-off", "trem-light", "trem-original", "trem-cabinet",
+  "speaker-direct", "speaker-near", "speaker-far", "speaker-cabinet", "trem-switch", "speaker-switch"
+]
+"org.rackforge.lab.rf-d-voice" = [
+  "osc-1", "osc-2", "osc-3", "noise", "external", "glide", "decay", "filter-mod", "wave-1", "wave-2"
+]
+"org.rackforge.rf7" = [
+  "op-1", "op-2", "op-3", "op-4", "op-5", "op-6", "mono", "wheel", "glide", "foot"
+]
+"org.rackforge.musette" = [
+  "clarinet", "celeste", "bassoon", "bandoneon",
+  "cello", "piccolo", "organ", "oboe", "cassotto", "free-bass"
+]
+"org.rackforge.rf-106" = [
+  "pulse", "saw", "chorus-i", "chorus-ii",
+  "pwm", "polarity", "vca", "high-pass", "glide", "voices"
+]
+"org.rackforge.rf-5" = [
+  "a-saw", "a-pulse", "b-saw", "b-triangle",
+  "b-pulse", "sync", "unison", "key-track", "poly-filter", "wheel-filter"
+]
+"org.rackforge.concert-grand" = [
+  "tone-warm", "tone-natural", "tone-bright", "tone-brilliant",
+  "lid-low", "lid-short", "lid-half", "lid-full", "grand-action", "upright-action"
+]
+"org.rackforge.organ" = [
+  "rotary-power", "rotary-brake", "rotary-speed", "rotary-fast-hold",
+  "percussion", "harmonic", "volume", "decay", "upper-scanner", "lower-scanner",
+  "drawbar-sync", "scanner-cycle"
+]
+
+[surfaces.display.mapping.actions.second_bank]
+"org.rackforge.organ" = [
+  "scanner-v1", "scanner-v2", "scanner-v3", "upper-scanner",
+  "scanner-c1", "scanner-c2", "scanner-c3", "lower-scanner"
+]
+
+[surfaces.display.mapping.actions.alternate_plugins]
+"org.rackforge.rftines" = [
+  "hammer-felt", "hammer-bark", "hammer-firm", "hammer-hard",
+  "sustain-short", "sustain-natural", "sustain-long", "sustain-ring", "panel", "pickup"
+]
+"org.rackforge.rf-epiano" = [
+  "level-soft", "level-back", "level-original", "level-lead",
+  "trem-subtle", "trem-medium", "trem-deep", "trem-full", "trem-switch", "speaker-switch"
+]
+"org.rackforge.lab.rf-d-voice" = [
+  "osc-mod", "osc-3-key", "keys-third", "keys-two-thirds", "noise-color", "feedback", "s-trigger", "range-3",
+  "wave-3", "voices"
+]
+"org.rackforge.rf7" = [
+  "oct-down", "oct-reset", "oct-up", "bend",
+  "envelope", "brightness", "velocity", "lfo", "pressure", "breath"
+]
+"org.rackforge.musette" = [
+  "harmonium", "violin", "tremolo", "musette",
+  "accordion", "master", "bass-register", "key-touch", "microphones", "audience"
+]
+
+# Part alternates the first eight faders and knobs. The ninth pair stays on the base layer.
+[surfaces.display.mapping.layer]
+switch_cc = 115
+guide_groups = [
+  { label = "Faders", prefix = "F", controllers = [105,106,107,108,109,110,111,112,113] },
+  { label = "Knobs", prefix = "K", controllers = [96,97,98,99,100,101,102,103,104] },
+]
+controls = [105,106,107,108,109,110,111,112,96,97,98,99,100,101,102,103]
+[surfaces.display.mapping.layer.base_fallbacks]
+"org.rackforge.organ" = [
+  { controller = 103, parameter = "rotary-amp-drive" },
+]
+"org.rackforge.rftines" = [
+  { controller = 105, parameter = "bass" },
+  { controller = 106, parameter = "treble" },
+  { controller = 107, parameter = "hammer" },
+  { controller = 108, parameter = "tine" },
+  { controller = 109, parameter = "pole" },
+  { controller = 110, parameter = "twist" },
+  { controller = 111, parameter = "speed" },
+  { controller = 112, parameter = "intensity" },
+  { controller = 96, parameter = "hardness" },
+  { controller = 97, parameter = "bell" },
+  { controller = 98, parameter = "sustain" },
+  { controller = 99, parameter = "dynamics" },
+  { controller = 100, parameter = "distance" },
+  { controller = 101, parameter = "alignment" },
+  { controller = 102, parameter = "bass-boost" },
+  { controller = 103, parameter = "gain" }
+]
+"org.rackforge.rf-epiano" = [
+  { controller = 96, parameter = "volume" },
+  { controller = 97, parameter = "tremolo" },
+  { controller = 98, parameter = "speaker" }
+]
+"org.rackforge.rf7" = [
+  { controller = 110, parameter = "aftertouch_range" },
+  { controller = 98, parameter = "breath_range" },
+  { controller = 99, parameter = "foot_range" },
+  { controller = 100, parameter = "breath_target" },
+  { controller = 101, parameter = "aftertouch_target" },
+  { controller = 103, parameter = "gain" }
+]
+"org.rackforge.musette" = [
+  { controller = 105, parameter = "pallet_opening" },
+  { controller = 106, parameter = "attack_kick" },
+  { controller = 107, parameter = "pallet_lift" },
+  { controller = 108, parameter = "pallet_closing" },
+  { controller = 109, parameter = "pad_seating" },
+  { controller = 110, parameter = "reed_drift" },
+  { controller = 111, parameter = "tremolo" },
+  { controller = 112, parameter = "bellows_volume" },
+  { controller = 96, parameter = "bellows_curve" },
+  { controller = 97, parameter = "bellows_ceiling" },
+  { controller = 98, parameter = "arm_speed" },
+  { controller = 99, parameter = "bellows_leak" },
+  { controller = 100, parameter = "bellows_travel" },
+  { controller = 101, parameter = "reversal_time" },
+  { controller = 102, parameter = "cassotto_resonance" },
+  { controller = 103, parameter = "cassotto_q" }
+]
+# Recover envelope controls only when both the knob and parameter are free.
+"org.rackforge.rf-106" = [
+  { controller = 97, parameter = "env-attack" },
+  { controller = 99, parameter = "env-decay" }
+]
+[surfaces.display.mapping.layer.plugins]
+"org.rackforge.rftines" = [
+  "hardness", "bell", "sustain", "dynamics", "distance", "alignment", "bass-boost", "gain",
+  "hammer", "tine", "pole", "twist", "bass", "treble", "speed", "intensity"
+]
+# Three faders in B. The original three dials stay available for fine edits.
+"org.rackforge.rf-epiano" = ["volume", "tremolo", "speaker"]
+"org.rackforge.lab.rf-d-voice" = [
+  "tune", "osc2_frequency", "osc3_frequency", "output_level",
+  "headphones_level", "pitch_cv", "filter_cv", "loudness_cv",
+  "osc1_range", "osc2_range", "osc3_range", "modulation_mix",
+  "velocity_loudness", "pressure_filter", "cutoff", "emphasis"
+]
+"org.rackforge.rf7" = [
+  "aftertouch_range", "breath_range", "foot_range", "wheel_range",
+  "lfo_rate", "lfo_depth", "lfo_delay", "portamento_time",
+  "aftertouch_target", "breath_target", "foot_target", "wheel_target",
+  "brightness", "envelope_time", "velocity_depth", "bend_range"
+]
+"org.rackforge.musette" = [
+  "room_level", "room_size", "room_hardness", "stereo_width",
+  "internal_balance", "clip_balance", "spots_ambience", "ortf_distance",
+  "internal_highpass", "clip_highpass", "spots_treble_distance", "spots_bass_distance",
+  "ortf_height", "ortf_pattern", "spaced_spacing", "single_distance"
+]
+"org.rackforge.rf-106" = [
+  "portamento", "bender-dco-sensitivity", "bender-vcf-sensitivity", "lfo-trigger-sensitivity",
+  "tuning", "dco-sub", "dco-noise", "vca-level",
+  "env-attack", "env-decay", "env-sustain", "env-release",
+  "vcf-cutoff", "vcf-resonance", "lfo-rate", "dco-lfo"
+]
+"org.rackforge.rf-5" = [
+  "oscillator-a-level", "oscillator-b-level", "noise-level", "oscillator-a-frequency",
+  "oscillator-b-pulse-width", "poly-mod-oscillator-b-amount", "wheel-mod-source-mix", "glide",
+  "vintage-spread", "oscillator-b-frequency", "oscillator-b-detune", "oscillator-a-pulse-width",
+  "filter-cutoff", "filter-resonance", "lfo-frequency", "poly-mod-filter-envelope-amount"
+]
+"org.rackforge.concert-grand" = [
+  "lab_felt_corner", "lab_bloom", "lab_clang", "lab_phantoms",
+  "lab_prompt_decay", "lab_tail", "lab_board", "lab_thump",
+  "action_noise", "release_noise", "pedal_noise", "lab_chiff",
+  "lab_glide", "lab_hf_floor", "board_damping", "damper"
+]
+"org.rackforge.organ" = [
+  "leakage", "contact-bounce", "transformer-drive", "rotary-horn-level",
+  "rotary-drum-level", "rotary-horn-mic-distance", "rotary-reflections", "rotary-mic-pattern",
+  "lower-drawbar-16", "lower-drawbar-5-1-3", "lower-drawbar-8", "lower-drawbar-4",
+  "lower-drawbar-2-2-3", "lower-drawbar-2", "lower-drawbar-1-3-5", "lower-drawbar-1-1-3"
+]
+
+[surfaces.gestures]
+soft_key_long_press = true
+emergency_home_chord = false
 
 [[settings]]
 id = "key-light-color"

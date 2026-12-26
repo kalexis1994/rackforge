@@ -424,7 +424,24 @@ pub struct PortableLoadedPlugin {
     parallel_layout: Option<ParallelLayout>,
 }
 
+impl From<PortableLoadedPlugin> for LoadedPlugin {
+    fn from(plugin: PortableLoadedPlugin) -> Self {
+        Self {
+            backend: LoadedBackend::Portable(plugin),
+        }
+    }
+}
+
 impl PortableLoadedPlugin {
+    /// Prepare a declared component using the same trust policy as the host.
+    /// Legacy native handles stay on the thread that owns their ABI pointers.
+    ///
+    /// # Safety
+    /// The caller must trust official native builds as in [`LoadedPlugin::load`].
+    pub unsafe fn prepare(package: &PluginPackage, data_root: &Path) -> Result<Self> {
+        Self::load(package, &BTreeMap::new(), Some(data_root), Choice::Policy)
+    }
+
     fn load(
         package: &PluginPackage,
         resource_overrides: &BTreeMap<String, PathBuf>,

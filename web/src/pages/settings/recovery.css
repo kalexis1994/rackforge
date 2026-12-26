@@ -1,0 +1,29 @@
+.settings-card.recovery-card {
+  grid-column: 1 / -1;
+  gap: 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recovery-card .settings-copy { margin: 0; max-width: 68ch; }
+.recovery-card h3, .recovery-row, .recovery-row label {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+}
+.recovery-row { border-top: 1px solid var(--line); padding-top: 16px; }
+.recovery-row strong, .recovery-row label { margin-right: auto; font-size: 14px; }
+.recovery-row p { flex-basis: 100%; margin: 0; }
+.recovery-row button, .recovery-row select {
+  padding: 9px 14px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: inherit;
+  cursor: pointer;
+}
+.recovery-row button:enabled:hover, .recovery-row button.primary-action { background: var(--acid); color: #181918; }
+.recovery-row :disabled { opacity: .5; cursor: default; }
+.recovery-card small { color: var(--muted); line-height: 1.6; }
+.recovery-card [role="alert"] { color: #c14935; }
+.recovery-warning { border-left: 4px solid var(--acid); padding: 12px; }

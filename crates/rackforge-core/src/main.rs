@@ -28,6 +28,8 @@ fn run() -> Result<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let command = arguments.first().map(String::as_str).unwrap_or("");
     match command {
+        #[cfg(not(target_arch = "wasm32"))]
+        "project" => rackforge_core::persistence::project::command(&arguments[1..]),
         "inspect" if arguments.len() == 2 => inspect(Path::new(&arguments[1])),
         "validate-resource" if arguments.len() == 4 => validate_resource(
             Path::new(&arguments[1]),
@@ -79,7 +81,7 @@ fn run() -> Result<()> {
             Path::new(&arguments[3]),
         ),
         _ => bail!(
-            "usage:\n  rackforge-core inspect PACKAGE\n  \
+            "usage:\n  rackforge-core project backup DATA NEW_BACKUP\n  rackforge-core project verify BACKUP\n  rackforge-core project restore BACKUP NEW_DATA\n  rackforge-core inspect PACKAGE\n  \
              rackforge-core validate-resource PACKAGE RESOURCE_ID FILE\n  \
              rackforge-core smoke PACKAGE [--library FILE] [--resource ID=PATH]... \
              [--preset ID] [--data-root DIRECTORY]\n  \

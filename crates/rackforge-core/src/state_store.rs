@@ -30,6 +30,19 @@ pub struct PluginStateStore {
 }
 
 impl PluginStateStore {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn inspect(root: &Path, reference: &PluginStateReference) -> Result<()> {
+        reference.validate()?;
+        let digest = &reference.blob_sha256;
+        let path = root
+            .join(STATE_DIRECTORY)
+            .join("blobs")
+            .join(digest.get(..2).context("invalid digest")?)
+            .join(format!("{digest}.rfstate"));
+        let bytes = read_regular_file(&path, MAX_PLUGIN_STATE_BYTES)?;
+        Self::validate_bytes(reference, &bytes)
+    }
+
     pub fn new(data_root: Option<&Path>) -> Result<Self> {
         let root = data_root.map(|root| root.join(STATE_DIRECTORY));
         if let Some(root) = &root {
@@ -105,6 +118,11 @@ impl PluginStateStore {
                 .cloned()
                 .context("plugin state blob is missing")?
         };
+        Self::validate_bytes(reference, &bytes)?;
+        Ok(bytes)
+    }
+
+    fn validate_bytes(reference: &PluginStateReference, bytes: &[u8]) -> Result<()> {
         if bytes.len() != reference.byte_length as usize {
             bail!("plugin state length does not match its reference");
         }
@@ -112,12 +130,12 @@ impl PluginStateStore {
             &reference.plugin_id,
             &reference.plugin_version,
             reference.state_version,
-            &bytes,
+            bytes,
         );
         if digest != reference.blob_sha256 {
             bail!("plugin state checksum does not match its reference");
         }
-        Ok(bytes)
+        Ok(())
     }
 
     pub fn list_presets(&self, plugin_id: &str) -> Result<Vec<HostPresetSummary>> {
@@ -182,7 +200,7 @@ impl PluginStateStore {
             let destination = preset_directory(root, &preset.plugin_id)?.join(format!("{id}.json"));
             let mut bytes = serde_json::to_vec_pretty(&preset)?;
             bytes.push(b'\n');
-            write_replace_atomic(&destination, &bytes)?;
+            write_preset_atomic(&destination, &bytes)?;
         } else {
             self.memory_presets
                 .insert((preset.plugin_id.clone(), id), preset.clone());
@@ -215,7 +233,7 @@ impl PluginStateStore {
             let destination = preset_directory(root, plugin_id)?.join(format!("{preset_id}.json"));
             let mut bytes = serde_json::to_vec_pretty(&preset)?;
             bytes.push(b'\n');
-            write_replace_atomic(&destination, &bytes)?;
+            write_preset_atomic(&destination, &bytes)?;
         } else {
             self.memory_presets
                 .insert((plugin_id.into(), preset_id.into()), preset.clone());
@@ -237,6 +255,8 @@ impl PluginStateStore {
                     path.display()
                 );
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            let _write = crate::persistence::changes::writing(&path);
             fs::remove_file(&path).with_context(|| format!("deleting {}", path.display()))?;
             sync_parent(&path)?;
         } else {
@@ -380,7 +400,7 @@ impl PluginStateStore {
                 preset_directory(root, &preset.plugin_id)?.join(format!("{}.json", preset.id));
             let mut bytes = serde_json::to_vec_pretty(preset)?;
             bytes.push(b'\n');
-            write_replace_atomic(&destination, &bytes)?;
+            write_preset_atomic(&destination, &bytes)?;
         } else {
             self.memory_presets.insert(
                 (preset.plugin_id.clone(), preset.id.clone()),
@@ -587,6 +607,8 @@ fn read_regular_file(path: &Path, maximum: usize) -> Result<Vec<u8>> {
 }
 
 fn write_new_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _write = crate::persistence::changes::writing(destination);
     let temporary = temporary_path(destination);
     let mut file = secure_open(&temporary)?;
     file.write_all(bytes)?;
@@ -597,7 +619,13 @@ fn write_new_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
     sync_parent(destination)
 }
 
-fn write_replace_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+fn write_preset_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
+    #[cfg(not(target_arch = "wasm32"))]
+    let _write = crate::persistence::changes::writing(destination);
+    write_replace_atomic(destination, bytes)
+}
+
+pub(crate) fn write_replace_atomic(destination: &Path, bytes: &[u8]) -> Result<()> {
     let temporary = temporary_path(destination);
     if temporary.exists() {
         fs::remove_file(&temporary)?;
@@ -632,38 +660,19 @@ fn temporary_path(destination: &Path) -> PathBuf {
     ))
 }
 
-#[cfg(unix)]
 fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
     fs::rename(temporary, destination).context("atomically replacing state document")
 }
 
-#[cfg(not(unix))]
-fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    if !destination.exists() {
-        return fs::rename(temporary, destination).context("installing state document");
-    }
-    let backup = destination.with_extension("previous-rackforge-state");
-    if backup.exists() {
-        fs::remove_file(&backup)?;
-    }
-    fs::rename(destination, &backup)?;
-    if let Err(error) = fs::rename(temporary, destination) {
-        let _ = fs::rename(&backup, destination);
-        return Err(error).context("installing state document");
-    }
-    fs::remove_file(backup)?;
-    Ok(())
-}
-
 #[cfg(unix)]
-fn sync_parent(path: &Path) -> Result<()> {
+pub(crate) fn sync_parent(path: &Path) -> Result<()> {
     File::open(path.parent().context("state file has no parent")?)?
         .sync_all()
         .context("syncing state directory")
 }
 
 #[cfg(not(unix))]
-fn sync_parent(_path: &Path) -> Result<()> {
+pub(crate) fn sync_parent(_path: &Path) -> Result<()> {
     Ok(())
 }
 

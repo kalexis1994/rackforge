@@ -319,19 +319,13 @@ Short and long presses are mutually exclusive. Long press begins at 650 ms.
 
 ### Semantic RackForge parameters
 
-In DAW Program, Fader 9 is MIDI channel 1 CC 113 and maps to
-`rackforge.master.level`. Encoder 9 is CC 104 and maps to
-`rackforge.master.pan`.
+In DAW Program, knob 9 sends channel 1 CC 104. Its first position anchors
+the current session volume. Further movement changes `rackforge.master.level`
+and displays `MASTER VOL n%` in the temporary header. SMALL reports signed
+steps directly. Master pan has no default hardware assignment.
 
-The pan encoder is treated as relative movement from authoritative session
-state to avoid jumps after reconnect. A virtual center detent keeps center easy
-to find while preserving both ends of the range.
-
-The latest value temporarily replaces the header for 1.5 seconds:
-`MASTER VOL n%`, `MASTER PAN L n%`, `MASTER PAN R n%`, or
-`MASTER PAN CENTER`. The `.rfcontroller` declares both through the public
-semantic profile. The host sends typed commands and removes the global-role CC
-before plugin routing.
+Fader 9 sends CC 113 to the plugin map. RF-Organ uses this slot for the
+upper 1' drawbar.
 
 ### Reserved PART action
 

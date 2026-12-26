@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router";
+import { ControllerDisplaySource } from "../components/controllers/ControllerDisplaySource";
 import { PageHeading } from "../components/PageHeading";
 import { PluginSurfaceState } from "../components/PluginSurfaceState";
 import { hostJson } from "../host";
@@ -21,6 +22,7 @@ export type ControllerSummary = {
   trust: string;
   runtime: string;
   devices: number;
+  display_source?: string | null;
   settings: ControllerSettingSummary[];
 };
 
@@ -90,7 +92,10 @@ export function ControllerPage() {
         detail={`Version ${controller.version} · ${controller.trust} · ${controller.runtime} · settings apply live`}
       />
       <div className="controller-settings">
-        {controller.settings.length === 0 && (
+        {controller.display_source && (
+          <ControllerDisplaySource key={controller.id} id={controller.id} initial={controller.display_source} />
+        )}
+        {!controller.display_source && controller.settings.length === 0 && (
           <p className="controller-no-settings">
             This controller does not expose settings yet.
           </p>

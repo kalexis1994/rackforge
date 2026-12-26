@@ -1,7 +1,4 @@
-use rackforge_controller_api::{
-    ControllerDriver, ControllerProfile, GestureCapabilities, LITTLE_V1, SurfaceImplementation,
-    SurfaceQuality, SurfaceViewport, negotiate_surface,
-};
+use rackforge_controller_api::{ControllerDriver, ControllerProfile, LITTLE_V1, negotiate_surface};
 use rackforge_controller_package::{ControllerPackageManifest, DeviceMatcher};
 use std::sync::OnceLock;
 
@@ -23,16 +20,7 @@ impl ControllerDriver for KeyLabEssentialMk3 {
                 id: "arturia.keylab-essential-mk3".into(),
                 name: "Arturia KeyLab Essential mk3".into(),
                 driver_id: "org.rackforge.arturia-keylab-essential-mk3".into(),
-                surfaces: vec![SurfaceImplementation {
-                    layout_id: LITTLE_V1.into(),
-                    quality: SurfaceQuality::Native,
-                    priority: 0,
-                    viewport: SurfaceViewport::little_reference(),
-                    gestures: GestureCapabilities {
-                        soft_key_long_press: true,
-                        emergency_home_chord: true,
-                    },
-                }],
+                surfaces: package.surfaces,
                 host_controls: package.host_controls,
                 host_actions: package.host_actions,
                 semantic_profile: package.semantic_profile,
@@ -244,6 +232,7 @@ fn is_alsa_address(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rackforge_controller_api::SurfaceQuality;
 
     #[test]
     fn a_pad_is_a_control_and_a_key_is_not() {
@@ -355,14 +344,14 @@ mod tests {
     }
 
     #[test]
-    fn rackforge_profile_maps_all_nine_encoders_and_faders() {
+    fn only_encoder_nine_controls_master_level_and_pan_is_unbound() {
         let semantic = package_profile().semantic_profile.as_ref().unwrap();
         let controls = semantic
             .controls
             .iter()
             .map(|binding| (binding.midi_cc.controller, binding.role.as_str()))
             .collect::<BTreeMap<_, _>>();
-        assert_eq!(controls.len(), 18);
+        assert_eq!(controls.len(), 17);
         assert_eq!(
             controls.get(&96),
             Some(&roles::SYNTH_OSCILLATOR_PULSE_WIDTH)
@@ -370,8 +359,13 @@ mod tests {
         assert_eq!(controls.get(&103), Some(&roles::SYNTH_AMPLIFIER_LEVEL));
         assert_eq!(controls.get(&105), Some(&roles::SYNTH_AMP_ENVELOPE_ATTACK));
         assert_eq!(controls.get(&112), Some(&roles::SYNTH_LFO_DEPTH));
-        assert_eq!(controls.get(&104), Some(&roles::RACKFORGE_MASTER_PAN));
-        assert_eq!(controls.get(&113), Some(&roles::RACKFORGE_MASTER_LEVEL));
+        assert_eq!(controls.get(&104), Some(&roles::RACKFORGE_MASTER_LEVEL));
+        assert!(!controls.contains_key(&113));
+        assert!(
+            !controls
+                .values()
+                .any(|role| *role == roles::RACKFORGE_MASTER_PAN)
+        );
         assert_eq!(
             semantic
                 .controls

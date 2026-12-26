@@ -19,6 +19,8 @@ use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
+mod transaction;
+
 const PERFORMANCE_DIRECTORY: &str = "performance";
 const INITIALIZED_MARKER: &str = ".initialized";
 const MAX_DOCUMENT_BYTES: u64 = 64 * 1024;
@@ -41,6 +43,18 @@ pub struct PerformanceRepository {
 }
 
 impl PerformanceRepository {
+    /// Inspect existing documents without migration, cleanup or writing a marker.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn inspect(root: &Path) -> Result<Self> {
+        let mut repository = Self {
+            root: Some(root.join(PERFORMANCE_DIRECTORY)),
+            library: PerformanceLibrary::empty(),
+        };
+        repository.load()?;
+        repository.library.validate()?;
+        Ok(repository)
+    }
+
     pub fn in_memory(library: PerformanceLibrary) -> Result<Self> {
         library.validate()?;
         Ok(Self {
@@ -85,6 +99,10 @@ impl PerformanceRepository {
     /// RackForge host boots through this path: a first start has an empty
     /// library and the performer builds the first Rack deliberately.
     pub fn load_or_empty(data_root: Option<&Path>) -> Result<Self> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(root) = data_root {
+            crate::persistence::edit::recover(root)?;
+        }
         let root = data_root.map(|root| root.join(PERFORMANCE_DIRECTORY));
         let mut repository = Self {
             root,
@@ -241,20 +259,28 @@ impl PerformanceRepository {
         edit: PerformanceEdit,
         live: &mut LivePerformanceState,
     ) -> Result<()> {
+        self.apply_edits(expected_revision, [edit], live)
+    }
+
+    pub fn apply_edits(
+        &mut self,
+        expected_revision: &LibraryRevision,
+        edits: impl IntoIterator<Item = PerformanceEdit>,
+        live: &mut LivePerformanceState,
+    ) -> Result<()> {
         let current_revision = self.revision();
-        if &current_revision != expected_revision {
-            bail!(
-                "performance library conflict: expected {}, current {}",
-                expected_revision.as_str(),
-                current_revision.as_str()
-            );
-        }
-        let mut candidate = self.library.clone();
-        edit.apply_to(&mut candidate)?;
+        anyhow::ensure!(
+            &current_revision == expected_revision,
+            "performance library conflict: expected {}, current {}",
+            expected_revision.as_str(),
+            current_revision.as_str()
+        );
+        let edits: Vec<_> = edits.into_iter().collect();
+        let candidate = self.library.edited(&edits)?;
         let mut candidate_live = live.clone();
         candidate_live.reconcile(&candidate);
         candidate_live.validate(&candidate)?;
-        self.persist_edit(&edit)?;
+        self.publish_candidate(&candidate, None)?;
         self.library = candidate;
         *live = candidate_live;
         Ok(())
@@ -278,9 +304,8 @@ impl PerformanceRepository {
         mut migrate: impl FnMut(&str) -> Result<PluginStateReference>,
     ) -> Result<usize> {
         let mut migrated = 0;
-        let mut changed_racks = Vec::new();
-        for rack in &mut self.library.racks {
-            let mut changed = false;
+        let mut candidate = self.library.clone();
+        for rack in &mut candidate.racks {
             for slot in &mut rack.slots {
                 if slot.plugin_id != plugin_id || slot.state.is_some() {
                     continue;
@@ -292,18 +317,13 @@ impl PerformanceRepository {
                     format!("migrating legacy state for Rack Slot {}", slot.id)
                 })?);
                 slot.legacy_program_id = None;
-                changed = true;
                 migrated += 1;
             }
-            if changed {
-                rack.validate()?;
-                changed_racks.push(rack.clone());
-            }
         }
-        if let Some(root) = &self.root {
-            for rack in changed_racks {
-                write_document(&root.join("racks"), rack.id.as_str(), &rack)?;
-            }
+        if migrated > 0 {
+            candidate.validate()?;
+            self.publish_candidate(&candidate, None)?;
+            self.library = candidate;
         }
         Ok(migrated)
     }
@@ -367,50 +387,45 @@ impl PerformanceRepository {
         replace_file(&temporary, &marker)?;
         sync_directory(root)
     }
-
-    fn persist_edit(&self, edit: &PerformanceEdit) -> Result<()> {
-        let Some(root) = &self.root else {
-            return Ok(());
-        };
-        match edit {
-            PerformanceEdit::PutRack { rack } => {
-                write_document(&root.join("racks"), rack.id.as_str(), rack)
-            }
-            PerformanceEdit::DeleteRack { rack_id } => {
-                delete_document(&root.join("racks"), rack_id.as_str())
-            }
-            PerformanceEdit::PutSong { song } => {
-                write_document(&root.join("songs"), song.id.as_str(), song)
-            }
-            PerformanceEdit::DeleteSong { song_id } => {
-                delete_document(&root.join("songs"), song_id.as_str())
-            }
-            PerformanceEdit::PutSetlist { setlist } => {
-                write_document(&root.join("setlists"), setlist.id.as_str(), setlist)
-            }
-            PerformanceEdit::DeleteSetlist { setlist_id } => {
-                delete_document(&root.join("setlists"), setlist_id.as_str())
-            }
-            PerformanceEdit::PutPattern { pattern } => {
-                write_document(&root.join("patterns"), pattern.id.as_str(), pattern)
-            }
-            PerformanceEdit::DeletePattern { pattern_id } => {
-                delete_document(&root.join("patterns"), pattern_id.as_str())
-            }
-            PerformanceEdit::PutSequencerTab { tab } => write_document(
-                &root.join("sequencer-tabs"),
-                &format!("lane-{:02}", tab.lane),
-                tab,
-            ),
-            PerformanceEdit::DeleteSequencerTab { lane } => {
-                delete_document(&root.join("sequencer-tabs"), &format!("lane-{lane:02}"))
-            }
-        }
-    }
 }
 
 fn library_revision(library: &PerformanceLibrary) -> LibraryRevision {
-    let bytes = serde_json::to_vec(library).expect("validated performance library serializes");
+    // Document enumeration order is host-specific. Do not sort slots, song
+    // parts or setlist entries: their order is part of the performance.
+    let mut ordered;
+    let canonical = if library
+        .racks
+        .is_sorted_by(|a, b| a.id.as_str() <= b.id.as_str())
+        && library
+            .songs
+            .is_sorted_by(|a, b| a.id.as_str() <= b.id.as_str())
+        && library
+            .setlists
+            .is_sorted_by(|a, b| a.id.as_str() <= b.id.as_str())
+        && library
+            .patterns
+            .is_sorted_by(|a, b| a.id.as_str() <= b.id.as_str())
+        && library.sequencer_tabs.is_sorted_by_key(|t| t.lane)
+    {
+        library
+    } else {
+        ordered = library.clone();
+        ordered
+            .racks
+            .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        ordered
+            .songs
+            .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        ordered
+            .setlists
+            .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        ordered
+            .patterns
+            .sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+        ordered.sequencer_tabs.sort_by_key(|t| t.lane);
+        &ordered
+    };
+    let bytes = serde_json::to_vec(canonical).expect("validated performance library serializes");
     let digest = Sha256::digest(bytes);
     LibraryRevision::new(format!("{digest:x}")).expect("SHA-256 is a valid library revision")
 }
@@ -494,6 +509,15 @@ fn load_documents<T: DeserializeOwned>(directory: &Path) -> Result<Vec<T>> {
                 entry.path().display()
             );
         }
+        // An interrupted document write leaves a private staging file.
+        if entry.file_name().to_str().is_some_and(|name| {
+            name.starts_with('.')
+                && name
+                    .rsplit_once(".json.tmp.")
+                    .is_some_and(|(_, suffix)| suffix.parse::<u64>().is_ok())
+        }) {
+            continue;
+        }
         if entry
             .path()
             .extension()
@@ -555,34 +579,6 @@ fn write_new_document<T: Serialize>(directory: &Path, id: &str, document: &T) ->
     Ok(())
 }
 
-fn write_document<T: Serialize>(directory: &Path, id: &str, document: &T) -> Result<()> {
-    fs::create_dir_all(directory).with_context(|| format!("creating {}", directory.display()))?;
-    let destination = directory.join(format!("{id}.json"));
-    let bytes = serde_json::to_vec_pretty(document)?;
-    let temporary = directory.join(format!(
-        ".{id}.json.tmp.{}",
-        crate::storage::writer_discriminator()
-    ));
-    if temporary.exists() {
-        fs::remove_file(&temporary)
-            .with_context(|| format!("removing stale {}", temporary.display()))?;
-    }
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let mut file = options
-        .open(&temporary)
-        .with_context(|| format!("creating {}", temporary.display()))?;
-    file.write_all(&bytes)?;
-    file.write_all(b"\n")?;
-    file.sync_all()?;
-    drop(file);
-    replace_file(&temporary, &destination)?;
-    sync_directory(directory)?;
-    Ok(())
-}
-
 fn delete_document(directory: &Path, id: &str) -> Result<()> {
     let destination = directory.join(format!("{id}.json"));
     fs::remove_file(&destination).with_context(|| format!("deleting {}", destination.display()))?;
@@ -590,29 +586,9 @@ fn delete_document(directory: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
     fs::rename(temporary, destination)
         .with_context(|| format!("publishing {}", destination.display()))
-}
-
-#[cfg(not(unix))]
-fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    if !destination.exists() {
-        return fs::rename(temporary, destination)
-            .with_context(|| format!("publishing {}", destination.display()));
-    }
-    let backup = destination.with_extension("previous-rackforge-performance");
-    if backup.exists() {
-        fs::remove_file(&backup).with_context(|| format!("removing {}", backup.display()))?;
-    }
-    fs::rename(destination, &backup)
-        .with_context(|| format!("backing up {}", destination.display()))?;
-    if let Err(error) = fs::rename(temporary, destination) {
-        let _ = fs::rename(&backup, destination);
-        return Err(error).with_context(|| format!("publishing {}", destination.display()));
-    }
-    fs::remove_file(&backup).with_context(|| format!("removing {}", backup.display()))
 }
 
 #[cfg(unix)]

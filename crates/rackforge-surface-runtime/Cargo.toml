@@ -6,6 +6,8 @@ license.workspace = true
 description = "Controller-independent RackForge hardware surface state and navigation"
 
 [dependencies]
+ab_glyph = "0.2.32"
+rackforge-dsp = { path = "../rackforge-dsp" }
 rackforge-platform-api = { path = "../rackforge-platform-api" }
 rackforge-audio-api = { path = "../rackforge-audio-api" }
 rackforge-controller-api = { path = "../rackforge-controller-api" }
@@ -15,4 +17,5 @@ rackforge-plugin-api = { path = "../rackforge-plugin-api" }
 rackforge-program-api = { path = "../rackforge-program-api" }
 rackforge-session-api = { path = "../rackforge-session-api" }
 rackforge-ui = { path = "../rackforge-ui" }
+serde.workspace = true
 serde_json.workspace = true

@@ -5,6 +5,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["bundled-controller"]
+bundled-controller = ["rackforge-controller-catalog/bundled-controller"]
+
 [dependencies]
 anyhow.workspace = true
 base64.workspace = true
@@ -30,6 +34,7 @@ zip.workspace = true
 # Native plugin packages are dynamic libraries, which only exist off the web.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 libloading.workspace = true
+memmap2 = "0.9.11"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 alsa = "0.10"

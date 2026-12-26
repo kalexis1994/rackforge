@@ -27,12 +27,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Concert-Grand.rfplugin",
         "plugin_id": "org.rackforge.concert-grand",
-        "version": "0.171.43",
+        "version": "0.171.44",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-concert-grand/"
-            "releases/download/v0.171.43/RF-Concert-Grand.rfplugin"
+            "releases/download/v0.171.44/RF-Concert-Grand.rfplugin"
         ),
-        "sha256": "84627ffd22ee69f7067493fd29330f8252cc3616b0e35c4715b6ad59ef514e7a",
+        "sha256": "1cab0e98d1a622a140a5426c89302782a5ceaedd6e32322887c52c477c1f6b6e",
         # The startup instrument is carried separately by native hosts.
         # Its source and release lifecycle are owned by the plugin repository.
         "default": True,
@@ -47,12 +47,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-106.rfplugin",
         "plugin_id": "org.rackforge.rf-106",
-        "version": "0.2.22",
+        "version": "0.2.23",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-106/"
-            "releases/download/v0.2.22/RF-106.rfplugin"
+            "releases/download/v0.2.23/RF-106.rfplugin"
         ),
-        "sha256": "24fb1f852e29e5cf5109cb8c67da5c843201ae3eafadda78bcd31687e0549abf",
+        "sha256": "3167053c141992ceed17ed79c3072e4f541d2df6ca1ec0a03757c7d2ee37630d",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -70,12 +70,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-5.rfplugin",
         "plugin_id": "org.rackforge.rf-5",
-        "version": "0.1.22",
+        "version": "0.1.23",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-5/"
-            "releases/download/v0.1.22/RF-5.rfplugin"
+            "releases/download/v0.1.23/RF-5.rfplugin"
         ),
-        "sha256": "a0e4d02cb87e91b9f68d04c0d938de8ff7787fa15437ba927924cadbf443a5d3",
+        "sha256": "92f820fecffd2a294d3203523d911759f1284d3dcdf7d52dd4cec22dd8d4c7e8",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -97,12 +97,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-7.rfplugin",
         "plugin_id": "org.rackforge.rf7",
-        "version": "0.5.5",
+        "version": "0.5.6",
         "url": (
             "https://github.com/kalexis1994/RF-7/"
-            "releases/download/v0.5.5/RF-7.rfplugin"
+            "releases/download/v0.5.6/RF-7.rfplugin"
         ),
-        "sha256": "2467933ffd5ffca0679c893db960156204274a81725aa0b7070a6b22af69da99",
+        "sha256": "b8875c030b81e12272d0acbd1e4f30725a12646c4a696cc56f5b3c519f03c131",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -124,12 +124,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Organ.rfplugin",
         "plugin_id": "org.rackforge.organ",
-        "version": "0.53.2",
+        "version": "0.53.4",
         "url": (
             "https://github.com/kalexis1994/RF-Organ/"
-            "releases/download/v0.53.2/RF-Organ.rfplugin"
+            "releases/download/v0.53.4/RF-Organ.rfplugin"
         ),
-        "sha256": "a89148866f6535e88c038a42d82de1793358d4239015e609a05794c34f0b5b89",
+        "sha256": "725164b498f909555015ccddf963269e96ba9fc80e1992b86b94332a6907d236",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -154,12 +154,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Tines.rfplugin",
         "plugin_id": "org.rackforge.rftines",
-        "version": "0.2.12",
+        "version": "0.2.13",
         "url": (
             "https://github.com/kalexis1994/RF-Tines/"
-            "releases/download/v0.2.12/RF-Tines.rfplugin"
+            "releases/download/v0.2.13/RF-Tines.rfplugin"
         ),
-        "sha256": "c29c44a992b062f696d40b81951ac3e5087971208a1716c1c42db971ce5373bd",
+        "sha256": "9800ab54f7c588581129fd09c17352f3b2ee3c38bd061d791451402c2dc098ec",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -185,12 +185,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-EPiano.rfplugin",
         "plugin_id": "org.rackforge.rf-epiano",
-        "version": "0.1.7",
+        "version": "0.1.8",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-epiano/"
-            "releases/download/v0.1.7/RF-EPiano.rfplugin"
+            "releases/download/v0.1.8/RF-EPiano.rfplugin"
         ),
-        "sha256": "42416245025ae41307bf06350cb6c38a4467fce445b74de6ce9f7a52b6cef70d",
+        "sha256": "168cb82145cef059522efc99eac75360f2acf0b4b67ca5cb0e2da49c9036124d",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -210,12 +210,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Musette.rfplugin",
         "plugin_id": "org.rackforge.musette",
-        "version": "0.13.26",
+        "version": "0.13.27",
         "url": (
             "https://github.com/kalexis1994/RF-Musette/"
-            "releases/download/v0.13.26/RF-Musette.rfplugin"
+            "releases/download/v0.13.27/RF-Musette.rfplugin"
         ),
-        "sha256": "0e54b3f7fcd4b5cc74f658d2a643b2b7c04659688c28b79babd5866ea2627e76",
+        "sha256": "dd5333dcd5f6dda3d02bc0832298c18765b43fac56b34351bbe32f28aae98a44",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",
@@ -240,12 +240,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-D.rfplugin",
         "plugin_id": "org.rackforge.lab.rf-d-voice",
-        "version": "0.8.7",
+        "version": "0.8.8",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-d/"
-            "releases/download/v0.8.7/RF-D.rfplugin"
+            "releases/download/v0.8.8/RF-D.rfplugin"
         ),
-        "sha256": "4a50cac37b1df517df8a6fe6c8aba174e2f51290a5f821a8cda9513884d591a0",
+        "sha256": "4a3b8f814ead133448cc650c860273b8b06a3abfaee2039e9688caac03d2f04f",
         "required": (
             "rackforge-plugin.toml",
             "component.wasm",

@@ -45,6 +45,8 @@ impl PluginStorage {
     }
 
     pub fn write_atomic(&self, plugin_id: &str, relative: &Path, bytes: &[u8]) -> Result<PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         let plugin = self.ensure_plugin(plugin_id)?;
         let destination = prepare_file_path(&plugin.root, relative)?;
         reject_symlink(&destination)?;
@@ -93,6 +95,8 @@ impl PluginStorage {
         relative: &Path,
         source: &Path,
     ) -> Result<PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         let metadata = fs::symlink_metadata(source)
             .with_context(|| format!("inspecting resource source {}", source.display()))?;
         if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -143,6 +147,8 @@ impl PluginStorage {
     /// Removes one installed file. A file that is already absent is success:
     /// nothing installed at this path is exactly what the caller asked for.
     pub fn remove_file(&self, plugin_id: &str, relative: &Path) -> Result<()> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         let plugin = self.ensure_plugin(plugin_id)?;
         let destination = prepare_file_path(&plugin.root, relative)?;
         reject_symlink(&destination)?;
@@ -174,11 +180,65 @@ impl PluginStorage {
         self.write_atomic(&program.plugin_id, relative, &bytes)
     }
 
-    /// Persists a plugin-prepared Program and every small derived artifact it
-    /// owns. Artifacts are written first and the canonical Program document is
-    /// committed last, so readers never observe a new document before its
-    /// derived files are available.
     pub fn save_prepared_program(&self, prepared: &PreparedProgram) -> Result<PathBuf> {
+        self.program_edit(prepared, false)?
+            .run(|| self.write_program_files(prepared))
+    }
+
+    fn program_edit(
+        &self,
+        program: &PreparedProgram,
+        include_session: bool,
+    ) -> Result<crate::DocumentEdit> {
+        program.validate()?;
+        let plugin_id = &program.document.plugin_id;
+        self.ensure_plugin(plugin_id)?;
+        let mut paths = Vec::new();
+        let mut keys = std::collections::BTreeSet::new();
+        for name in std::iter::once(&program.storage_path)
+            .chain(program.artifacts.iter().map(|a| &a.storage_path))
+        {
+            let relative = Path::new(name);
+            validate_relative_path(relative, false)?;
+            let path = Path::new(PLUGINS_DIRECTORY).join(plugin_id).join(relative);
+            let key = path.to_string_lossy().replace('\\', "/").to_lowercase();
+            if !keys.insert(key) {
+                bail!("duplicate prepared program destination")
+            }
+            paths.push(path);
+        }
+        #[cfg(target_arch = "wasm32")]
+        debug_assert!(!include_session);
+        #[cfg(not(target_arch = "wasm32"))]
+        if include_session {
+            paths.extend(crate::persistence::edit::session_paths());
+        }
+        crate::DocumentEdit::begin(&self.data_root, paths)
+    }
+
+    /// The caller holds the session write lock and has drained older writes.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn commit_program<T>(
+        &self,
+        prepared: &PreparedProgram,
+        session: &mut rackforge_session_api::SessionState,
+        install: impl FnOnce(&mut rackforge_session_api::SessionState) -> Result<T, String>,
+    ) -> Result<T> {
+        let mut candidate = session.clone();
+        let value = self.program_edit(prepared, true)?.run(|| {
+            self.write_program_files(prepared)?;
+            let result = install(&mut candidate).map_err(anyhow::Error::msg)?;
+            crate::session_checkpoint::SessionCheckpointStore::live(&self.data_root)
+                .save(&candidate)?;
+            Ok(result)
+        })?;
+        *session = candidate;
+        Ok(value)
+    }
+
+    fn write_program_files(&self, prepared: &PreparedProgram) -> Result<PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let _write = crate::persistence::changes::writing(&self.data_root);
         prepared.validate().context("validating prepared program")?;
         for artifact in &prepared.artifacts {
             self.write_atomic(
@@ -523,7 +583,6 @@ fn reject_symlink(path: &Path) -> Result<()> {
     }
 }
 
-#[cfg(unix)]
 fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
     fs::rename(temporary, destination).with_context(|| {
         format!(
@@ -532,26 +591,6 @@ fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
             temporary.display()
         )
     })
-}
-
-#[cfg(not(unix))]
-fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    if !destination.exists() {
-        return fs::rename(temporary, destination)
-            .with_context(|| format!("installing {}", destination.display()));
-    }
-    let backup = destination.with_extension("previous-rackforge-data");
-    reject_symlink(&backup)?;
-    if backup.exists() {
-        fs::remove_file(&backup).with_context(|| format!("removing {}", backup.display()))?;
-    }
-    fs::rename(destination, &backup)
-        .with_context(|| format!("backing up {}", destination.display()))?;
-    if let Err(error) = fs::rename(temporary, destination) {
-        let _ = fs::rename(&backup, destination);
-        return Err(error).with_context(|| format!("installing {}", destination.display()));
-    }
-    fs::remove_file(&backup).with_context(|| format!("removing {}", backup.display()))
 }
 
 #[cfg(unix)]

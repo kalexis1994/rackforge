@@ -1,16 +1,29 @@
+mod master_effects;
+mod program_swap;
+use rackforge_core::rack_voice::handoff as rack_handoff;
+
+struct RackChange {
+    rack: Option<Box<DesktopRack>>,
+    part: rackforge_core::sequencer::PartActivation,
+}
+type RackHandoff = Arc<rack_handoff::Handoff<RackChange>>;
+
 use anyhow::{Context, Result, bail};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, FromSample, Sample, SampleFormat, SizedSample, SupportedBufferSize};
-use keylab_essential_mk3::{controller as keylab_controller, protocol as keylab_protocol};
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput};
 use rackforge_audio_api::{InputMeter, OutputMeter, OutputMeterSnapshot};
 use rackforge_control_api::PluginParameterValue;
+use rackforge_controller_catalog::little_fallback;
 use rackforge_core::parallel_render::{
     self, ParallelUnits, RenderPool, RenderTelemetry, ScheduledSlot, UnitJob,
     process_slots_sequential, spawn_telemetry_publisher,
 };
 use rackforge_core::play_output::PlayOutputTrim;
-use rackforge_core::rack_voice::{RackCapture, RackEngine};
+use rackforge_core::rack_voice::{
+    RackCapture, RackEngine,
+    continuity::{Layer, RackStage},
+};
 use rackforge_core::{
     CompiledParameterLink, LiveParameterStateStore, LiveParameterTarget, LiveParameterWriter,
     LiveParameterWriterHandle, LoadedPlugin, PluginInstance,
@@ -32,8 +45,9 @@ use rackforge_session_api::{
     rackforge_parameter_input, semantic_control_input,
 };
 use rackforge_surface_api::{SurfaceActivationRequest, SurfaceActivationResponse};
+use rackforge_surface_runtime::little_adapter::{InputPhase, TextDisplay};
 use rackforge_surface_runtime::{
-    Input as SurfaceInput, Screen, ScreenMailbox, ScreenUpdate, SurfaceUpdatePriority,
+    Input as SurfaceInput, Screen, ScreenMailbox, SurfaceUpdatePriority,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -403,6 +417,7 @@ impl CaptureRing {
 
 pub struct VoiceSpec {
     pub instance_id: String,
+    pub small_readback: crate::small_readback::ParameterReadback,
     pub plugin: &'static LoadedPlugin,
     pub preset_id: Option<String>,
     pub resources: BTreeMap<String, PathBuf>,
@@ -1034,6 +1049,7 @@ pub struct DesktopAudio {
     _input_stream: Option<cpal::Stream>,
     midi_supervisor: MidiSupervisor,
     command_sender: SyncSender<AudioCommand>,
+    rack_handoff: RackHandoff,
     /// Notes played on a surface, sharing the hardware MIDI queue.
     injected_midi: SyncSender<MidiPacket>,
     last_strike: Arc<AtomicU64>,
@@ -1042,6 +1058,7 @@ pub struct DesktopAudio {
     errors: Arc<Mutex<Option<String>>>,
     telemetry: Arc<AudioTelemetry>,
     output_meter: Arc<OutputMeter>,
+    effects: master_effects::Monitor,
     /// The last seconds of output and the MIDI that played them.
     recorder: Arc<OutputRecorder>,
     capture_ring: Option<Arc<CaptureRing>>,
@@ -1053,6 +1070,9 @@ pub struct DesktopAudio {
 }
 
 impl DesktopAudio {
+    pub(crate) fn parameter_writer(&self) -> LiveParameterWriterHandle {
+        self._live_parameter_writer.handle()
+    }
     pub fn start(
         specs: Vec<VoiceSpec>,
         preferences: &AudioPreferences,
@@ -1143,7 +1163,7 @@ impl DesktopAudio {
             )?);
         }
         let live_parameter_writer =
-            LiveParameterWriter::start(live_parameter_store, live_parameter_targets);
+            LiveParameterWriter::start(live_parameter_store, live_parameter_targets)?;
         let live_parameter_writer_handle = live_parameter_writer.handle();
         let active_voice = active_instance_id
             .and_then(|active| voices.iter().position(|voice| voice.instance_id == active))
@@ -1154,6 +1174,7 @@ impl DesktopAudio {
         // Fifteen seconds at the stream's own rate, allocated here and never
         // in the callback.
         let recorder = Arc::new(OutputRecorder::new(config.sample_rate.0));
+        let (effects, master_effects) = master_effects::pair(config.sample_rate.0);
         let (midi_sender, midi_receiver) = mpsc::sync_channel(MIDI_QUEUE_CAPACITY);
         // Notes played on a surface deserve the same queue as notes played on
         // a keyboard: 4096 deep, and anything that does not fit in this block
@@ -1197,7 +1218,10 @@ impl DesktopAudio {
         let callback_channels = device_channels;
         let (clock_sender, clock_receiver) = mpsc::sync_channel::<u8>(1024);
         spawn_clock_writer(clock_receiver);
+        let rack_handoff = RackHandoff::default();
         let mut processor = AudioProcessor {
+            rack_handoff: rack_handoff.clone(),
+            pending_program: None,
             voices,
             active_voice,
             chain: Vec::new(),
@@ -1226,6 +1250,7 @@ impl DesktopAudio {
             device_channels,
             output_gain: db_to_amplitude(preferences.output_gain_db),
             output_meter: Arc::clone(&output_meter),
+            master_effects,
             master_gain: MasterGain::new(MasterLevel::UNITY),
             master_balance: MasterBalance::new(MasterPan::CENTER),
             stopped: false,
@@ -1359,6 +1384,7 @@ impl DesktopAudio {
             _input_stream: input_stream,
             midi_supervisor,
             command_sender,
+            rack_handoff,
             injected_midi,
             last_strike: Arc::clone(&last_strike),
             controller_receiver,
@@ -1366,6 +1392,7 @@ impl DesktopAudio {
             errors,
             telemetry,
             output_meter,
+            effects,
             recorder,
             capture_ring,
             sample_rate: config.sample_rate.0,
@@ -1552,20 +1579,6 @@ impl DesktopAudio {
         receive_control_response(receiver, "preview program")
     }
 
-    pub fn install_program(
-        &self,
-        instance_id: &str,
-        prepared: PreparedProgram,
-    ) -> Result<PresetCatalog> {
-        let (reply, receiver) = mpsc::sync_channel(1);
-        self.send_command(AudioCommand::InstallProgram {
-            instance_id: instance_id.into(),
-            prepared,
-            reply,
-        })?;
-        receive_control_response(receiver, "install program")
-    }
-
     pub fn restore_program(&self, instance_id: &str, sound_id: Option<&str>) -> Result<()> {
         let (reply, receiver) = mpsc::sync_channel(1);
         self.send_command(AudioCommand::RestoreProgram {
@@ -1588,6 +1601,20 @@ impl DesktopAudio {
         receive_control_response(receiver, "read plugin parameters")
     }
 
+    pub fn apply_position_bank(
+        &self,
+        instance_id: &str,
+        edits: Vec<(u32, f64)>,
+    ) -> Result<Vec<(u32, f64)>> {
+        let (reply, receiver) = mpsc::sync_channel(1);
+        self.send_command(AudioCommand::ApplyPositionBank {
+            instance_id: instance_id.into(),
+            edits,
+            reply,
+        })?;
+        receive_control_response(receiver, "apply physical control bank")
+    }
+
     pub fn set_plugin_parameter(
         &self,
         instance_id: &str,
@@ -1607,9 +1634,14 @@ impl DesktopAudio {
     pub fn replace_parameter_links(
         &self,
         table: rackforge_core::parameter_link::ParameterLinkTable,
+        rack_links: Vec<CompiledParameterLink>,
     ) -> Result<()> {
         let (reply, receiver) = mpsc::sync_channel(1);
-        self.send_command(AudioCommand::ReplaceParameterLinks { table, reply })?;
+        self.send_command(AudioCommand::ReplaceParameterLinks {
+            table,
+            rack_links,
+            reply,
+        })?;
         receive_control_response(receiver, "replace parameter links")
     }
 
@@ -1644,7 +1676,7 @@ impl DesktopAudio {
     /// the instrument voices do, so a knob set on an effect is where the
     /// player left it next time.
     pub fn set_play_chain(&self, effects: Vec<(VoiceSpec, bool)>) -> Result<()> {
-        self._live_parameter_writer.handle().flush();
+        self._live_parameter_writer.handle().flush_checked()?;
         let store = LiveParameterStateStore::open(Some(&self.data_root))?;
         let mut voices = Vec::with_capacity(effects.len());
         for (spec, enabled) in effects {
@@ -1674,7 +1706,7 @@ impl DesktopAudio {
     }
 
     pub fn replace_voice(&self, spec: VoiceSpec) -> Result<()> {
-        self._live_parameter_writer.handle().flush();
+        self._live_parameter_writer.handle().flush_checked()?;
         let store = LiveParameterStateStore::open(Some(&self.data_root))?;
         let target = self
             ._live_parameter_writer
@@ -1689,18 +1721,27 @@ impl DesktopAudio {
         self.send_command(AudioCommand::ReplaceVoice(voice))
     }
 
-    /// Puts a LIVE Rack on stage in place of the active voice, or takes it
-    /// off with `None`. The Rack it replaces is dropped here, never on the
-    /// audio thread.
-    pub fn set_rack(&self, rack: Option<RackEngine<'static>>) -> Result<()> {
-        let (reply, receiver) = mpsc::sync_channel(1);
-        self.send_command(AudioCommand::SetRack {
-            rack: rack.map(|rack| Box::new(DesktopRack(rack))),
-            reply,
-        })?;
-        let retired = receive_control_response(receiver, "change the LIVE Rack")?;
-        drop(retired);
-        Ok(())
+    pub fn set_rack(
+        &self,
+        rack: Option<RackEngine<'static>>,
+        part: rackforge_core::sequencer::PartActivation,
+    ) -> Result<u64> {
+        let change = RackChange {
+            rack: rack.map(|rack| Box::new(DesktopRack(RackStage::new(rack, self.sample_rate)))),
+            part,
+        };
+        let confirmation =
+            self.rack_handoff
+                .submit(change, CONTROL_RESPONSE_TIMEOUT, |request| {
+                    self.send_command(AudioCommand::SetRack(request))
+                })?;
+        if confirmation.reconciled {
+            eprintln!(
+                "LIVE_RACK_RECONCILED generation={}",
+                confirmation.generation
+            );
+        }
+        Ok(confirmation.generation)
     }
 
     pub fn set_master_level(&self, level: MasterLevel) -> Result<()> {
@@ -1782,16 +1823,23 @@ impl DesktopAudio {
             .map_err(|_| anyhow::anyhow!("the audio thread did not answer the capture take"))
     }
 
-    pub fn sequencer_status(&self) -> Result<rackforge_control_api::SequencerStatusV1> {
+    pub(super) fn request_sequencer_status(
+        &self,
+    ) -> Result<mpsc::Receiver<rackforge_control_api::SequencerStatusV1>> {
         let (reply, response) = mpsc::sync_channel(1);
         self.send_command(AudioCommand::SequencerStatus { reply })?;
-        response
+        Ok(response)
+    }
+
+    pub fn sequencer_status(&self) -> Result<rackforge_control_api::SequencerStatusV1> {
+        self.request_sequencer_status()?
             .recv_timeout(Duration::from_secs(2))
             .map_err(|_| anyhow::anyhow!("the audio thread did not answer the status request"))
     }
 
     pub fn test_note(&self) -> Result<()> {
         self.send_command(AudioCommand::InjectMidi(MidiPacket {
+            link_only: false,
             received_at: 0,
             source: VIRTUAL_MIDI_SOURCE_KEY,
             length: 3,
@@ -1805,6 +1853,7 @@ impl DesktopAudio {
             .spawn(move || {
                 thread::sleep(Duration::from_millis(350));
                 let _ = sender.try_send(AudioCommand::InjectMidi(MidiPacket {
+                    link_only: false,
                     received_at: 0,
                     source: VIRTUAL_MIDI_SOURCE_KEY,
                     length: 3,
@@ -1832,6 +1881,23 @@ impl DesktopAudio {
         source: MidiSourceKey,
         messages: Vec<[u8; 3]>,
     ) -> Result<()> {
+        self.enqueue_midi(source, messages, false)
+    }
+
+    pub fn inject_parameter_controls(
+        &self,
+        source: MidiSourceKey,
+        messages: Vec<[u8; 3]>,
+    ) -> Result<()> {
+        self.enqueue_midi(source, messages, true)
+    }
+
+    fn enqueue_midi(
+        &self,
+        source: MidiSourceKey,
+        messages: Vec<[u8; 3]>,
+        link_only: bool,
+    ) -> Result<()> {
         if messages.is_empty() {
             return Ok(());
         }
@@ -1843,6 +1909,7 @@ impl DesktopAudio {
         for data in messages {
             self.injected_midi
                 .try_send(MidiPacket {
+                    link_only,
                     received_at: 0,
                     source,
                     length: 3,
@@ -1888,12 +1955,7 @@ impl DesktopAudio {
 
 enum AudioCommand {
     SelectPlugin(String),
-    /// Puts a Rack on stage, or takes it off with `None`; the Rack it
-    /// replaces comes back, to be dropped off the audio thread.
-    SetRack {
-        rack: Option<Box<DesktopRack>>,
-        reply: SyncSender<std::result::Result<Option<Box<DesktopRack>>, String>>,
-    },
+    SetRack(rack_handoff::Request),
     SaveActiveState {
         reply: SyncSender<std::result::Result<Vec<u8>, String>>,
     },
@@ -1917,10 +1979,9 @@ enum AudioCommand {
         reset: bool,
         reply: SyncSender<Result<(), String>>,
     },
-    InstallProgram {
-        instance_id: String,
-        prepared: PreparedProgram,
-        reply: SyncSender<Result<PresetCatalog, String>>,
+    StageProgram {
+        pending: program_swap::Pending<AudioVoice>,
+        reply: SyncSender<Result<(), String>>,
     },
     RestoreProgram {
         instance_id: String,
@@ -1931,6 +1992,11 @@ enum AudioCommand {
         instance_id: String,
         reply: SyncSender<Result<(ParameterSchema, Vec<PluginParameterValue>), String>>,
     },
+    ApplyPositionBank {
+        instance_id: String,
+        edits: Vec<(u32, f64)>,
+        reply: SyncSender<Result<Vec<(u32, f64)>, String>>,
+    },
     SetPluginParameter {
         instance_id: String,
         parameter_index: u32,
@@ -1940,6 +2006,7 @@ enum AudioCommand {
     /// The links and the Fn buttons that choose between their layers.
     ReplaceParameterLinks {
         table: rackforge_core::parameter_link::ParameterLinkTable,
+        rack_links: Vec<CompiledParameterLink>,
         reply: SyncSender<Result<(), String>>,
     },
     InjectMidi(MidiPacket),
@@ -1958,6 +2025,7 @@ enum AudioCommand {
         lane: u8,
         reply: SyncSender<Vec<rackforge_control_api::CapturedNoteV1>>,
     },
+    SetMasterEffects(rackforge_dsp::effects::PreparedEffects),
     SetMasterLevel(MasterLevel),
     SetMasterPan(MasterPan),
     SetRunning(bool),
@@ -1991,7 +2059,7 @@ pub enum DesktopControllerEvent {
     Disconnected,
     Surface {
         input: SurfaceInput,
-        phase: keylab_protocol::InputPhase,
+        phase: InputPhase,
     },
     RackForgeParameter(RackForgeParameterInput),
     SemanticControl(SemanticControlInput),
@@ -2017,6 +2085,7 @@ pub enum DesktopControllerEvent {
 
 #[derive(Clone, Copy)]
 pub(crate) struct MidiPacket {
+    pub(crate) link_only: bool,
     pub(crate) source: MidiSourceKey,
     pub(crate) length: u8,
     pub(crate) data: [u8; 3],
@@ -2113,6 +2182,7 @@ fn block_frame(
 
 struct AudioVoice {
     instance_id: String,
+    small_readback: crate::small_readback::ParameterReadback,
     play_output_trim: PlayOutputTrim,
     parameters: ParameterSchema,
     input_channels: usize,
@@ -2134,6 +2204,42 @@ struct AudioVoice {
 }
 
 impl AudioVoice {
+    // Validate the complete operation before changing the selector. The UI
+    // supplies the storage and receives the same buffer with canonical values.
+    fn apply_position_bank(&mut self, edits: &mut [(u32, f64)]) -> Result<(), String> {
+        if !(2..=17).contains(&edits.len())
+            || edits.iter().enumerate().any(|(i, &(index, value))| {
+                edits[..i].iter().any(|&(previous, _)| previous == index)
+                    || !self.parameters.parameters.iter().any(|parameter| {
+                        parameter.index == index
+                            && !parameter.flags.read_only
+                            && matches!(
+                                parameter.kind,
+                                ParameterKind::Enum { .. } | ParameterKind::Integer { .. }
+                            )
+                            && parameter_value_is_valid(&parameter.kind, value)
+                    })
+            })
+        {
+            return Err("Invalid controller position bank".into());
+        }
+        self.mirror_control(|instance| {
+            for &(index, value) in edits.iter() {
+                instance.set_parameter(index, value)?;
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .map_err(|e| e.to_string())?;
+        for (index, value) in edits {
+            *value = self
+                .instance
+                .0
+                .get_parameter(*index)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Applies one control-plane operation to the coordinator and mirrors
     /// the identical canonical input to every unit instance.
     fn mirror_control<E>(
@@ -2338,6 +2444,8 @@ impl MasterBalance {
 }
 
 struct AudioProcessor {
+    rack_handoff: RackHandoff,
+    pending_program: Option<program_swap::Pending<AudioVoice>>,
     voices: Vec<AudioVoice>,
     active_voice: usize,
     /// The effects after the active instrument, in order.
@@ -2378,13 +2486,14 @@ struct AudioProcessor {
     device_channels: usize,
     output_gain: f32,
     output_meter: Arc<OutputMeter>,
+    master_effects: master_effects::Insert,
     master_gain: MasterGain,
     master_balance: MasterBalance,
     stopped: bool,
     /// True while LIVE is the surface on stage. Key-follow lanes listen only
     /// then: off the stage the same keyboard is an instrument being played.
     conducting: bool,
-    retired_voice_sender: SyncSender<AudioVoice>,
+    retired_voice_sender: SyncSender<RetiredAudio>,
     deferred_retire: Vec<AudioVoice>,
     live_parameter_writer: LiveParameterWriterHandle,
     sample_rate: u32,
@@ -2417,7 +2526,21 @@ struct AudioProcessor {
 }
 
 /// A LIVE Rack on the Desktop's audio thread.
-pub struct DesktopRack(pub RackEngine<'static>);
+pub struct DesktopRack(pub RackStage<'static>);
+
+struct RetiredRack(Box<Layer<'static>>);
+// SAFETY: as for DesktopRack below. The render pool has completed its
+// epoch and exclusively transfers the whole layer to the reclaimer.
+unsafe impl Send for RetiredRack {}
+
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The bounded channel reserves space up front. Boxing a retiring voice would allocate in the audio callback."
+)]
+enum RetiredAudio {
+    Voice(AudioVoice),
+    Rack(RetiredRack),
+}
 
 // SAFETY: the Rack's instances are made on the application thread and then
 // owned by the audio thread alone, as every PLAY voice already is; the render
@@ -2499,11 +2622,14 @@ impl AudioProcessor {
                 );
             }
             let ingress = packet.ingress_at(frame);
-            self.recorder.record_event(
-                self.recorder.frames_written() + u64::from(frame),
-                packet.length,
-                packet.data,
-            );
+            let link_only = packet.link_only;
+            if !link_only {
+                self.recorder.record_event(
+                    self.recorder.frames_written() + u64::from(frame),
+                    packet.length,
+                    packet.data,
+                );
+            }
             let active_voice = self.active_voice;
             let mut consume = false;
             // A controller's Fn button opens its Fn layer, and does nothing
@@ -2530,22 +2656,28 @@ impl AudioProcessor {
             }
             // A control its controller keeps from the instruments: the links
             // read it, and nothing plays or records it.
-            let held = rackforge_core::parameter_link::ParameterLinkTable::holds_back(
-                &self.held_controls,
-                ingress,
-            );
+            let held = link_only
+                || rackforge_core::parameter_link::ParameterLinkTable::holds_back(
+                    &self.held_controls,
+                    ingress,
+                );
             if let Some(rack) = self.rack.as_mut() {
                 // The Rack's Slots take it through their own stages, and the
                 // links to their parameters; conducting still comes first.
                 rack_taken += 1;
                 if held {
-                    rack.0.route_held(ingress, &mut self.control_layers);
+                    rack.0.release_previous(ingress);
+                    rack.0
+                        .engine_mut()
+                        .route_held(ingress, &mut self.control_layers);
                     continue;
                 }
                 let conducted = self.conducting
                     && feed_sequencer_input(&mut self.sequencer, packet.data, packet.length);
-                if !conducted {
-                    rack.0.route(ingress, None, &mut self.control_layers);
+                if conducted {
+                    rack.0.release_previous(ingress);
+                } else {
+                    rack.0.route(ingress, &mut self.control_layers);
                 }
                 continue;
             }
@@ -2562,9 +2694,14 @@ impl AudioProcessor {
                 let layer = control_layers.layer_for(ingress, parameter_links, |link| {
                     link.link.instance_id == voice.instance_id
                 });
-                for link in parameter_links.iter_mut().filter(|link| {
-                    link.layer() == layer && link.link.instance_id == voice.instance_id
-                }) {
+                for link in parameter_links
+                    .iter_mut()
+                    .filter(|link| link.link.instance_id == voice.instance_id)
+                {
+                    if link.layer() != layer {
+                        link.release_inactive_pickup(ingress);
+                        continue;
+                    }
                     // Where the parameter stands, asked only when a control
                     // is first touched and the link does not know yet.
                     let Some(mapped) =
@@ -2620,7 +2757,6 @@ impl AudioProcessor {
                                 wide: None,
                             },
                         },
-                        None,
                         &mut self.control_layers,
                     );
                     continue;
@@ -2695,6 +2831,11 @@ impl AudioProcessor {
                 None,
             );
         }
+        if !voice.process_faulted {
+            voice
+                .small_readback
+                .publish_requested(|index| voice.instance.0.get_parameter(index).ok());
+        }
         if voice.process_faulted && !was_faulted {
             eprintln!(
                 "PLUGIN_PROCESS_QUARANTINED context=desktop:{} action=silence",
@@ -2750,6 +2891,7 @@ impl AudioProcessor {
             };
         }
         voice.play_output_trim.apply(output);
+        self.master_effects.process(output);
         for frame in output.as_chunks_mut::<PLUGIN_OUTPUT_CHANNELS>().0 {
             let gain = self.master_gain.next();
             let (left, right) = self.master_balance.next();
@@ -2805,6 +2947,7 @@ impl AudioProcessor {
             output[..samples].fill(0.0);
             eprintln!("LIVE_RACK_RENDER_FAILED action=silence error={error:#}");
         }
+        self.master_effects.process(&mut self.output[..samples]);
         for frame in self.output[..samples]
             .as_chunks_mut::<PLUGIN_OUTPUT_CHANNELS>()
             .0
@@ -2854,13 +2997,23 @@ impl AudioProcessor {
 
     fn apply_commands(&mut self) -> Result<()> {
         self.flush_retired_voices();
+        self.resolve_program();
+        // Keep the command order while the control thread commits. Rendering
+        // and MIDI processing continue on the current voice.
+        if self.pending_program.is_some() {
+            return Ok(());
+        }
         while let Ok(command) = self.command_receiver.try_recv() {
             match command {
-                AudioCommand::SetRack { rack, reply } => {
-                    let retired = std::mem::replace(&mut self.rack, rack);
-                    // Handed back to be dropped off this thread. Only when the
-                    // caller has already given up waiting does it drop here.
-                    let _ = reply.try_send(Ok(retired));
+                AudioCommand::SetRack(request) => {
+                    self.rack_handoff.process(request, |change| {
+                        if let (Some(previous), Some(incoming)) = (&mut self.rack, &mut change.rack)
+                        {
+                            incoming.0.inherit(&mut previous.0);
+                        }
+                        std::mem::swap(&mut self.rack, &mut change.rack);
+                        change.part.arm(&mut self.sequencer);
+                    });
                 }
                 AudioCommand::SelectPlugin(instance_id) => {
                     let index = self
@@ -3018,29 +3171,9 @@ impl AudioProcessor {
                     })();
                     let _ = reply.try_send(result);
                 }
-                AudioCommand::InstallProgram {
-                    instance_id,
-                    prepared,
-                    reply,
-                } => {
-                    let result = (|| -> Result<PresetCatalog, String> {
-                        let voice = self
-                            .voices
-                            .iter_mut()
-                            .find(|voice| voice.instance_id == instance_id)
-                            .ok_or_else(|| {
-                                format!("unknown audio plugin instance {instance_id}")
-                            })?;
-                        voice
-                            .mirror_control(|instance| instance.install_program(&prepared))
-                            .map_err(|error| error.to_string())?;
-                        voice
-                            .instance
-                            .0
-                            .preset_catalog()
-                            .map_err(|error| error.to_string())
-                    })();
-                    let _ = reply.try_send(result);
+                AudioCommand::StageProgram { pending, reply } => {
+                    self.stage_program(pending, reply);
+                    break;
                 }
                 AudioCommand::RestoreProgram {
                     instance_id,
@@ -3099,6 +3232,32 @@ impl AudioProcessor {
                                 })
                                 .collect::<Result<Vec<_>, _>>()?;
                             Ok((schema, values))
+                        });
+                    let _ = reply.try_send(result);
+                }
+                AudioCommand::ApplyPositionBank {
+                    instance_id,
+                    mut edits,
+                    reply,
+                } => {
+                    let result = self
+                        .voices
+                        .iter_mut()
+                        .find(|voice| voice.instance_id == instance_id)
+                        .ok_or_else(|| format!("unknown audio plugin instance {instance_id}"))
+                        .and_then(|voice| {
+                            voice.apply_position_bank(&mut edits)?;
+                            for &(index, value) in &edits {
+                                self.live_parameter_writer.try_record(
+                                    voice.live_parameter_target,
+                                    index,
+                                    value,
+                                );
+                                for link in &mut self.parameter_links {
+                                    link.observe_parameter(&instance_id, index, value);
+                                }
+                            }
+                            Ok(edits)
                         });
                     let _ = reply.try_send(result);
                 }
@@ -3164,13 +3323,20 @@ impl AudioProcessor {
                     }
                     let _ = reply.try_send(result);
                 }
-                AudioCommand::ReplaceParameterLinks { table, reply } => {
+                AudioCommand::ReplaceParameterLinks {
+                    table,
+                    rack_links,
+                    reply,
+                } => {
                     let mut links = table.links;
                     rackforge_core::parameter_link::carry_link_state(
                         &mut links,
                         &self.parameter_links,
                     );
                     self.parameter_links = links;
+                    if let Some(rack) = self.rack.as_mut() {
+                        rack.0.engine_mut().set_parameter_links(rack_links);
+                    }
                     self.control_layers.replace(table.modifiers);
                     self.host_buttons = table.host_buttons;
                     self.held_controls = table.held;
@@ -3192,9 +3358,18 @@ impl AudioProcessor {
                 AudioCommand::SequencerCaptureTake { lane, reply } => {
                     let _ = reply.try_send(self.sequencer.capture_take(lane));
                 }
+                AudioCommand::SetMasterEffects(target) => self.master_effects.set_target(target),
                 AudioCommand::SetMasterLevel(level) => self.master_gain.set_level(level),
                 AudioCommand::SetMasterPan(pan) => self.master_balance.set_pan(pan),
-                AudioCommand::SetRunning(running) => self.stopped = !running,
+                AudioCommand::SetRunning(running) => {
+                    self.stopped = !running;
+                    if !running {
+                        if let Some(rack) = &mut self.rack {
+                            rack.0.reset();
+                        }
+                        self.master_effects.reset();
+                    }
+                }
                 AudioCommand::SetConducting(conducting) => self.conducting = conducting,
                 AudioCommand::SetVelocityCurves {
                     default,
@@ -3204,6 +3379,10 @@ impl AudioProcessor {
                     self.velocity_curves = per_source;
                 }
                 AudioCommand::EmergencyStop => {
+                    if let Some(rack) = &mut self.rack {
+                        rack.0.reset();
+                    }
+                    self.master_effects.reset();
                     for voice in self.voices.iter_mut().chain(self.chain.iter_mut()) {
                         voice.mirror_control(|instance| instance.reset())?;
                         voice.process_faulted = false;
@@ -3233,17 +3412,33 @@ impl AudioProcessor {
 
     fn flush_retired_voices(&mut self) {
         while let Some(voice) = self.deferred_retire.pop() {
-            match self.retired_voice_sender.try_send(voice) {
-                Ok(()) => {}
-                Err(TrySendError::Full(voice)) => {
-                    self.deferred_retire.push(voice);
-                    break;
-                }
-                Err(TrySendError::Disconnected(voice)) => {
-                    self.deferred_retire.push(voice);
-                    break;
-                }
+            if let Err(error) = self
+                .retired_voice_sender
+                .try_send(RetiredAudio::Voice(voice))
+            {
+                let (TrySendError::Full(RetiredAudio::Voice(voice))
+                | TrySendError::Disconnected(RetiredAudio::Voice(voice))) = error
+                else {
+                    unreachable!()
+                };
+                self.deferred_retire.push(voice);
+                break;
             }
+        }
+        if let Some(rack) = &mut self.rack {
+            rack.0.reclaim(|layer| {
+                match self
+                    .retired_voice_sender
+                    .try_send(RetiredAudio::Rack(RetiredRack(layer)))
+                {
+                    Ok(()) => Ok(()),
+                    Err(
+                        TrySendError::Full(RetiredAudio::Rack(layer))
+                        | TrySendError::Disconnected(RetiredAudio::Rack(layer)),
+                    ) => Err(layer.0),
+                    _ => unreachable!(),
+                }
+            });
         }
     }
 }
@@ -3354,6 +3549,7 @@ fn prepare_audio_voice(
     }
     Ok(AudioVoice {
         instance_id: spec.instance_id,
+        small_readback: spec.small_readback,
         play_output_trim: PlayOutputTrim::for_instrument(&spec.plugin.descriptor().id),
         parameters,
         input_channels,
@@ -3441,6 +3637,13 @@ fn open_clock_outputs() -> Vec<midir::MidiOutputConnection> {
         let Some(port) = ports.get(index) else {
             continue;
         };
+        // The SMALL pair carries request/reply traffic exclusively.
+        if output
+            .port_name(port)
+            .is_ok_and(|name| super::small_controls::ports::reserved(&name))
+        {
+            continue;
+        }
         if let Ok(connection) = output.connect(port, "rackforge clock") {
             connections.push(connection);
         }
@@ -3806,6 +4009,7 @@ fn discover_midi_inputs() -> Result<Vec<String>> {
         .ports()
         .iter()
         .filter_map(|port| discovery.port_name(port).ok())
+        .filter(|name| !super::small_controls::ports::reserved(name))
         .collect::<Vec<_>>();
     names.sort();
     names.dedup();
@@ -3856,7 +4060,7 @@ struct MidiSupervisor {
     generation: Arc<AtomicU64>,
     /// Whether an installed controller package owns the surface, which
     /// decides which of those ports this host may open at all.
-    yield_keylab: bool,
+    yield_text_surface: bool,
     worker: Option<thread::JoinHandle<()>>,
 }
 
@@ -3867,9 +4071,12 @@ impl MidiSupervisor {
         telemetry: Arc<AudioTelemetry>,
         controller_sender: SyncSender<DesktopControllerEvent>,
         display_mailbox: ScreenMailbox,
-        yield_keylab: bool,
+        yield_text_surface: bool,
     ) -> Result<(Self, Vec<String>)> {
-        let selected = Arc::new(Mutex::new(openable_midi_ports(selected, yield_keylab)));
+        let selected = Arc::new(Mutex::new(openable_midi_ports(
+            selected,
+            yield_text_surface,
+        )));
         let generation = Arc::new(AtomicU64::new(0));
         let worker_selected = Arc::clone(&selected);
         let worker_generation = Arc::clone(&generation);
@@ -3880,7 +4087,7 @@ impl MidiSupervisor {
             .spawn(move || {
                 let mut connections = BTreeMap::new();
                 let mut ump = UmpInputs::new();
-                let mut display = None;
+                let mut display: Option<Box<dyn TextDisplay>> = None;
                 // Read afresh at every reconcile: the settings page may have
                 // ticked a keyboard since the last one.
                 let wanted = || {
@@ -3897,12 +4104,13 @@ impl MidiSupervisor {
                     &sender,
                     &telemetry,
                     &controller_sender,
-                    yield_keylab,
+                    yield_text_surface,
                 ) {
                     Ok(names) => {
-                        if !yield_keylab && reconcile_keylab_display(&mut display, &display_mailbox)
+                        if !yield_text_surface
+                            && reconcile_text_display(&mut display, &display_mailbox)
                         {
-                            reconnect_keylab_inputs(
+                            reconnect_surface_inputs(
                                 &wanted(),
                                 &mut connections,
                                 &mut ump,
@@ -3929,15 +4137,13 @@ impl MidiSupervisor {
                     // The mailbox owns coalescing: while SysEx is settling,
                     // producers replace the pending semantic screen and the
                     // next tick takes only the newest revision.
-                    if let Some(display) = display.as_mut()
+                    if let Some(opened) = display.as_mut()
                         && let Some(update) = display_mailbox.take()
-                        && let Err(error) = display.render(&update)
+                        && let Err(error) = opened.render(&update)
                     {
-                        eprintln!("DESKTOP_KEYLAB_DISPLAY_FAILED error={error:#}");
+                        eprintln!("DESKTOP_LITTLE_DISPLAY_FAILED error={error:#}");
                         display_mailbox.invalidate_delivery();
-                        display.restore_best_effort();
-                    }
-                    if display.as_ref().is_some_and(|display| display.failed) {
+                        opened.restore_best_effort();
                         display = None;
                     }
                     // A selection the player just changed does not wait out
@@ -3956,7 +4162,7 @@ impl MidiSupervisor {
                             &sender,
                             &telemetry,
                             &controller_sender,
-                            yield_keylab,
+                            yield_text_surface,
                         );
                         // Every second, all through a performance: if one of
                         // these ever takes long, the log says when, and a
@@ -3971,9 +4177,10 @@ impl MidiSupervisor {
                         if let Err(error) = scan {
                             eprintln!("DESKTOP_MIDI_SCAN_FAILED error={error:#}");
                         }
-                        if !yield_keylab && reconcile_keylab_display(&mut display, &display_mailbox)
+                        if !yield_text_surface
+                            && reconcile_text_display(&mut display, &display_mailbox)
                         {
-                            reconnect_keylab_inputs(
+                            reconnect_surface_inputs(
                                 &wanted(),
                                 &mut connections,
                                 &mut ump,
@@ -3999,7 +4206,7 @@ impl MidiSupervisor {
                     stop: stop_sender,
                     selected,
                     generation,
-                    yield_keylab,
+                    yield_text_surface,
                     worker: Some(worker),
                 },
                 names,
@@ -4022,24 +4229,30 @@ impl MidiSupervisor {
     /// This supervisor already opens and closes ports on its own as hardware
     /// comes and goes, so a new selection is the same ordinary job.
     fn set_selected(&self, names: Vec<String>) {
-        let wanted = openable_midi_ports(names, self.yield_keylab);
+        let wanted = openable_midi_ports(names, self.yield_text_surface);
         *self.selected.lock().expect("MIDI selection lock poisoned") = wanted;
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 }
 
-/// The ports this host may open, given who owns the surface.
-///
-/// When an installed controller package is enabled, ITS driver owns the
-/// surface: the built-in KeyLab handling stands down and the surface endpoint
-/// (Windows MIDI ports are exclusive-open) is left for the driver. Note
-/// endpoints (ALV and friends) stay captured.
-fn openable_midi_ports(selected: Vec<String>, yield_keylab: bool) -> BTreeSet<String> {
+fn is_display_port(name: &str) -> bool {
+    little_fallback().is_some_and(|adapter| adapter.is_display_port(name))
+}
+
+fn is_surface_endpoint(name: &str) -> bool {
+    little_fallback().is_some_and(|adapter| adapter.owns_endpoint(name))
+}
+
+/// Leave dedicated protocol ports and externally managed display ports to their drivers.
+fn openable_midi_ports(selected: Vec<String>, yield_text_surface: bool) -> BTreeSet<String> {
     selected
         .into_iter()
         .filter(|name| {
             let port = crate::ump_input::endpoint_name(name).unwrap_or(name);
-            let yielded = yield_keylab && keylab_controller::little_driver(port).is_some();
+            if super::small_controls::ports::reserved(port) {
+                return false;
+            }
+            let yielded = yield_text_surface && is_display_port(port);
             if yielded {
                 println!(
                     "DESKTOP_MIDI_SOURCE_YIELDED name={name:?} reason=\"an installed controller package owns this port\""
@@ -4131,7 +4344,7 @@ impl UmpInputs {
     }
 }
 
-/// Where a group's messages go: a source and whether the KeyLab's parsers
+/// Where a group's messages go: a source and whether the text surface's parsers
 /// read it first. One entry per group, plus the whole-endpoint entry for
 /// an endpoint without associated ports.
 #[derive(Clone, Copy, Debug, Default)]
@@ -4156,7 +4369,7 @@ impl GroupRoutes {
             }
             let route = Some((
                 stable_midi_source_key(&name),
-                keylab_controller::is_keylab_endpoint(&source.port_name),
+                is_surface_endpoint(&source.port_name),
             ));
             match source.group {
                 Some(group) => routes.by_group[usize::from(group & 0xf)] = route,
@@ -4171,11 +4384,11 @@ impl GroupRoutes {
         self.every_group.or(self.by_group[usize::from(group & 0xf)])
     }
 
-    fn serves_keylab(&self) -> bool {
+    fn serves_text_surface(&self) -> bool {
         self.every_group
             .into_iter()
             .chain(self.by_group.iter().flatten().copied())
-            .any(|(_, keylab)| keylab)
+            .any(|(_, surface_input)| surface_input)
     }
 }
 
@@ -4197,15 +4410,11 @@ fn reconcile_ump_inputs(
         if let Some((_, names)) = ump.connections.remove(&endpoint) {
             for name in names {
                 eprintln!("DESKTOP_MIDI_SOURCE_LOST name={name:?}");
-                if keylab_controller::little_driver(
-                    crate::ump_input::endpoint_name(&name).unwrap_or(&name),
-                )
-                .is_some()
-                {
+                release_held_notes(sender, telemetry, stable_midi_source_key(&name));
+                if is_display_port(crate::ump_input::endpoint_name(&name).unwrap_or(&name)) {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Disconnected);
                 }
             }
-            release_held_notes(sender, telemetry);
         }
     }
     let wanted: Vec<(crate::ump_input::Endpoint, GroupRoutes, BTreeSet<String>)> = ump
@@ -4223,7 +4432,7 @@ fn reconcile_ump_inputs(
                 for name in &names {
                     println!("DESKTOP_MIDI_SOURCE_CONNECTED name={name:?}");
                 }
-                if routes.serves_keylab() {
+                if routes.serves_text_surface() {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Connected);
                 }
                 ump.connections
@@ -4261,12 +4470,12 @@ fn connect_ump_input(
     let reader = Mutex::new(rackforge_core::ump::UmpReader::default());
     transport.connect(endpoint, move |words, timestamp| {
         let deliver = |group: u8, message: &[u8], wide: Option<u32>| {
-            if let Some((source, keylab)) = routes.route(group) {
+            if let Some((source, surface_input)) = routes.route(group) {
                 deliver_midi_message(
                     message,
                     wide,
                     Some(timestamp),
-                    keylab,
+                    surface_input,
                     source,
                     &sender,
                     &telemetry,
@@ -4301,10 +4510,10 @@ fn reconcile_midi_inputs(
     sender: &SyncSender<MidiPacket>,
     telemetry: &Arc<AudioTelemetry>,
     controller_sender: &SyncSender<DesktopControllerEvent>,
-    yield_keylab: bool,
+    yield_text_surface: bool,
 ) -> Result<Vec<String>> {
     let present = discover_midi_inputs()?.into_iter().collect::<BTreeSet<_>>();
-    let desired = desired_midi_inputs(selected, &present, yield_keylab);
+    let desired = desired_midi_inputs(selected, &present, yield_text_surface);
     let lost = connections
         .keys()
         .filter(|name| !present.contains(*name))
@@ -4313,11 +4522,11 @@ fn reconcile_midi_inputs(
     for name in lost {
         connections.remove(&name);
         eprintln!("DESKTOP_MIDI_SOURCE_LOST name={name:?}");
-        if keylab_controller::little_driver(&name).is_some() {
+        if is_display_port(&name) {
             let _ = controller_sender.try_send(DesktopControllerEvent::Disconnected);
         }
+        release_held_notes(sender, telemetry, stable_midi_source_key(&name));
         let _ = controller_sender.try_send(DesktopControllerEvent::MidiInputLost { name });
-        release_held_notes(sender, telemetry);
     }
     for name in &desired {
         if !present.contains(name) || connections.contains_key(name) {
@@ -4332,7 +4541,7 @@ fn reconcile_midi_inputs(
             Ok(connection) => {
                 connections.insert(name.clone(), connection);
                 println!("DESKTOP_MIDI_SOURCE_CONNECTED name={name:?}");
-                if keylab_controller::little_driver(name).is_some() {
+                if is_display_port(name) {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Connected);
                 } else {
                     let _ =
@@ -4357,19 +4566,12 @@ fn reconcile_midi_inputs(
 fn desired_midi_inputs(
     selected: &BTreeSet<String>,
     present: &BTreeSet<String>,
-    yield_keylab: bool,
+    yield_text_surface: bool,
 ) -> BTreeSet<String> {
     let mut desired = selected.clone();
-    // The built-in surface handling force-captures the KeyLab's surface
-    // port -- unless an installed controller package owns the hardware,
-    // in which case that port belongs to ITS driver.
-    if !yield_keylab {
-        desired.extend(
-            present
-                .iter()
-                .filter(|name| keylab_controller::little_driver(name).is_some())
-                .cloned(),
-        );
+    // Only the optional LITTLE fallback requests an unselected port.
+    if !yield_text_surface {
+        desired.extend(present.iter().filter(|name| is_display_port(name)).cloned());
     }
     // A port whose packet twin is selected is heard through the packets:
     // the same device on both transports would play every note twice.
@@ -4382,7 +4584,7 @@ fn desired_midi_inputs(
 }
 
 /// What happens to one message from any input transport: the UI sees it,
-/// the KeyLab's surface and semantic parsers get first refusal on their
+/// the text surface's surface and semantic parsers get first refusal on their
 /// port, and a channel message goes to the audio thread as a packet --
 /// with `wide` when the transport had more than a byte to give. `midir`
 /// calls this with bytes and no width; the packet transport with each
@@ -4393,7 +4595,7 @@ fn deliver_midi_message(
     message: &[u8],
     wide: Option<u32>,
     timestamp: Option<u64>,
-    keylab: bool,
+    surface_input: bool,
     source: MidiSourceKey,
     sender: &SyncSender<MidiPacket>,
     telemetry: &AudioTelemetry,
@@ -4420,31 +4622,21 @@ fn deliver_midi_message(
             observed_at: Instant::now(),
         });
     }
-    if keylab && let Some(event) = keylab_protocol::parse_input(message) {
-        let event = match event {
-            keylab_protocol::ControllerEvent::Surface { input, phase } => {
-                DesktopControllerEvent::Surface { input, phase }
+    if surface_input && let Some(adapter) = little_fallback() {
+        if let Some((input, phase)) = adapter.decode(message) {
+            let _ = controller_sender.try_send(DesktopControllerEvent::Surface { input, phase });
+            return;
+        }
+        if let Some(profile) = adapter.profile().semantic_profile.as_ref() {
+            if let Some(input) = rackforge_parameter_input(profile, message) {
+                let _ =
+                    controller_sender.try_send(DesktopControllerEvent::RackForgeParameter(input));
+                return;
             }
-        };
-        let _ = controller_sender.try_send(event);
-        return;
-    }
-    if keylab
-        && let Some(input) = keylab_controller::package_profile()
-            .semantic_profile
-            .as_ref()
-            .and_then(|profile| rackforge_parameter_input(profile, message))
-    {
-        let _ = controller_sender.try_send(DesktopControllerEvent::RackForgeParameter(input));
-        return;
-    }
-    if keylab
-        && let Some(input) = keylab_controller::package_profile()
-            .semantic_profile
-            .as_ref()
-            .and_then(|profile| semantic_control_input(profile, message))
-    {
-        let _ = controller_sender.try_send(DesktopControllerEvent::SemanticControl(input));
+            if let Some(input) = semantic_control_input(profile, message) {
+                let _ = controller_sender.try_send(DesktopControllerEvent::SemanticControl(input));
+            }
+        }
     }
     if message.is_empty() || message.len() > 3 {
         return;
@@ -4453,6 +4645,7 @@ fn deliver_midi_message(
     data[..message.len()].copy_from_slice(message);
     if sender
         .try_send(MidiPacket {
+            link_only: false,
             received_at: performance_counter(),
             source,
             length: message.len() as u8,
@@ -4519,7 +4712,7 @@ fn connect_midi_input(
         .into_iter()
         .find(|port| midi.port_name(port).as_deref() == Ok(name))
         .with_context(|| format!("Windows MIDI input {name:?} disappeared before connection"))?;
-    let keylab = keylab_controller::is_keylab_endpoint(name);
+    let surface_input = is_surface_endpoint(name);
     let source = stable_midi_source_key(name);
     let mut arrival = MidiArrivalClock::default();
     // Taken just before the port starts, so arrivals and the driver's
@@ -4536,7 +4729,7 @@ fn connect_midi_input(
                 message,
                 None,
                 None,
-                keylab,
+                surface_input,
                 source,
                 &sender,
                 &telemetry,
@@ -4812,91 +5005,16 @@ impl MidiLateLog {
     }
 }
 
-struct KeyLabDisplay {
-    connection: MidiOutputConnection,
-    switched_to_daw: bool,
-    connected: bool,
-    failed: bool,
-}
-
-impl KeyLabDisplay {
-    fn open(port_name: &str) -> Result<Self> {
-        let midi = MidiOutput::new("rackforge-desktop-keylab")
-            .context("opening the Arturia display MIDI client")?;
-        let port = midi
-            .ports()
-            .into_iter()
-            .find(|port| midi.port_name(port).as_deref() == Ok(port_name))
-            .with_context(|| format!("Arturia display output {port_name:?} disappeared"))?;
-        let connection = midi
-            .connect(&port, "rackforge-desktop-keylab-display")
-            .map_err(|error| {
-                anyhow::anyhow!("connecting Arturia display {port_name:?}: {error}")
-            })?;
-        let mut display = Self {
-            connection,
-            switched_to_daw: false,
-            connected: false,
-            failed: false,
-        };
-        display.switched_to_daw = true;
-        display.connected = true;
-        let acquire = keylab_protocol::acquire_messages().map_err(anyhow::Error::msg)?;
-        if let Err(error) = display.send_messages(acquire) {
-            display.restore_best_effort();
-            return Err(error);
-        }
-        println!("DESKTOP_KEYLAB_LITTLE_ACQUIRED name={port_name:?}");
-        Ok(display)
-    }
-
-    fn send(&mut self, message: &[u8]) -> Result<()> {
-        self.connection
-            .send(message)
-            .map_err(|error| anyhow::anyhow!("sending Arturia SysEx: {error}"))
-    }
-
-    fn send_messages(
-        &mut self,
-        messages: impl IntoIterator<Item = keylab_protocol::OutboundMessage>,
-    ) -> Result<()> {
-        for message in messages {
-            self.send(&message.bytes)?;
-            if message.settle_after_ms != 0 {
-                thread::sleep(Duration::from_millis(u64::from(message.settle_after_ms)));
-            }
-        }
-        Ok(())
-    }
-
-    fn render(&mut self, update: &ScreenUpdate) -> Result<()> {
-        let messages =
-            keylab_protocol::render_update_messages(update).map_err(anyhow::Error::msg)?;
-        if let Err(error) = self.send_messages(messages) {
-            self.failed = true;
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn restore_best_effort(&mut self) {
-        if self.connected || self.switched_to_daw {
-            if let Ok(messages) = keylab_protocol::restore_messages() {
-                let _ = self.send_messages(messages);
-            }
-            self.connected = false;
-            self.switched_to_daw = false;
-        }
-    }
-}
-
-fn reconcile_keylab_display(
-    display: &mut Option<KeyLabDisplay>,
+fn reconcile_text_display(
+    display: &mut Option<Box<dyn TextDisplay>>,
     display_mailbox: &ScreenMailbox,
 ) -> bool {
     if display.is_some() {
         return false;
     }
+    let Some(adapter) = little_fallback() else {
+        return false;
+    };
     let outputs = match discover_midi_outputs() {
         Ok(outputs) => outputs.into_iter().collect::<BTreeSet<_>>(),
         Err(error) => {
@@ -4904,13 +5022,10 @@ fn reconcile_keylab_display(
             return false;
         }
     };
-    let Some(name) = outputs
-        .iter()
-        .find(|name| keylab_controller::little_driver(name).is_some())
-    else {
+    let Some(name) = outputs.iter().find(|name| is_display_port(name)) else {
         return false;
     };
-    match KeyLabDisplay::open(name) {
+    match adapter.open(name) {
         Ok(mut opened) => {
             // The hardware may have been unplugged or switched back to its
             // factory preset. Never trust an earlier delivery marker after
@@ -4919,7 +5034,7 @@ fn reconcile_keylab_display(
             if let Some(update) = display_mailbox.take()
                 && let Err(error) = opened.render(&update)
             {
-                eprintln!("DESKTOP_KEYLAB_INITIAL_RENDER_FAILED error={error:#}");
+                eprintln!("DESKTOP_LITTLE_INITIAL_RENDER_FAILED error={error:#}");
                 display_mailbox.invalidate_delivery();
                 opened.restore_best_effort();
                 return false;
@@ -4928,13 +5043,13 @@ fn reconcile_keylab_display(
             true
         }
         Err(error) => {
-            eprintln!("DESKTOP_KEYLAB_ACQUIRE_FAILED name={name:?} error={error:#}");
+            eprintln!("DESKTOP_LITTLE_ACQUIRE_FAILED name={name:?} error={error:#}");
             false
         }
     }
 }
 
-fn reconnect_keylab_inputs(
+fn reconnect_surface_inputs(
     selected: &BTreeSet<String>,
     connections: &mut BTreeMap<String, MidiInputConnection<()>>,
     ump: &mut UmpInputs,
@@ -4944,7 +5059,7 @@ fn reconnect_keylab_inputs(
 ) {
     let names = connections
         .keys()
-        .filter(|name| keylab_controller::is_keylab_endpoint(name))
+        .filter(|name| is_surface_endpoint(name))
         .cloned()
         .collect::<Vec<_>>();
     for name in names {
@@ -4960,9 +5075,9 @@ fn reconnect_keylab_inputs(
         controller_sender,
         false,
     ) {
-        eprintln!("DESKTOP_KEYLAB_INPUT_REOPEN_FAILED error={error:#}");
+        eprintln!("DESKTOP_LITTLE_INPUT_REOPEN_FAILED error={error:#}");
     } else {
-        println!("DESKTOP_KEYLAB_INPUTS_REOPENED");
+        println!("DESKTOP_LITTLE_INPUTS_REOPENED");
     }
 }
 
@@ -4973,6 +5088,7 @@ fn discover_midi_outputs() -> Result<Vec<String>> {
         .ports()
         .iter()
         .filter_map(|port| discovery.port_name(port).ok())
+        .filter(|name| !super::small_controls::ports::reserved(name))
         .collect::<Vec<_>>();
     names.sort();
     names.dedup();
@@ -5076,14 +5192,19 @@ pub fn send_to_setup_output(
         });
 }
 
-fn release_held_notes(sender: &SyncSender<MidiPacket>, telemetry: &AudioTelemetry) {
+fn release_held_notes(
+    sender: &SyncSender<MidiPacket>,
+    telemetry: &AudioTelemetry,
+    source: MidiSourceKey,
+) {
     let packets = panic_packets(PanicScope::AllChannels);
     let count = packets.len();
     for packet in packets {
         if sender
             .send(MidiPacket {
+                link_only: false,
                 received_at: 0,
-                source: VIRTUAL_MIDI_SOURCE_KEY,
+                source,
                 length: packet.length,
                 data: packet.data,
                 wide: None,
@@ -5213,6 +5334,7 @@ mod tests {
 
     fn packet(status: u8, data: [u8; 3], wide: Option<u32>) -> super::MidiPacket {
         super::MidiPacket {
+            link_only: false,
             received_at: 0,
             source: rackforge_midi_api::MidiSourceKey::new(7),
             length: 3,
@@ -5318,7 +5440,10 @@ mod tests {
         assert!(!desired.contains("KL Essential 61 mk3 MIDI"));
         assert!(desired.contains("UMP: KL Essential 61 mk3 MIDI"));
         let desired = super::desired_midi_inputs(&BTreeSet::new(), &present, false);
-        assert!(desired.contains("KL Essential 61 mk3 MIDI"));
+        assert_eq!(
+            desired.contains("KL Essential 61 mk3 MIDI"),
+            super::is_display_port("KL Essential 61 mk3 MIDI")
+        );
     }
 
     /// One delivery for every transport: a surface press on the KeyLab's
@@ -5344,11 +5469,16 @@ mod tests {
             events.try_recv(),
             Ok(DesktopControllerEvent::MidiObserved { .. })
         ));
-        assert!(matches!(
-            events.try_recv(),
-            Ok(DesktopControllerEvent::Surface { .. })
-        ));
-        assert!(packets.try_recv().is_err());
+        if super::little_fallback().is_some() {
+            assert!(matches!(
+                events.try_recv(),
+                Ok(DesktopControllerEvent::Surface { .. })
+            ));
+            assert!(packets.try_recv().is_err());
+        } else {
+            assert!(events.try_recv().is_err());
+            assert_eq!(packets.try_recv().unwrap().data, [0xb0, 44, 127]);
+        }
         super::deliver_midi_message(
             &[0x90, 60, 127],
             Some(0xffff),
@@ -5598,6 +5728,7 @@ midi_inputs = []
     }
 
     #[test]
+    #[cfg(feature = "legacy-little")]
     fn certified_keylab_surface_is_auto_connected_without_a_saved_selection() {
         let selected = BTreeSet::from(["Other keyboard".to_owned()]);
         let present = BTreeSet::from([
@@ -5861,9 +5992,11 @@ midi_inputs = []
     fn midi_disconnect_releases_sustain_before_all_notes() {
         let (sender, receiver) = mpsc::sync_channel(64);
         let telemetry = AudioTelemetry::default();
-        release_held_notes(&sender, &telemetry);
+        let source = stable_midi_source_key("Lost keyboard");
+        release_held_notes(&sender, &telemetry, source);
         let packets = receiver.try_iter().collect::<Vec<_>>();
         assert_eq!(packets.len(), 32);
+        assert!(packets.iter().all(|packet| packet.source == source));
         for (channel, pair) in packets.as_chunks::<2>().0.iter().enumerate() {
             assert_eq!(pair[0].data, [0xb0 | channel as u8, 64, 0]);
             assert_eq!(pair[1].data, [0xb0 | channel as u8, 123, 0]);

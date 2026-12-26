@@ -704,7 +704,11 @@ fn pay_due_offs(
 /// Frame offset of an absolute beat inside the current block.
 fn frame_of(beat: f64, start_beat: f64, frames_per_beat: f64, frames: u32) -> u32 {
     let offset = (beat - start_beat).max(0.0) * frames_per_beat;
-    (offset as u32).min(frames - 1)
+    // Subtracting the block origin can place an exact grid onset a few
+    // floating-point units below its frame. Keep the containing frame for
+    // fractional onsets and cap the correction even on long timelines.
+    let error = (4.0 * f64::EPSILON * beat.abs().max(start_beat.abs()) * frames_per_beat).min(1e-6);
+    ((offset + error) as u32).min(frames - 1)
 }
 
 /// Emits the playing pattern note-ons inside `[block_start, until)`, looping
@@ -894,6 +898,9 @@ pub const LANE_SLOTS: usize = 4;
 /// a full live arrangement, small enough that every lane earns a physical
 /// control on the surface. The library's Part bindings count the same deck.
 pub const MAX_SEQUENCER_LANES: usize = MAX_PART_PATTERN_BINDINGS;
+
+mod part_activation;
+pub use part_activation::PartActivation;
 
 /// Translates one pressed host action — the transport-independent vocabulary
 /// a `.rfcontroller` maps its buttons to — into the sequencer command it
@@ -2050,6 +2057,17 @@ mod tests {
     }
 
     #[test]
+    fn block_origins_preserve_grid_frames_without_rounding_fractional_onsets() {
+        assert_eq!(frame_of(0.825, 0.5, 24_000.0, 12_000), 7_800);
+        assert_eq!(frame_of(0.325, 0.0, 24_000.0, 12_000), 7_800);
+        assert_eq!(
+            frame_of(0.5 + 7_799.99 / 24_000.0, 0.5, 24_000.0, 12_000),
+            7_799
+        );
+        assert_eq!(frame_of(1.0, 0.5, 24_000.0, 12_000), 11_999);
+    }
+
+    #[test]
     fn swing_moves_the_off_sixteenths_and_nothing_else() {
         let mut document = definition();
         document.length_ticks = TICKS_PER_BEAT;
@@ -2462,6 +2480,27 @@ mod tests {
             }
             other => panic!("unexpected command {other:?}"),
         }
+
+        let mut incoming = part.clone();
+        incoming.patterns.push(SongPartPatternBinding {
+            lane: 3,
+            pattern_id: library_patterns[0].id.clone(),
+        });
+        let (mut plan, warnings) = PartActivation::prepare(&incoming, &library_patterns);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("pattern.deleted"));
+        let mut staged = SequencerEngine::new(48_000.0).unwrap();
+        plan.arm(&mut staged);
+        plan.arm(&mut staged);
+        let boundary = staged.boundary(SequencerQuantize::NextBar);
+        for index in [2, 3] {
+            assert_eq!(
+                staged.lanes[index].pending.as_ref().unwrap().at_beat,
+                boundary
+            );
+            assert_eq!(staged.slot_names[index][0].as_deref(), Some("four"));
+        }
+        assert!(!staged.status().lanes[5].queued);
 
         // And the commands drive the engine as-is: lane 2 ends up armed.
         let mut engine = SequencerEngine::new(48_000.0).expect("engine");

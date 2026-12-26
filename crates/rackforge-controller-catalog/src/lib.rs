@@ -18,6 +18,28 @@ use rackforge_controller_package::{
 use std::fs;
 use std::path::Path;
 
+/// Uninstalled package templates offered by this build. Installed packages
+/// are always discovered independently, including in a host-only build.
+pub const PROCESS_MANIFESTS: &[&str] = &[
+    #[cfg(feature = "bundled-controller")]
+    include_str!(
+        "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
+    ),
+];
+
+#[cfg(feature = "desktop-host")]
+pub fn little_fallback()
+-> Option<&'static dyn rackforge_surface_runtime::little_adapter::LittleAdapter> {
+    #[cfg(feature = "desktop-compat")]
+    {
+        Some(&bundled_driver::little_display::StockAdapter)
+    }
+    #[cfg(not(feature = "desktop-compat"))]
+    {
+        None
+    }
+}
+
 /// One shipped package: where it lives in the catalog, and its manifest.
 pub struct BundledController {
     pub path: &'static str,

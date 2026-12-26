@@ -23,7 +23,6 @@ use rackforge_resource_api::{
 };
 use rackforge_resource_host::NativeResourceBrowser;
 use rackforge_session_api::SessionState;
-use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -39,6 +38,8 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
 use crate::Options;
+
+mod small;
 
 static WEB_ASSETS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../web/dist");
 const DESKTOP_CONTROL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -94,6 +95,7 @@ struct WebState {
     package_scan_revision: Arc<AtomicU64>,
     /// Root of the controller package store (`<root>/controllers`).
     controllers_root: PathBuf,
+    display_sources: small::DisplaySources,
     /// Notes from a surface go straight to the audio thread through this.
     /// Routing them through the GUI thread capped them at one frame each —
     /// about sixty a second — so fast playing on a touch surface queued up
@@ -160,7 +162,36 @@ struct UninstallPluginRequest {
     delete_plugin_data: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SmallTarget {
+    Session,
+    Effects,
+    Patterns,
+    Mixer,
+    Clips,
+}
+
 pub enum DesktopControlCall {
+    #[cfg(desktop_host)]
+    SmallActions(Box<crate::small_controls::actions::GuideRequest>),
+    #[cfg(desktop_host)]
+    SmallControls(Arc<crate::small_controls::SurfaceProfile>, Vec<[u8; 3]>),
+    #[cfg(desktop_host)]
+    SmallDisconnected(Arc<crate::small_controls::SurfaceProfile>),
+    #[cfg(desktop_host)]
+    SmallMidiLearn(rackforge_midi_api::MidiSourceDescriptor, [u8; 3]),
+    SmallGestures {
+        target: SmallTarget,
+        viewport: rackforge_surface_runtime::small::Viewport,
+        inputs: Vec<rackforge_surface_runtime::Input>,
+        response: tokio::sync::oneshot::Sender<rackforge_surface_runtime::small::SmallScreen>,
+    },
+    SmallSurface {
+        target: SmallTarget,
+        viewport: rackforge_surface_runtime::small::Viewport,
+        input: Option<rackforge_surface_runtime::Input>,
+        response: tokio::sync::oneshot::Sender<rackforge_surface_runtime::small::SmallScreen>,
+    },
     /// Hear a velocity reading without writing it down.
     AuditionVelocity {
         readings: Value,
@@ -224,6 +255,10 @@ pub enum DesktopControlCall {
     },
     TestAudio {
         response: Sender<Result<(), String>>,
+    },
+    Recovery {
+        command: crate::recovery::Command,
+        response: Sender<Result<Value, String>>,
     },
     ApplyWebSettings {
         preferences: WebServerPreferences,
@@ -349,6 +384,7 @@ impl Drop for RunningServer {
 
 pub struct DesktopWebServers {
     _local: RunningServer,
+    display_start: Option<tokio::sync::oneshot::Sender<()>>,
     public: Option<RunningServer>,
     state: WebState,
     preferences: Arc<RwLock<WebServerPreferences>>,
@@ -357,6 +393,13 @@ pub struct DesktopWebServers {
 }
 
 impl DesktopWebServers {
+    /// Wait for package installation, MIDI port reservation and engine setup.
+    pub fn start_controller_displays(&mut self) {
+        if let Some(start) = self.display_start.take() {
+            let _ = start.send(());
+        }
+    }
+
     /// Where the framed control protocol listens; handed to controller
     /// drivers as `RACKFORGE_CONTROL_ADDR`.
     pub fn control_bridge_addr(&self) -> SocketAddr {
@@ -504,6 +547,7 @@ pub fn start(
         web_packages_cache: Arc::new(Mutex::new(None)),
         package_scan_revision: Arc::new(AtomicU64::new(0)),
         controllers_root: options.rackforge_root.join("controllers"),
+        display_sources: Default::default(),
         legacy_plugins_root: options.plugins_root.clone(),
         plugin_store_root: options.plugin_store_root.clone(),
         data_root: options.data_root.clone(),
@@ -517,11 +561,12 @@ pub fn start(
     let local_listener =
         std::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))?;
     let local_port = local_listener.local_addr()?.port();
+    let (display_start, display_ready) = tokio::sync::oneshot::channel();
     let local = spawn_server(
         local_listener,
         state.clone(),
         "rackforge-desktop-web-local",
-        true,
+        Some(display_ready),
     )?;
     let public = preferences
         .enabled
@@ -544,6 +589,7 @@ pub fn start(
     }
     Ok(DesktopWebServers {
         _local: local,
+        display_start: Some(display_start),
         public,
         state,
         preferences: shared_preferences,
@@ -629,6 +675,7 @@ fn release_injected_midi(state: &WebState) {
     for channel in 0..16 {
         for (controller, value) in [(64, 0), (123, 0)] {
             let _ = sender.try_send(crate::desktop_audio::MidiPacket {
+                link_only: false,
                 received_at: 0,
                 source: crate::desktop_audio::VIRTUAL_MIDI_SOURCE_KEY,
                 length: 3,
@@ -684,6 +731,7 @@ fn try_forwarded_midi(
         *route.approved.get(source_name)?
     };
     let packet = crate::desktop_audio::MidiPacket {
+        link_only: false,
         // Stamped so the audio thread measures how long it waited from here.
         received_at: crate::desktop_audio::performance_counter(),
         source,
@@ -751,15 +799,16 @@ fn bind_public_server(state: WebState, port: u16) -> anyhow::Result<RunningServe
     let listener =
         std::net::TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port))
             .with_context(|| format!("opening public HTTP server on port {port}"))?;
-    spawn_server(listener, state, "rackforge-desktop-web-public", false)
+    spawn_server(listener, state, "rackforge-desktop-web-public", None)
 }
 
 fn spawn_server(
     listener: std::net::TcpListener,
     state: WebState,
     thread_name: &str,
-    allow_native_resources: bool,
+    display_ready: Option<tokio::sync::oneshot::Receiver<()>>,
 ) -> anyhow::Result<RunningServer> {
+    let allow_native_resources = display_ready.is_some();
     listener.set_nonblocking(true)?;
     let mut state = state;
     state.local_ui = allow_native_resources;
@@ -779,6 +828,18 @@ fn spawn_server(
                         let _ = discover_web_packages(&warm_state);
                     });
                 }
+                // Only the private runtime owns hardware. WebView reloads and
+                // public server restarts cannot create or interrupt a session.
+                let displays = display_ready.map(|ready| {
+                    let local = state.clone();
+                    let (stop, stopped) = tokio::sync::oneshot::channel();
+                    let task = tokio::spawn(async move {
+                        if ready.await.is_ok() {
+                            small::supervise(local, stopped).await;
+                        }
+                    });
+                    (stop, task)
+                });
                 let app = router(state, allow_native_resources);
                 let listener = tokio::net::TcpListener::from_std(listener)
                     .expect("adopt RackForge Desktop Web listener");
@@ -789,6 +850,10 @@ fn spawn_server(
                         }
                     }
                     _ = shutdown_receiver => {}
+                }
+                if let Some((stop, task)) = displays {
+                    let _ = stop.send(());
+                    let _ = tokio::time::timeout(Duration::from_millis(800), task).await;
                 }
             });
         })?;
@@ -837,8 +902,28 @@ fn router(state: WebState, allow_native_resources: bool) -> Router {
             axum::routing::put(allow_controller_output),
         );
     let router = if allow_native_resources {
+        let small_cache = small::Cache::default();
         router
+            .route(
+                "/api/v1/controllers/{controller_id}/display-source",
+                axum::routing::put(small::change_source),
+            )
+            .route("/api/v1/small/destinations", get(small::destinations))
+            .route(
+                "/api/v1/small/controller",
+                get(small::connect).layer(axum::Extension(small_cache.clone())),
+            )
+            .route(
+                "/api/v1/small",
+                get(small::read)
+                    .post(small::navigate)
+                    .layer(axum::Extension(small_cache)),
+            )
             .route("/api/v1/config", get(local_config).put(apply_web_settings))
+            .route(
+                "/api/v1/project-recovery",
+                get(recovery_status).post(recovery_action),
+            )
             .route("/api/v1/resources/mounts", get(resource_mounts))
             .route(
                 "/api/v1/resources/mounts/{mount_id}/root",
@@ -937,8 +1022,22 @@ fn config_response(state: &WebState, configurable: bool) -> Json<Value> {
         "enabled": preferences.enabled,
         "access": if preferences.enabled { "lan" } else { "local" },
         "port": preferences.port,
-        "configurable": configurable
+        "configurable": configurable,
+        "project_recovery": configurable
     }))
+}
+
+async fn recovery_status(state: State<WebState>) -> Response {
+    recovery_action(state, Json(crate::recovery::Command::Status)).await
+}
+async fn recovery_action(
+    State(state): State<WebState>,
+    Json(command): Json<crate::recovery::Command>,
+) -> Response {
+    desktop_settings_response(&state, |response| DesktopControlCall::Recovery {
+        command,
+        response,
+    })
 }
 
 async fn apply_web_settings(
@@ -2167,6 +2266,7 @@ async fn controller_catalog(State(state): State<WebState>) -> Response {
                 "roles": editor.roles,
                 "actions": editor.actions,
                 "output": controller.output_summary(),
+                "display_source": state.local_ui.then(|| state.display_sources.get(&controller.record.id)).flatten(),
             })
         })
         .collect();
@@ -2618,6 +2718,7 @@ fn response_for(request: ControlRequest, state: &WebState) -> Value {
             } = &request
             {
                 let packet = crate::desktop_audio::MidiPacket {
+                    link_only: false,
                     received_at: 0,
                     source: crate::desktop_audio::VIRTUAL_MIDI_SOURCE_KEY,
                     length: 3,
@@ -2701,17 +2802,9 @@ fn discover_web_packages(state: &WebState) -> anyhow::Result<BTreeMap<String, Pl
     if let Some(store_root) = state.plugin_store_root.as_deref() {
         roots.extend(crate::all_versioned_package_roots(store_root)?);
     }
-    let mut packages = BTreeMap::<String, (Version, PluginWebPackage)>::new();
-    for root in roots {
-        let package = match PluginPackage::open(&root) {
-            Ok(package) => package,
-            Err(_) => continue,
-        };
+    let mut packages = BTreeMap::new();
+    for package in PluginPackage::open_latest(roots).0 {
         let manifest = package.manifest();
-        let version = match Version::parse(&manifest.version) {
-            Ok(version) => version,
-            Err(_) => continue,
-        };
         let root = fs::canonicalize(package.root())?;
         let mut surfaces = Vec::new();
         if let Some(web_ui) = &manifest.web_ui {
@@ -2776,17 +2869,8 @@ fn discover_web_packages(state: &WebState) -> anyhow::Result<BTreeMap<String, Pl
                 resources: manifest.resources.clone(),
             },
         };
-        let replace = packages
-            .get(&manifest.id)
-            .is_none_or(|(current, _)| version >= *current);
-        if replace {
-            packages.insert(manifest.id.clone(), (version, candidate));
-        }
+        packages.insert(manifest.id.clone(), candidate);
     }
-    let packages: BTreeMap<String, PluginWebPackage> = packages
-        .into_iter()
-        .map(|(id, (_, package))| (id, package))
-        .collect();
     *state.web_packages_cache.lock().expect("web package cache") =
         Some((revision, packages.clone()));
     Ok(packages)
@@ -2895,7 +2979,289 @@ mod tests {
         assert!(preferences.validate().is_err());
     }
 
-    fn driver_panel_state(control: Sender<DesktopControlCall>, local_ui: bool) -> WebState {
+    #[tokio::test]
+    async fn small_effects_reach_only_the_local_master_panel() {
+        use rackforge_surface_runtime::{Input, small::EffectsPanel};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |extra: &str| {
+            let mut size = json!({"width":128, "height":64, "effects":true});
+            if !extra.is_empty() {
+                size[extra] = json!(true);
+            }
+            Query(serde_json::from_value(size).unwrap())
+        };
+        for other in ["gallery", "clips", "mixer", "patterns"] {
+            let invalid = small::navigate(
+                State(local.clone()),
+                cache.clone(),
+                query(other),
+                Json(small::Gesture::Confirm),
+            )
+            .await;
+            assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                target: SmallTarget::Effects,
+                viewport,
+                input: Some(Input::Button1),
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected a master effects request")
+            };
+            let mut panel = EffectsPanel::new(48_000);
+            panel.apply_input(Input::Button1);
+            assert!(panel.settings().eq_enabled);
+            response.send(panel.screen(viewport)).unwrap();
+        });
+        let frame = small::navigate(
+            State(local),
+            cache,
+            query(""),
+            Json(small::Gesture::Confirm),
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn small_patterns_are_isolated_from_gallery_and_playback() {
+        use rackforge_surface_runtime::{Input, small::PatternWorkspace};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |extra: &str| {
+            let mut size = json!({"width":128, "height":64, "patterns":true});
+            if !extra.is_empty() {
+                size[extra] = json!(true);
+            }
+            Query(serde_json::from_value(size).unwrap())
+        };
+        for other in ["gallery", "clips", "mixer", "effects"] {
+            let invalid = small::navigate(
+                State(local.clone()),
+                cache.clone(),
+                query(other),
+                Json(small::Gesture::Push),
+            )
+            .await;
+            assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                target: SmallTarget::Patterns,
+                viewport,
+                input: Some(Input::EncoderPress),
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected a pattern editor request")
+            };
+            let mut workspace = PatternWorkspace::default();
+            assert!(
+                workspace
+                    .apply_input(Input::EncoderPress, &[], None)
+                    .is_none()
+            );
+            response.send(workspace.screen(viewport, &[])).unwrap();
+        });
+        let frame =
+            small::navigate(State(local), cache, query(""), Json(small::Gesture::Push)).await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn small_clips_rejects_mixed_sources_and_routes_only_to_the_launcher() {
+        use rackforge_surface_runtime::small::{ClipLauncher, ClipSession};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |gallery: bool, mixer: bool| {
+            Query(
+                serde_json::from_value(json!({
+                    "width":128, "height":64, "gallery":gallery, "mixer":mixer, "clips":true
+                }))
+                .unwrap(),
+            )
+        };
+        for flags in [(true, false), (false, true)] {
+            let response =
+                small::read(State(local.clone()), cache.clone(), query(flags.0, flags.1)).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        }
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                target: SmallTarget::Clips,
+                viewport,
+                input: None,
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected a read-only clip launcher request")
+            };
+            let screen = ClipLauncher::default().screen(viewport, ClipSession::default());
+            response.send(screen).unwrap();
+        });
+        let frame = small::read(State(local), cache, query(false, false)).await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn small_only_routes_live_mixer_separately_from_gallery() {
+        use axum::body::to_bytes;
+        use rackforge_surface_runtime::{Input, small::Mixer};
+        let (control, receiver) = control_channel();
+        let local = driver_panel_state(control, true);
+        let cache = axum::Extension(small::Cache::default());
+        let query = |gallery: bool| {
+            Query(
+                serde_json::from_value(json!({
+                    "width":128, "height":64, "format":"mono", "gallery":gallery, "mixer":true
+                }))
+                .unwrap(),
+            )
+        };
+        let invalid = small::read(State(local.clone()), cache.clone(), query(true)).await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert!(receiver.try_recv().is_err());
+
+        let worker = std::thread::spawn(move || {
+            let DesktopControlCall::SmallSurface {
+                target: SmallTarget::Mixer,
+                viewport,
+                input: Some(Input::EncoderPress),
+                response,
+            } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+            else {
+                panic!("Expected an encoder press for the live mixer")
+            };
+            response.send(Mixer::offline(viewport)).unwrap();
+        });
+        let frame = small::navigate(
+            State(local),
+            cache,
+            query(false),
+            Json(small::Gesture::Push),
+        )
+        .await;
+        worker.join().unwrap();
+        assert_eq!(frame.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(frame.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["enabled"], json!([false, false, false, false]));
+        assert_eq!(body["animated"], false);
+    }
+
+    #[tokio::test]
+    async fn small_only_queues_valid_local_inputs_and_returns_the_requested_geometry() {
+        use axum::body::to_bytes;
+        use rackforge_surface_runtime::{Input, Menu};
+        let (control, receiver) = control_channel();
+        let cache = axum::Extension(small::Cache::default());
+        let query = |width, known: Option<u64>| {
+            Query(
+                serde_json::from_value(
+                    json!({"width":width,"height":41,"format":"mono","known":known}),
+                )
+                .unwrap(),
+            )
+        };
+        let local = driver_panel_state(control.clone(), true);
+        let remote = driver_panel_state(control, false);
+        assert_eq!(
+            small::read(State(remote), cache.clone(), query(128, None))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        let gallery_size = Query(
+            serde_json::from_value(json!({
+                "width":128, "height":64, "format":"mono", "gallery":true
+            }))
+            .unwrap(),
+        );
+        let gallery = small::navigate(
+            State(local.clone()),
+            cache.clone(),
+            gallery_size,
+            Json(small::Gesture::Right),
+        )
+        .await;
+        assert_eq!(gallery.status(), StatusCode::OK);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(gallery.into_body(), 4096).await.unwrap()).unwrap();
+        assert!(body["description"].as_str().unwrap().contains("Mix"));
+        assert!(receiver.try_recv().is_err());
+        let invalid = small::navigate(
+            State(local.clone()),
+            cache.clone(),
+            query(0, None),
+            Json(small::Gesture::Push),
+        )
+        .await;
+        assert_eq!(invalid.status(), StatusCode::BAD_REQUEST);
+        assert!(receiver.try_recv().is_err());
+        let worker = std::thread::spawn(move || {
+            let mut menu = Menu::default();
+            for expected in [Some(Input::EncoderRight), None] {
+                let DesktopControlCall::SmallSurface {
+                    target: SmallTarget::Session,
+                    viewport,
+                    input,
+                    response,
+                } = receiver.recv_timeout(Duration::from_secs(2)).unwrap()
+                else {
+                    panic!("Unexpected call")
+                };
+                assert_eq!(input, expected);
+                if let Some(input) = input {
+                    menu.apply_input(input);
+                }
+                response.send(menu.render_small_for(viewport)).unwrap();
+            }
+        });
+        let reply = small::navigate(
+            State(local.clone()),
+            cache.clone(),
+            query(99, None),
+            Json(small::Gesture::Right),
+        )
+        .await;
+        assert_eq!(reply.status(), StatusCode::OK);
+        let data: Value =
+            serde_json::from_slice(&to_bytes(reply.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(data["width"], 99);
+        assert_eq!(data["height"], 41);
+        assert_eq!(
+            STANDARD
+                .decode(data["pixels"].as_str().unwrap())
+                .unwrap()
+                .len(),
+            99 * 6
+        );
+        assert!(data["description"].as_str().unwrap().contains("PLAY"));
+        assert_eq!(data["enabled"], json!([true, true, true, true]));
+        assert_eq!(data["lights"].as_array().unwrap().len(), 4);
+        assert_eq!(data["lights"][1], data["lights"][2]);
+        assert_ne!(data["lights"][0], data["lights"][3]);
+        let same = small::read(State(local), cache, query(99, data["revision"].as_u64())).await;
+        assert_eq!(same.status(), StatusCode::NO_CONTENT);
+        worker.join().unwrap();
+    }
+
+    pub(super) fn driver_panel_state(
+        control: Sender<DesktopControlCall>,
+        local_ui: bool,
+    ) -> WebState {
         WebState {
             forwarded_midi: Arc::default(),
             local_ui,
@@ -2914,6 +3280,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -2992,11 +3359,13 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
         };
         let packet = crate::desktop_audio::MidiPacket {
+            link_only: false,
             received_at: 0,
             source: crate::desktop_audio::VIRTUAL_MIDI_SOURCE_KEY,
             length: 3,
@@ -3147,6 +3516,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(Some(audio_sender))),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3210,6 +3580,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3277,6 +3648,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3344,6 +3716,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3411,6 +3784,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),
@@ -3469,6 +3843,7 @@ mod tests {
             web_packages_cache: Arc::new(Mutex::new(None)),
             package_scan_revision: Arc::new(AtomicU64::new(0)),
             controllers_root: PathBuf::new(),
+            display_sources: Default::default(),
             injected_midi: Arc::new(Mutex::new(None)),
             last_strike: Arc::new(Mutex::new(None)),
             velocity_preview_heartbeat: Arc::new(AtomicU64::new(0)),

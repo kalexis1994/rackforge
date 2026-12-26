@@ -129,13 +129,27 @@ impl CompiledParameterLink {
 
     /// Tells the screen what this link just did to its parameter, and where
     /// the control stands.
-    fn touch(&mut self, value: f64, pickup: TouchPickup, control: f64) {
+    fn touch(
+        &mut self,
+        value: f64,
+        pickup: TouchPickup,
+        control: f64,
+        control_position: f64,
+        parameter_position: f64,
+    ) {
+        // Keep the display in physical coordinates for inverted faders.
+        let reversed = self.link.transform.invert
+            && self.link.transform.relative.is_none()
+            && !self.link.mode.is_button();
+        let travel = |position: f64| if reversed { 1.0 - position } else { position };
         let touch = ParameterTouch {
             instance_key: self.instance_key,
             parameter_index: self.parameter.index,
             value,
             pickup,
             control,
+            control_position: travel(control_position) as f32,
+            parameter_position: travel(parameter_position) as f32,
             fn_layer: self.link.layer == MapLayer::Fn,
         };
         #[cfg(test)]
@@ -212,9 +226,9 @@ impl CompiledParameterLink {
         }
     }
 
-    fn output(&mut self, frame: u32, value: f64) -> ParameterLinkOutput {
+    fn output(&mut self, frame: u32, value: f64, position: f64) -> ParameterLinkOutput {
         self.last_value = Some(value);
-        self.touch(value, TouchPickup::Engaged, value);
+        self.touch(value, TouchPickup::Engaged, value, position, position);
         ParameterLinkOutput {
             event: ParameterEventV1 {
                 frame,
@@ -289,7 +303,7 @@ impl CompiledParameterLink {
             | ParameterLinkMode::Range { .. }
             | ParameterLinkMode::Zones { .. } => return None,
         };
-        Some(self.output(frame, value))
+        Some(self.output(frame, value, self.position_of(value)))
     }
 
     /// Pickup: whether the control has reached the parameter. Until it has,
@@ -315,6 +329,8 @@ impl CompiledParameterLink {
                 TouchPickup::MoveDown
             },
             value,
+            normalized,
+            position,
         );
         false
     }
@@ -347,10 +363,16 @@ impl CompiledParameterLink {
         let before = self.pickup.target.replace(scaled_value);
         if before.is_some_and(|before| same_value(before, scaled_value)) {
             // Still named on the screen, so the control is seen to answer.
-            self.touch(scaled_value, TouchPickup::Engaged, scaled_value);
+            self.touch(
+                scaled_value,
+                TouchPickup::Engaged,
+                scaled_value,
+                scaled,
+                scaled,
+            );
             return Scaled::Moved(None);
         }
-        Scaled::Moved(Some(self.output(frame, scaled_value)))
+        Scaled::Moved(Some(self.output(frame, scaled_value, scaled)))
     }
 
     /// An endless encoder: each message says how far it turned, and the
@@ -392,10 +414,10 @@ impl CompiledParameterLink {
         let value = self.value_at(position);
         if self.last_value.is_some_and(|last| same_value(last, value)) {
             // Still named on the screen, so the encoder is seen to answer.
-            self.touch(value, TouchPickup::Engaged, value);
+            self.touch(value, TouchPickup::Engaged, value, position, position);
             return None;
         }
-        Some(self.output(frame, value))
+        Some(self.output(frame, value, position))
     }
 
     fn current_value(&self, current: impl FnOnce(u32) -> Option<f64>) -> f64 {
@@ -415,6 +437,18 @@ impl CompiledParameterLink {
         ingress.source == self.source_key
             && self.link.matches_channel(ingress.packet.channel())
             && normalized_input(self.link.message, ingress.packet).is_some()
+    }
+
+    /// An absolute control moved while a different layer owned it.
+    pub fn release_inactive_pickup(&mut self, ingress: IngressMidiEvent) {
+        if self.link.transform.relative.is_none()
+            && !self.link.mode.is_button()
+            && self.hears(ingress)
+        {
+            self.pickup = Pickup::default();
+            self.settled = None;
+            self.last_value = None;
+        }
     }
 
     /// The layer the link acts in.
@@ -452,7 +486,7 @@ impl CompiledParameterLink {
         if let ParameterLinkMode::Zones { values } = &self.link.mode {
             let zone = ((normalized * values.len() as f64) as usize).min(values.len() - 1);
             let value = values[zone].get();
-            return Some(self.output(frame, value));
+            return Some(self.output(frame, value, normalized));
         }
         let value = self.value_at(normalized);
         // Only a control that holds a position needs picking up. A bend
@@ -503,7 +537,7 @@ impl CompiledParameterLink {
         self.pickup.input = Some(normalized);
         self.pickup.parameter = Some(normalized);
         self.pickup.target = None;
-        Some(self.output(frame, value))
+        Some(self.output(frame, value, normalized))
     }
 }
 
@@ -967,6 +1001,15 @@ pub struct CompiledModifier {
 }
 
 impl CompiledModifier {
+    /// The driver already latches the physical switch and reports both states.
+    pub fn absolute_switch(source_key: MidiSourceKey, controller: u8) -> Self {
+        Self {
+            source_key,
+            channel: ParameterLinkChannel::Omni,
+            message: ParameterLinkMessage::ControlChange { controller },
+            mode: ModifierMode::Hold,
+        }
+    }
     /// The Fn button a map names, on the source its controller plays from.
     pub fn from_map(map: &ControllerMap, source_key: MidiSourceKey) -> Option<Self> {
         let modifier = map.modifier.as_ref()?;
@@ -1341,7 +1384,7 @@ fn quantize(value: f64, origin: f64, step: f64) -> f64 {
 
 /// Where a parameter's value sits over its range, 0..=1: the inverse of
 /// [`map_parameter_value`], on the same taper.
-fn normalize_parameter_value(kind: &ParameterKind, value: f64) -> f64 {
+pub fn normalize_parameter_value(kind: &ParameterKind, value: f64) -> f64 {
     let position = match kind {
         ParameterKind::Float {
             minimum,
@@ -1865,6 +1908,19 @@ mod tests {
     }
 
     #[test]
+    fn an_inverted_fader_keeps_the_pickup_mark_in_physical_coordinates() {
+        let mut fader = fader(&drawbar());
+        fader.link.transform.invert = true;
+        assert_eq!(slide(&mut fader, 127, 6.0), None);
+        let touch = fader.last_touch.unwrap();
+        assert_eq!(
+            (touch.control_position, touch.parameter_position),
+            (1.0, 0.25)
+        );
+        assert_eq!((touch.control, touch.value), (0.0, 6.0));
+    }
+
+    #[test]
     fn a_control_on_its_way_says_where_it_has_got_to() {
         let schema = drawbar();
         let mut fader = fader(&schema);
@@ -2370,6 +2426,11 @@ mod tests {
             range
                 .apply(ingress(&[0xb1, 74, 127]), |_| Some(4.0))
                 .is_none()
+        );
+        let touch = range.last_touch.unwrap();
+        assert_eq!(
+            (touch.control_position, touch.parameter_position),
+            (1.0, 0.5)
         );
         assert!(
             range

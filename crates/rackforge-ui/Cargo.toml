@@ -6,4 +6,7 @@ license.workspace = true
 description = "Transport-agnostic component framework for RackForge hardware interfaces"
 
 [dependencies]
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
+svgtypes = "0.16"
+tiny-skia = { version = "0.12", default-features = false, features = ["std"] }
 zeroize.workspace = true

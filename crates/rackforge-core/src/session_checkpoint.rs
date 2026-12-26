@@ -1,16 +1,16 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use rackforge_session_api::{
     LivePerformanceState, ParameterLink, PlayChainState, SessionId, SessionState, SurfaceMode,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-#[cfg(unix)]
-use std::fs::File;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
+#[cfg(test)]
+use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+#[path = "session_checkpoint/publication.rs"]
+mod publication;
 
 const CHECKPOINT_SCHEMA_VERSION: u32 = 4;
 const CHECKPOINT_DIRECTORY: &str = "sessions";
@@ -66,9 +66,41 @@ impl SessionCheckpoint {
     }
 }
 
+/// A single validated generation shared by every startup consumer.
+#[derive(Debug, Default)]
+pub struct RestoredSession {
+    pub recovered_from_backup: bool,
+    pub active_mode: Option<SurfaceMode>,
+    pub active_instance_id: Option<String>,
+    pub selected_sounds: BTreeMap<String, String>,
+    pub master_level: Option<rackforge_session_api::MasterLevel>,
+    pub master_pan: Option<rackforge_session_api::MasterPan>,
+    pub live: Option<LivePerformanceState>,
+    pub parameter_links: Vec<ParameterLink>,
+    pub play_chains: Vec<PlayChainState>,
+}
+
 #[derive(Clone, Debug)]
 pub struct SessionCheckpointStore {
     path: PathBuf,
+    // Revisions are scoped to this host lifetime. A fresh process starts at zero.
+    last_published: Arc<Mutex<rackforge_session_api::Revision>>,
+}
+
+pub(crate) struct PendingCheckpoint {
+    pub revision: rackforge_session_api::Revision,
+    id: SessionId,
+    document: SessionCheckpoint,
+}
+
+impl PendingCheckpoint {
+    pub fn capture(state: &SessionState) -> Self {
+        Self {
+            revision: state.revision,
+            id: state.session_id.clone(),
+            document: SessionCheckpoint::from_state(state),
+        }
+    }
 }
 
 impl SessionCheckpointStore {
@@ -77,19 +109,16 @@ impl SessionCheckpointStore {
             path: data_root
                 .join(CHECKPOINT_DIRECTORY)
                 .join(LIVE_CHECKPOINT_FILE),
+            last_published: Default::default(),
         }
     }
 
     pub fn active_mode(&self, session_id: &SessionId) -> Result<Option<SurfaceMode>> {
-        Ok(self
-            .load(session_id)?
-            .map(|checkpoint| checkpoint.active_mode))
+        Ok(self.restore(session_id)?.active_mode)
     }
 
     pub fn active_instance_id(&self, session_id: &SessionId) -> Result<Option<String>> {
-        Ok(self
-            .load(session_id)?
-            .and_then(|checkpoint| checkpoint.active_instance_id))
+        Ok(self.restore(session_id)?.active_instance_id)
     }
 
     pub fn selected_sound(
@@ -98,170 +127,86 @@ impl SessionCheckpointStore {
         instance_id: &str,
     ) -> Result<Option<String>> {
         Ok(self
-            .load(session_id)?
-            .and_then(|checkpoint| checkpoint.selected_sounds.get(instance_id).cloned()))
+            .restore(session_id)?
+            .selected_sounds
+            .remove(instance_id))
     }
 
     pub fn master_level(
         &self,
         session_id: &SessionId,
     ) -> Result<Option<rackforge_session_api::MasterLevel>> {
-        Ok(self
-            .load(session_id)?
-            .map(|checkpoint| checkpoint.master_level))
+        Ok(self.restore(session_id)?.master_level)
     }
 
     pub fn master_pan(
         &self,
         session_id: &SessionId,
     ) -> Result<Option<rackforge_session_api::MasterPan>> {
-        Ok(self
-            .load(session_id)?
-            .map(|checkpoint| checkpoint.master_pan))
+        Ok(self.restore(session_id)?.master_pan)
     }
 
     pub fn live_state(&self, session_id: &SessionId) -> Result<Option<LivePerformanceState>> {
-        Ok(self
-            .load(session_id)?
-            .filter(|checkpoint| checkpoint.schema_version >= 2)
-            .map(|checkpoint| checkpoint.live))
+        Ok(self.restore(session_id)?.live)
     }
 
     pub fn parameter_links(&self, session_id: &SessionId) -> Result<Vec<ParameterLink>> {
-        Ok(self
-            .load(session_id)?
-            .map(|checkpoint| checkpoint.parameter_links)
-            .unwrap_or_default())
+        Ok(self.restore(session_id)?.parameter_links)
     }
 
     pub fn play_chains(&self, session_id: &SessionId) -> Result<Vec<PlayChainState>> {
-        Ok(self
-            .load(session_id)?
-            .map(|checkpoint| checkpoint.play_chains)
-            .unwrap_or_default())
+        Ok(self.restore(session_id)?.play_chains)
     }
 
     pub fn save(&self, state: &SessionState) -> Result<()> {
-        let parent = self
-            .path
-            .parent()
-            .context("session checkpoint path has no parent")?;
-        fs::create_dir_all(parent).with_context(|| {
-            format!("creating session checkpoint directory {}", parent.display())
-        })?;
+        self.publish(&PendingCheckpoint::capture(state))
+    }
 
-        let checkpoint = SessionCheckpoint::from_state(state);
-        let bytes =
-            serde_json::to_vec_pretty(&checkpoint).context("serializing session checkpoint")?;
-        let temporary = self.path.with_extension("json.tmp");
-        if temporary.exists() {
-            fs::remove_file(&temporary).with_context(|| {
-                format!("removing stale session checkpoint {}", temporary.display())
-            })?;
+    pub(crate) fn publish(&self, pending: &PendingCheckpoint) -> Result<()> {
+        let mut bytes = serde_json::to_vec_pretty(&pending.document)
+            .context("serializing session checkpoint")?;
+        bytes.push(b'\n');
+        // Control clients take snapshots under the session lock and release it
+        // before disk I/O. Their saves can therefore arrive out of order.
+        let mut published = self
+            .last_published
+            .lock()
+            .map_err(|_| anyhow::anyhow!("session checkpoint writer poisoned"))?;
+        if pending.revision < *published {
+            anyhow::bail!(
+                "session revision {} was superseded by {}",
+                pending.revision.get(),
+                published.get()
+            );
         }
-        let mut options = OpenOptions::new();
-        options.create_new(true).write(true);
-        #[cfg(unix)]
-        options.mode(0o600);
-        let mut file = options.open(&temporary).with_context(|| {
-            format!(
-                "opening temporary session checkpoint {}",
-                temporary.display()
-            )
-        })?;
-        file.write_all(&bytes)
-            .context("writing temporary session checkpoint")?;
-        file.write_all(b"\n")
-            .context("terminating temporary session checkpoint")?;
-        file.sync_all()
-            .context("syncing temporary session checkpoint")?;
-        drop(file);
-        replace_file(&temporary, &self.path)?;
-        sync_directory(parent)?;
+        publication::save(&self.path, &pending.id, &bytes)
+            .with_context(|| format!("saving session checkpoint {}", self.path.display()))?;
+        *published = pending.revision;
         Ok(())
     }
 
-    fn load(&self, session_id: &SessionId) -> Result<Option<SessionCheckpoint>> {
-        let bytes = match fs::read(&self.path) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => {
-                return Err(error).with_context(|| {
-                    format!("reading session checkpoint {}", self.path.display())
-                });
-            }
+    pub fn restore(&self, session_id: &SessionId) -> Result<RestoredSession> {
+        let Some(entry) = publication::read_committed(&self.path, session_id)? else {
+            return Ok(RestoredSession::default());
         };
-        let checkpoint: SessionCheckpoint = serde_json::from_slice(&bytes)
-            .with_context(|| format!("parsing session checkpoint {}", self.path.display()))?;
-        if !matches!(
-            checkpoint.schema_version,
-            1 | 2 | 3 | CHECKPOINT_SCHEMA_VERSION
-        ) {
-            bail!(
-                "unsupported session checkpoint schema {} in {}",
-                checkpoint.schema_version,
-                self.path.display()
-            );
-        }
-        if checkpoint.session_id != session_id.as_str() {
-            bail!(
-                "checkpoint session {:?} does not match {:?}",
-                checkpoint.session_id,
-                session_id.as_str()
-            );
-        }
-        Ok(Some(checkpoint))
-    }
-}
-
-#[cfg(unix)]
-fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    fs::rename(temporary, destination).with_context(|| {
-        format!(
-            "atomically replacing session checkpoint {}",
-            destination.display()
-        )
-    })
-}
-
-#[cfg(not(unix))]
-fn replace_file(temporary: &Path, destination: &Path) -> Result<()> {
-    if !destination.exists() {
-        return fs::rename(temporary, destination)
-            .with_context(|| format!("installing session checkpoint {}", destination.display()));
-    }
-    let backup = destination.with_extension("previous-rackforge-session");
-    if backup.exists() {
-        fs::remove_file(&backup)
-            .with_context(|| format!("removing stale checkpoint backup {}", backup.display()))?;
-    }
-    fs::rename(destination, &backup)
-        .with_context(|| format!("backing up session checkpoint {}", destination.display()))?;
-    if let Err(error) = fs::rename(temporary, destination) {
-        let _ = fs::rename(&backup, destination);
-        return Err(error)
-            .with_context(|| format!("installing session checkpoint {}", destination.display()));
-    }
-    fs::remove_file(&backup)
-        .with_context(|| format!("removing checkpoint backup {}", backup.display()))
-}
-
-#[cfg(unix)]
-fn sync_directory(directory: &Path) -> Result<()> {
-    File::open(directory)
-        .and_then(|file| file.sync_all())
-        .with_context(|| {
-            format!(
-                "syncing session checkpoint directory {}",
-                directory.display()
-            )
+        let checkpoint = entry.checkpoint;
+        Ok(RestoredSession {
+            recovered_from_backup: entry.recovered,
+            active_mode: Some(checkpoint.active_mode),
+            active_instance_id: checkpoint.active_instance_id,
+            selected_sounds: checkpoint.selected_sounds,
+            master_level: Some(checkpoint.master_level),
+            master_pan: Some(checkpoint.master_pan),
+            live: (checkpoint.schema_version >= 2).then_some(checkpoint.live),
+            parameter_links: checkpoint.parameter_links,
+            play_chains: checkpoint.play_chains,
         })
+    }
 }
 
-#[cfg(not(unix))]
-fn sync_directory(_directory: &Path) -> Result<()> {
-    Ok(())
-}
+#[cfg(test)]
+#[path = "session_checkpoint/recovery_tests.rs"]
+mod recovery_tests;
 
 #[cfg(test)]
 mod tests {
@@ -277,7 +222,7 @@ mod tests {
     };
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn session(mode: SurfaceMode, selected: &str) -> SessionState {
+    pub(super) fn session(mode: SurfaceMode, selected: &str) -> SessionState {
         let instance_id = InstanceId::new(DEFAULT_LIVE_INSTANCE_ID).unwrap();
         SessionState {
             schema_version: SESSION_SCHEMA_VERSION,
@@ -315,7 +260,7 @@ mod tests {
         }
     }
 
-    fn temporary_data_root(name: &str) -> PathBuf {
+    pub(super) fn temporary_data_root(name: &str) -> PathBuf {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -412,11 +357,10 @@ mod tests {
                 .as_deref(),
             Some("factory.piano-3")
         );
-        assert!(
-            !store
-                .path
-                .with_extension("previous-rackforge-session")
-                .exists()
+        let backup = fs::read(store.path.with_extension(publication::BACKUP)).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<SessionCheckpoint>(&backup).unwrap(),
+            SessionCheckpoint::from_state(&first)
         );
         fs::remove_dir_all(root).unwrap();
     }

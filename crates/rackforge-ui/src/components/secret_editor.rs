@@ -72,6 +72,17 @@ impl SecretEditor {
         self.original.is_some()
     }
 
+    pub fn maximum_length(&self) -> usize {
+        self.maximum_length
+    }
+
+    /// Only the cursor glyph can be painted, and only while editing.
+    /// Positions and lengths count printable ASCII characters.
+    pub fn active_cursor(&self) -> Option<(usize, usize, u8)> {
+        self.is_editing()
+            .then(|| (self.cursor, self.value.len(), self.value[self.cursor]))
+    }
+
     pub fn clear(&mut self) {
         self.value.zeroize();
         self.value.clear();

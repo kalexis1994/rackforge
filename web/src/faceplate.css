@@ -3381,6 +3381,7 @@
 .controllers-workspace input[type="text"],
 .controllers-workspace input[type="number"],
 .controllers-workspace input:not([type]),
+.controller-settings select,
 .controller-settings input[type="text"] {
   box-sizing: border-box;
   min-width: 0;
@@ -3398,6 +3399,7 @@
 .controllers-workspace input[type="text"]:focus-visible,
 .controllers-workspace input[type="number"]:focus-visible,
 .controllers-workspace input:not([type]):focus-visible,
+.controller-settings select:focus-visible,
 .controller-settings input[type="text"]:focus-visible {
   outline: 2px solid var(--acid) !important;
   outline-offset: 1px;

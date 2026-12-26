@@ -19,15 +19,29 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+#[path = "rack_engine/continuity.rs"]
+mod continuity;
+#[path = "rack_engine/publication_load.rs"]
+mod publication_load;
+
 const FRAMES: u32 = 64;
 
 /// Holds `value` on both channels while a note is down; silent otherwise.
-fn held_note_synth(value: f32) -> String {
+fn held_note_synth(value: f32, echo: bool) -> String {
+    let repeats = if echo { 4 } else { 0 };
     format!(
         r#"
     (module
       (memory (export "memory") 1)
       (global $on (mut i32) (i32.const 0))
+      (global $pedal (mut i32) (i32.const 0))
+      (global $down (mut i32) (i32.const 0))
+      (global $repeat (mut i32) (i32.const 0))
+      (func $release
+        global.get $on
+        global.get $down i32.eqz i32.and
+        global.get $pedal i32.eqz i32.and
+        if i32.const 0 global.set $on i32.const {repeats} global.set $repeat end)
       (func (export "rackforge_abi_version") (result i32) i32.const 65538)
       (func (export "rackforge_input_ptr") (result i32) i32.const 0)
       (func (export "rackforge_output_ptr") (result i32) i32.const 1024)
@@ -43,7 +57,9 @@ fn held_note_synth(value: f32) -> String {
       (func (export "rackforge_prepare") (param f64 i32 i32 i32) (result i32) i32.const 0)
       (func (export "rackforge_set_parameter") (param i32 f64) (result i32) i32.const 0)
       (func (export "rackforge_get_parameter") (param i32) (result f64) f64.const 0)
-      (func (export "rackforge_reset") (result i32) i32.const 0 global.set $on i32.const 0)
+      (func (export "rackforge_reset") (result i32) i32.const 0 global.set $on
+        i32.const 0 global.set $pedal i32.const 0 global.set $down
+        i32.const 0 global.set $repeat i32.const 0)
       (func (export "rackforge_resource_begin") (param i32 i64) (result i32) i32.const -3)
       (func (export "rackforge_resource_write") (param i64 i32) (result i32) i32.const -3)
       (func (export "rackforge_resource_end") (result i32) i32.const -3)
@@ -51,20 +67,40 @@ fn held_note_synth(value: f32) -> String {
       (func (export "rackforge_save_state") (result i32) i32.const 0)
       (func (export "rackforge_load_state") (param i32) (result i32) i32.const 0)
       (func (export "rackforge_process") (param $frames i32) (param $in i32) (param $out i32) (param $midi i32) (param $parameters i32) (result i32)
-        (local $i i32) (local $status i32) (local $k i32) (local $count i32) (local $sample f32)
+        (local $i i32) (local $status i32) (local $velocity i32) (local $k i32) (local $count i32) (local $sample f32)
         (block $read
           (loop $events
             local.get $i local.get $midi i32.ge_s br_if $read
             ;; The status byte, packed after the event's frame.
             i32.const 4100 local.get $i i32.const 8 i32.mul i32.add
             i32.load8_u i32.const 240 i32.and local.set $status
+            i32.const 4102 local.get $i i32.const 8 i32.mul i32.add i32.load8_u local.set $velocity
             local.get $status i32.const 144 i32.eq
-            if i32.const 1 global.set $on end
+            if
+              local.get $velocity
+              if i32.const 1 global.set $down i32.const 1 global.set $on i32.const 0 global.set $repeat
+              else i32.const 0 global.set $down call $release end
+            end
             local.get $status i32.const 128 i32.eq
-            if i32.const 0 global.set $on end
+            if i32.const 0 global.set $down call $release end
+            local.get $status i32.const 176 i32.eq
+            if
+              i32.const 4101 local.get $i i32.const 8 i32.mul i32.add i32.load8_u i32.const 64 i32.eq
+              if local.get $velocity i32.const 64 i32.ge_u global.set $pedal call $release end
+            end
             local.get $i i32.const 1 i32.add local.set $i
             br $events))
         global.get $on f32.convert_i32_s f32.const {value} f32.mul local.set $sample
+        ;; Optional test delay: a silent block, then three decaying repeats.
+        global.get $repeat
+        if
+          global.get $repeat i32.const 4 i32.lt_u
+          if
+            f32.const {value} i32.const 1 i32.const 4 global.get $repeat i32.sub i32.shl
+            f32.convert_i32_u f32.div local.set $sample
+          end
+          global.get $repeat i32.const 1 i32.sub global.set $repeat
+        end
         local.get $frames local.get $out i32.mul local.set $count
         (block $done
           (loop $fill
@@ -121,7 +157,7 @@ preset_catalog = "metadata/presets.json"
     .unwrap();
     fs::write(
         root.join("component.wasm"),
-        wat::parse_str(held_note_synth(value)).unwrap(),
+        wat::parse_str(held_note_synth(value, id.ends_with(".echo"))).unwrap(),
     )
     .unwrap();
     fs::write(
@@ -245,6 +281,54 @@ fn both_slots() -> Vec<RackSlotRuntimeSpec> {
         slot("rack.test/a", "org.rackforge.test.held-a", None),
         slot("rack.test/b", "org.rackforge.test.held-b", None),
     ]
+}
+
+#[test]
+fn cancelled_activation_preserves_a_held_note_and_skips_stale_rack_on_retry() {
+    use rackforge_core::rack_voice::handoff::Handoff;
+    use std::time::Duration;
+
+    let specs = both_slots();
+    let mut active = Harness::new(&specs[..1], 0);
+    let cancelled = Harness::new(&specs, 0);
+    let next = Harness::new(&specs[1..], 0);
+    let exchange = Handoff::default();
+    let mut delayed = None;
+    active
+        .engine
+        .route(note(0x90, 60), None, &mut Default::default());
+    assert_eq!(active.block(FRAMES), 1.0);
+    // Keep B's notification channel open and starve the consumer past
+    // the deadline. Deliver its queue entry only after C is ready.
+    let result = exchange.submit(cancelled.engine, Duration::ZERO, |request| {
+        delayed = Some(request);
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(active.block(FRAMES), 1.0);
+    let confirmed = exchange
+        .submit(next.engine, Duration::from_secs(1), |request| {
+            exchange.process(delayed.unwrap(), |rack| {
+                std::mem::swap(rack, &mut active.engine)
+            });
+            assert_eq!(active.block(FRAMES), 1.0);
+            active
+                .engine
+                .route(note(0x80, 60), None, &mut Default::default());
+            assert_eq!(active.block(FRAMES), 0.0);
+            exchange.process(request, |rack| std::mem::swap(rack, &mut active.engine));
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(confirmed.generation, 2);
+    active
+        .engine
+        .route(note(0x90, 60), None, &mut Default::default());
+    assert_eq!(active.block(FRAMES), 10.0);
+    active
+        .engine
+        .route(note(0x80, 60), None, &mut Default::default());
+    assert_eq!(active.block(FRAMES), 0.0);
 }
 
 #[test]

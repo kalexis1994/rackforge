@@ -1,11 +1,17 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(desktop_host)]
 mod desktop_audio;
 #[cfg(desktop_host)]
 mod desktop_webview;
+mod live_activation;
+#[cfg(desktop_host)]
+mod live_clips;
+#[cfg(desktop_host)]
+mod live_mixer;
 #[cfg(desktop_host)]
 mod message_dialog;
+mod opening;
 #[cfg(desktop_host)]
 #[rustfmt::skip]
 mod paths;
@@ -13,9 +19,17 @@ mod setup;
 mod shutdown;
 #[cfg(desktop_host)]
 mod single_instance;
+#[cfg(desktop_host)]
+mod small_controls;
+mod small_live;
+mod small_patterns;
+#[cfg(desktop_host)]
+mod small_readback;
+mod small_symbols;
 mod startup;
 #[cfg(desktop_host)]
 use rackforge_ump as ump_input;
+mod recovery;
 mod web;
 
 use anyhow::{Context, Result, bail};
@@ -36,6 +50,7 @@ use rackforge_controller_api::{
 use rackforge_controller_api::{HostActionBinding, HostControlBinding};
 use rackforge_core::controller_map_store::{ControllerMapStore, export_rfmap};
 use rackforge_core::performance::PerformanceRepository;
+use rackforge_core::persistence::{SessionWriter, instrument::InstrumentState};
 use rackforge_core::session_checkpoint::SessionCheckpointStore;
 use rackforge_core::{
     CompiledParameterLink, ControllerMapLinkContext, IsolatedPluginStateEditor, LoadedPlugin,
@@ -65,6 +80,8 @@ use rackforge_session_api::{
     SessionState, SoundSummary,
 };
 use rackforge_surface_api::{SurfaceActivationRequest, SurfaceMode};
+#[cfg(desktop_host)]
+use rackforge_surface_runtime::small::ControlFeedback;
 use rackforge_surface_runtime::{
     ActiveMode, Header, Input, Menu, MenuCommand, PlayChainEffectItem, PlayPlugin, PlayPreset,
     PlaySound, ProgramExitDecision, ProgramExitDestination,
@@ -126,13 +143,14 @@ impl LittleGeometry {
 }
 
 enum AppMode {
+    Opening(Box<opening::Opening>),
     Setup {
         state: Box<setup::SetupState>,
         web_preferences: web::WebServerPreferences,
         install_archives: Vec<PathBuf>,
     },
     Desktop(Box<DesktopApp>),
-    Error(String),
+    Error(String, Option<Box<recovery::StartupRecovery>>),
 }
 
 struct RackForgeApp {
@@ -143,6 +161,10 @@ struct RackForgeApp {
 }
 
 struct DesktopPlugin {
+    #[cfg(desktop_host)]
+    small_readback: small_readback::ParameterReadback,
+    play_symbol: rackforge_surface_runtime::small::PlaySymbol,
+    small_interface: Option<rackforge_surface_runtime::small::PluginInterface>,
     instance_id: String,
     plugin_id: String,
     name: String,
@@ -153,6 +175,7 @@ struct DesktopPlugin {
     sound_summaries: Vec<SoundSummary>,
     sounds: Vec<PlaySound>,
     selected_sound_id: Option<String>,
+    selected_host_preset: Option<String>,
     /// Whether the live state saved for this plugin -- its last panel and
     /// the adjustments made since its program was chosen -- belongs to the
     /// program selected: true once the session's program was restored, or
@@ -192,6 +215,7 @@ struct RegisteredSemanticProfile {
 
 #[cfg(desktop_host)]
 fn compile_desktop_parameter_links(
+    surfaces: &small_controls::ActiveSurfaces,
     links: &[ParameterLink],
     plugins: &[DesktopPlugin],
     performance: &PerformanceRepository,
@@ -228,7 +252,7 @@ fn compile_desktop_parameter_links(
                     format!("MIDI Link {} targets inactive plugin {plugin_id}", link.id)
                 })?;
             CompiledParameterLink::new(
-                link.clone(),
+                surfaces.adapt_saved(link),
                 desktop_audio::stable_midi_source_key_from_id(&link.source.source_id),
                 plugin.runtime.parameters(),
             )
@@ -311,6 +335,19 @@ fn compile_desktop_parameter_links(
                     )
                 })?,
             );
+        }
+    }
+    for surface in surfaces.profiles() {
+        let bindings = small_controls::SurfaceBindings::new(surface, controller_maps, links);
+        if let Some(modifier) = bindings.modifier() {
+            modifiers.push(modifier);
+        }
+        for plugin in plugins {
+            compiled.extend(bindings.compile(
+                &plugin.plugin_id,
+                &plugin.instance_id,
+                plugin.runtime.parameters(),
+            ));
         }
     }
     for link in &mut compiled {
@@ -520,8 +557,10 @@ struct DesktopApp {
     /// saved a breath after the last touch, and restored at the next start.
     live_state_dirty: Option<Instant>,
     menu: Menu,
+    password_visible_until: Option<Instant>,
     session: Arc<RwLock<SessionState>>,
-    session_checkpoint: SessionCheckpointStore,
+    session_checkpoint: SessionWriter,
+    recovery: recovery::Recovery,
     button_down: [Option<Instant>; 4],
     keyboard_down: [Option<Instant>; 4],
     #[cfg(desktop_host)]
@@ -534,11 +573,24 @@ struct DesktopApp {
     controller_encoder_down: Option<Instant>,
     #[cfg(desktop_host)]
     controller_header_restore_at: Option<Instant>,
+    #[cfg(desktop_host)]
+    small_feedback: Option<ControlFeedback>,
+    #[cfg(desktop_host)]
+    small_surfaces: small_controls::ActiveSurfaces,
+    #[cfg(desktop_host)]
+    clip_launcher: rackforge_surface_runtime::small::ClipLauncher,
+    #[cfg(desktop_host)]
+    live_mixer: std::cell::RefCell<Option<live_mixer::LiveMixer>>,
+    #[cfg(desktop_host)]
+    staged_slots: std::cell::RefCell<Vec<(String, &'static LoadedPlugin)>>,
+    /// A preview changes the audible rack without committing a LIVE location.
+    previewed_rack_name: Option<String>,
     /// The last parameter touch the header showed.
     #[cfg(desktop_host)]
     parameter_touch_seen: u64,
     #[cfg(desktop_host)]
     controller_parameter_mapper: RackForgeParameterMapper,
+    small_patterns: rackforge_surface_runtime::small::PatternWorkspace,
     web_url: String,
     web_servers: web::DesktopWebServers,
     web_control: Receiver<web::DesktopControlCall>,
@@ -644,6 +696,8 @@ struct DesktopApp {
     /// Joined on exit so the controller driver can restore its hardware
     /// before Desktop releases the process and MIDI stack.
     controller_supervisor: Option<std::thread::JoinHandle<()>>,
+    #[cfg(desktop_host)]
+    controller_start: Option<opening::ControllerStart>,
 }
 
 impl DesktopApp {
@@ -653,46 +707,41 @@ impl DesktopApp {
         options: &Options,
         web_servers: web::DesktopWebServers,
         web_control: Receiver<web::DesktopControlCall>,
+        prepared: opening::Prepared,
     ) -> Result<Self> {
-        let (mut plugins, mut warnings) = load_desktop_plugins(options)?;
+        let opening::Prepared {
+            recovery,
+            mut plugins,
+            mut warnings,
+            #[cfg(desktop_host)]
+            startup_inventory,
+        } = prepared;
         let session_checkpoint = SessionCheckpointStore::live(&options.data_root);
         let session_id = session
             .read()
             .expect("session lock poisoned")
             .session_id
             .clone();
-        let restored_mode = match session_checkpoint.active_mode(&session_id) {
-            Ok(mode) => mode,
+        let (restored, first_start) = match session_checkpoint.restore(&session_id) {
+            Ok(snapshot) => {
+                let missing = snapshot.active_mode.is_none();
+                (snapshot, missing)
+            }
             Err(error) => {
                 warnings.push(format!(
-                    "Could not restore the previous session ({error:#}); using safe defaults"
+                    "Could not restore the previous session ({error:#}). Using safe defaults."
                 ));
-                None
+                (Default::default(), false)
             }
         };
-        let restored_active_instance = if restored_mode.is_some() {
-            session_checkpoint
-                .active_instance_id(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!(
-                        "Could not restore the active plugin ({error:#}); using the first available plugin"
-                    ));
-                    None
-                })
-        } else {
-            None
-        };
+        if restored.recovered_from_backup {
+            warnings.push("Recovered the previous session from its backup".into());
+        }
+        let restored_mode = restored.active_mode;
+        let restored_active_instance = restored.active_instance_id;
         if restored_mode.is_some() {
             for plugin in &mut plugins {
-                let restored_sound = session_checkpoint
-                    .selected_sound(&session_id, &plugin.instance_id)
-                    .unwrap_or_else(|error| {
-                        warnings.push(format!(
-                            "Could not restore {}'s program ({error:#})",
-                            plugin.name
-                        ));
-                        None
-                    });
+                let restored_sound = restored.selected_sounds.get(&plugin.instance_id).cloned();
                 let Some(sound_id) = restored_sound else {
                     continue;
                 };
@@ -731,33 +780,10 @@ impl DesktopApp {
                 "Saved plugin instance {restored:?} is unavailable; using the first available plugin"
             ));
         }
-        let restored_master_level =
-            session_checkpoint
-                .master_level(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!("Could not restore master volume: {error:#}"));
-                    None
-                });
-        let restored_master_pan =
-            session_checkpoint
-                .master_pan(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!("Could not restore master pan: {error:#}"));
-                    None
-                });
-        let restored_parameter_links = session_checkpoint
-            .parameter_links(&session_id)
-            .unwrap_or_else(|error| {
-                warnings.push(format!("Could not restore MIDI parameter links: {error:#}"));
-                Vec::new()
-            });
-        let restored_play_chains =
-            session_checkpoint
-                .play_chains(&session_id)
-                .unwrap_or_else(|error| {
-                    warnings.push(format!("Could not restore the PLAY effects: {error:#}"));
-                    Vec::new()
-                });
+        let restored_master_level = restored.master_level;
+        let restored_master_pan = restored.master_pan;
+        let restored_parameter_links = restored.parameter_links;
+        let restored_play_chains = restored.play_chains;
         let performance_repository = PerformanceRepository::load_or_empty(Some(&options.data_root))
             .context("loading Desktop performance library")?;
         // Where LIVE was, kept across a restart. The saved session was
@@ -766,21 +792,17 @@ impl DesktopApp {
         // again once the app exists, through the same path as LOAD; until
         // then nothing is claimed to be playing.
         let mut restored_live_target = None;
-        let restored_live = match session_checkpoint.live_state(&session_id) {
-            Ok(Some(mut live)) if live.validate(performance_repository.library()).is_ok() => {
+        let restored_live = match restored.live {
+            Some(mut live) if live.validate(performance_repository.library()).is_ok() => {
                 restored_live_target = live.active.take();
                 live.deactivate();
                 Some(live)
             }
-            Ok(Some(_)) => {
+            Some(_) => {
                 warnings.push("The saved LIVE position no longer matches the library".into());
                 None
             }
-            Ok(None) => None,
-            Err(error) => {
-                warnings.push(format!("Could not restore the LIVE position: {error:#}"));
-                None
-            }
+            None => None,
         };
         *performance_revision_shared
             .write()
@@ -796,8 +818,6 @@ impl DesktopApp {
         // the interface a second later with the stream already open --
         // measured at 636 ms of opening every WASAPI endpoint, the playing
         // interface's included, just after startup.
-        #[cfg(desktop_host)]
-        let startup_inventory = desktop_audio::AudioInventory::scan();
         #[cfg(desktop_host)]
         let startup_rows = startup_inventory.as_ref().ok().cloned();
         #[cfg(desktop_host)]
@@ -928,14 +948,18 @@ impl DesktopApp {
         #[cfg(desktop_host)]
         if let Some(audio) = &audio {
             sync_desktop_audio(audio, &session, &menu)?;
-            audio.replace_parameter_links(compile_desktop_parameter_links(
-                &restored_parameter_links,
-                &plugins,
-                &performance_repository,
-                &controller_semantic_profiles,
-                &controller_maps,
-                controller_takeover,
-            )?)?;
+            audio.replace_parameter_links(
+                compile_desktop_parameter_links(
+                    &Default::default(),
+                    &restored_parameter_links,
+                    &plugins,
+                    &performance_repository,
+                    &controller_semantic_profiles,
+                    &controller_maps,
+                    controller_takeover,
+                )?,
+                Vec::new(),
+            )?;
             let active = session
                 .read()
                 .expect("session lock poisoned")
@@ -947,10 +971,13 @@ impl DesktopApp {
                 warnings.push(format!("Could not restore the PLAY effects: {error}"));
             }
         }
-        if let Err(error) =
-            session_checkpoint.save(&session.read().expect("session lock poisoned").clone())
-        {
-            warnings.push(format!("Could not save the restored session: {error:#}"));
+        // Never publish the transient, deactivated LIVE target. A successful
+        // activation saves its own checkpoint, as do subsequent user edits.
+        if first_start {
+            let initial = session.read().expect("session lock poisoned").clone();
+            if let Err(error) = session_checkpoint.save(&initial) {
+                warnings.push(format!("Could not save the initial session: {error:#}"));
+            }
         }
 
         let status = if plugins.is_empty() {
@@ -989,8 +1016,10 @@ impl DesktopApp {
             };
         let mut app = Self {
             menu,
+            password_visible_until: None,
             session,
-            session_checkpoint,
+            session_checkpoint: SessionWriter::start(session_checkpoint)?,
+            recovery,
             button_down: [None; 4],
             keyboard_down: [None; 4],
             #[cfg(desktop_host)]
@@ -1003,6 +1032,18 @@ impl DesktopApp {
             controller_encoder_down: None,
             #[cfg(desktop_host)]
             controller_header_restore_at: None,
+            #[cfg(desktop_host)]
+            small_feedback: None,
+            #[cfg(desktop_host)]
+            small_surfaces: Default::default(),
+            #[cfg(desktop_host)]
+            clip_launcher: Default::default(),
+            small_patterns: Default::default(),
+            #[cfg(desktop_host)]
+            live_mixer: Default::default(),
+            #[cfg(desktop_host)]
+            staged_slots: Default::default(),
+            previewed_rack_name: None,
             #[cfg(desktop_host)]
             parameter_touch_seen: rackforge_core::parameter_touch::PARAMETER_TOUCHES
                 .current_sequence(),
@@ -1068,6 +1109,8 @@ impl DesktopApp {
             next_midi_learn_id: 1,
             controller_shutdown: None,
             controller_supervisor: None,
+            #[cfg(desktop_host)]
+            controller_start: None,
         };
         app.sync_little_plugin_parameters();
         app.sync_little_play_chain();
@@ -1084,11 +1127,10 @@ impl DesktopApp {
             eprintln!("LIVE_RESTORE_FAILED reason={error}");
             app.status = format!("The LIVE target could not be loaded again: {error}");
         }
-        // LITTLE opens on what is playing: the LIVE lists need the library
-        // and the LIVE position before the screen can go there.
+        // Restore the LIVE position before choosing the initial controller screen.
         let performance = app.performance_snapshot();
         app.menu.sync_performance_snapshot(performance);
-        app.menu.show_active_mode();
+        app.menu.show_small_active_mode();
         Ok(app)
     }
 
@@ -1148,6 +1190,7 @@ impl DesktopApp {
             // restore their live state, so it has to be current first.
             #[cfg(desktop_host)]
             self.flush_live_state();
+            self.session_checkpoint.flush()?;
             // Catalog reloads replace every DSP instance. Retire the old
             // generation through the single audio hand-off path so Web MIDI
             // cannot keep a sender whose receiver dies with that generation.
@@ -1204,10 +1247,9 @@ impl DesktopApp {
             state.revision = Revision::new(state.revision.get().saturating_add(1));
         }
         self.menu = menu;
-        // The rebuilt menu opens on what is playing, not on its home page.
         let performance = self.performance_snapshot();
         self.menu.sync_performance_snapshot(performance);
-        self.menu.show_active_mode();
+        self.menu.show_small_active_mode();
         self.plugins = plugins;
         #[cfg(desktop_host)]
         if let Some(audio) = replacement_audio {
@@ -1263,6 +1305,11 @@ impl DesktopApp {
     fn stop_audio_runtime(&mut self) {
         self.web_servers.set_injected_midi(None);
         self.audio = None;
+        self.clip_launcher = Default::default();
+        self.live_mixer.take();
+        #[cfg(desktop_host)]
+        self.staged_slots.take();
+        self.previewed_rack_name = None;
         self.audio_watchdog = None;
     }
 
@@ -2010,6 +2057,7 @@ impl DesktopApp {
         // because the periodic flush had not come round yet.
         #[cfg(desktop_host)]
         self.flush_live_state();
+        self.session_checkpoint.flush()?;
         // The stream comes down BEFORE the scan: enumerating instantiates
         // every ASIO driver, and instantiating the live one kills its
         // stream anyway (measured). Validation failures restore the
@@ -2403,6 +2451,14 @@ impl DesktopApp {
     fn apply_input(&mut self, input: Input) {
         let target_before = self.menu.parameter_target_instance_id().map(str::to_owned);
         self.menu.apply_input(input);
+        self.finish_menu_input(target_before);
+    }
+
+    fn finish_menu_input(&mut self, target_before: Option<String>) {
+        self.password_visible_until = self
+            .menu
+            .editing_password()
+            .then(|| Instant::now() + Duration::from_millis(1_500));
         while let Some(command) = self.menu.take_command() {
             self.apply_command(command);
         }
@@ -2469,17 +2525,43 @@ impl DesktopApp {
         // What a control just did to a parameter, named in the header: any
         // link -- the player's map, a learnt link, the controller's defaults
         // -- in PLAY or in a Rack's Slot.
-        if let Some(touch) = rackforge_core::parameter_touch::PARAMETER_TOUCHES
-            .latest(&mut self.parameter_touch_seen)
-            && let Some(header) = self.parameter_touch_header(&touch)
-        {
-            self.show_controller_host_value(header);
+        let changes = rackforge_core::parameter_touch::PARAMETER_TOUCHES
+            .changes_since(&mut self.parameter_touch_seen);
+        if changes.overflow {
+            self.sync_little_plugin_parameters();
+        }
+        let mut last_report = None;
+        for touch in changes.touches {
+            let Some(report) = self.parameter_touch_report(&touch) else {
+                continue;
+            };
+            self.menu.sync_instance_parameter(
+                &report.instance_id,
+                report.parameter.index,
+                report.value,
+            );
+            last_report = Some((touch, report));
+        }
+        if let Some((touch, report)) = last_report {
+            let pickup = report
+                .control
+                .map(|_| (touch.value, f64::from(touch.parameter_position)));
+            let feedback = ControlFeedback::parameter(
+                &report.parameter,
+                report.display_decimals,
+                touch.control,
+                f64::from(touch.control_position),
+                pickup,
+                touch.fn_layer,
+            );
+            self.show_controller_host_value(Self::parameter_touch_header(&report), feedback);
         }
         if self
             .controller_header_restore_at
             .is_some_and(|deadline| Instant::now() >= deadline)
         {
             self.controller_header_restore_at = None;
+            self.small_feedback = None;
             self.render_controller_screen();
         } else if self.controller_header_restore_at.is_none() {
             // The glass follows the machine's state, not the player's
@@ -2612,7 +2694,7 @@ impl DesktopApp {
     #[cfg(desktop_host)]
     fn handle_controller_event(&mut self, event: desktop_audio::DesktopControllerEvent) {
         use desktop_audio::DesktopControllerEvent;
-        use keylab_essential_mk3::protocol::InputPhase;
+        use rackforge_surface_runtime::little_adapter::InputPhase;
 
         match event {
             DesktopControllerEvent::MidiObserved {
@@ -2696,7 +2778,7 @@ impl DesktopApp {
                 }
             }
             DesktopControllerEvent::Connected => {
-                self.status = "Arturia KeyLab connected · LITTLE active".into();
+                self.status = "Controller connected · LITTLE active".into();
                 self.render_controller_screen();
             }
             DesktopControllerEvent::MidiInputConnected { name } => self.midi_input_connected(name),
@@ -2705,6 +2787,7 @@ impl DesktopApp {
                 self.midi_identity_reply(source, &reply)
             }
             DesktopControllerEvent::Disconnected => {
+                self.controller_parameter_mapper.reset_physical_anchors();
                 for index in 0..4 {
                     self.controller_button_down[index] = None;
                     self.controller_button_long_fired[index] = false;
@@ -2712,29 +2795,20 @@ impl DesktopApp {
                 }
                 self.controller_home_chord_emitted = false;
                 self.controller_encoder_down = None;
-                self.status = "Arturia KeyLab disconnected · held notes stopped".into();
+                self.status = "Controller disconnected · held notes stopped".into();
             }
             DesktopControllerEvent::RackForgeParameter(input) => {
-                let current_pan = self
-                    .session
-                    .read()
-                    .expect("session lock poisoned")
-                    .master_pan;
+                let current_pan = {
+                    let session = self.session.read().expect("session lock poisoned");
+                    self.controller_parameter_mapper
+                        .sync_master_level(session.master_level);
+                    session.master_pan
+                };
                 let Some(parameter) = self.controller_parameter_mapper.apply(input, current_pan)
                 else {
                     return;
                 };
-                let result = match parameter {
-                    RackForgeParameterValue::MasterLevel(level) => {
-                        self.set_master_level(level, None)
-                    }
-                    RackForgeParameterValue::MasterPan(pan) => self.set_master_pan(pan, None),
-                };
-                if let Err(error) = result {
-                    self.status = error;
-                    return;
-                }
-                self.show_controller_host_value(parameter.little_header());
+                self.apply_controller_master_value(parameter);
             }
             // The header names the parameter the control actually moved,
             // once its link has run; the role's fixed label and the raw CC
@@ -2874,17 +2948,13 @@ impl DesktopApp {
 
     /// LITTLE's header for a touch: the parameter's own name and value.
     #[cfg(desktop_host)]
-    fn parameter_touch_header(
-        &self,
-        touch: &rackforge_core::parameter_touch::ParameterTouch,
-    ) -> Option<String> {
-        let report = self.parameter_touch_report(touch)?;
+    fn parameter_touch_header(report: &ParameterTouchReport) -> String {
         let arrow = match report.pickup {
             ParameterTouchPickup::Engaged => None,
             ParameterTouchPickup::MoveUp => Some(rackforge_surface_runtime::PickupArrow::Up),
             ParameterTouchPickup::MoveDown => Some(rackforge_surface_runtime::PickupArrow::Down),
         };
-        Some(rackforge_surface_runtime::fn_layer_header(
+        rackforge_surface_runtime::fn_layer_header(
             rackforge_surface_runtime::parameter_touch_header(
                 &report.parameter,
                 report.value,
@@ -2893,11 +2963,28 @@ impl DesktopApp {
                 report.control,
             ),
             report.fn_layer,
-        ))
+        )
     }
 
     #[cfg(desktop_host)]
-    fn show_controller_host_value(&mut self, header: String) {
+    fn apply_controller_master_value(&mut self, parameter: RackForgeParameterValue) {
+        let result = match parameter {
+            RackForgeParameterValue::MasterLevel(level) => self.set_master_level(level, None),
+            RackForgeParameterValue::MasterPan(pan) => self.set_master_pan(pan, None),
+        };
+        if let Err(error) = result {
+            self.status = error;
+            return;
+        }
+        self.show_controller_host_value(
+            parameter.little_header(),
+            ControlFeedback::master(parameter),
+        );
+    }
+
+    #[cfg(desktop_host)]
+    fn show_controller_host_value(&mut self, header: String, feedback: ControlFeedback) {
+        self.small_feedback = Some(feedback);
         let mut screen = self.menu.render();
         screen.header = Header::Visible(header);
         if let Some(audio) = &self.audio {
@@ -2909,6 +2996,42 @@ impl DesktopApp {
     fn poll_web_control(&mut self) {
         while let Ok(call) = self.web_control.try_recv() {
             match call {
+                web::DesktopControlCall::SmallGestures {
+                    target,
+                    viewport,
+                    inputs,
+                    response,
+                } => {
+                    if !response.is_closed() {
+                        let screen = self.apply_small_gestures(target, viewport, &inputs);
+                        let _ = response.send(screen);
+                    }
+                }
+                web::DesktopControlCall::SmallSurface {
+                    target,
+                    viewport,
+                    input,
+                    response,
+                } => {
+                    if response.is_closed() {
+                        continue;
+                    }
+                    let _ = response.send(self.small_live_screen(target, viewport, input));
+                }
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallActions(request) => self.action_guide(*request),
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallControls(profile, messages) => {
+                    self.accept_small_controls(profile, messages);
+                }
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallMidiLearn(source, message) => {
+                    self.observe_midi_learn_from_source(source, 3, message, Instant::now());
+                }
+                #[cfg(desktop_host)]
+                web::DesktopControlCall::SmallDisconnected(profile) => {
+                    self.release_small_controls(profile);
+                }
                 web::DesktopControlCall::Session { request, response } => {
                     let _ = response.send(self.handle_web_control(request));
                 }
@@ -3025,6 +3148,10 @@ impl DesktopApp {
                         "This host does not publish an audio test control.".into()
                     ));
                 }
+                web::DesktopControlCall::Recovery { command, response } => {
+                    let _ =
+                        response.send(self.recovery.request(command).map_err(|e| e.to_string()));
+                }
                 web::DesktopControlCall::ApplyWebSettings {
                     preferences,
                     response,
@@ -3038,6 +3165,7 @@ impl DesktopApp {
                                 "access": if self.web_preferences.enabled { "lan" } else { "local" },
                                 "port": self.web_preferences.port,
                                 "configurable": true,
+                                "project_recovery":true,
                                 "message": message,
                             })
                         })
@@ -3070,12 +3198,14 @@ impl DesktopApp {
             let Some(audio) = self.audio.as_ref() else {
                 return;
             };
-            let active = self
-                .session
-                .read()
-                .expect("session lock poisoned")
-                .active_instance_id
-                .clone();
+            let active = {
+                let session = self.session.read().expect("session lock poisoned");
+                if session.audition.is_some() || session.program_draft.is_some() {
+                    self.live_state_dirty = Some(Instant::now());
+                    return;
+                }
+                session.active_instance_id.clone()
+            };
             let Some(active) = active else { return };
             let Some(plugin) = self
                 .plugins
@@ -3084,17 +3214,24 @@ impl DesktopApp {
             else {
                 return;
             };
-            match audio.save_active_state() {
-                Ok(bytes) => {
-                    let dir = self.live_state_dir();
-                    let path = live_state_path(&dir, &plugin.plugin_id);
-                    if let Err(error) =
-                        fs::create_dir_all(&dir).and_then(|_| fs::write(&path, &bytes))
-                    {
-                        eprintln!("DESKTOP_LIVE_STATE_WRITE_FAILED {error:#}");
+            match audio.begin_save_active_state() {
+                Ok(response) => {
+                    let state = InstrumentState::pending(
+                        &self.live_state_dir(),
+                        &plugin.plugin_id,
+                        &plugin.runtime.manifest().version,
+                        plugin.selected_sound_id.as_deref(),
+                        response,
+                    );
+                    if let Err(error) = self.session_checkpoint.save_instrument(state) {
+                        self.live_state_dirty = Some(Instant::now());
+                        self.status = format!("Could not schedule instrument save: {error:#}");
                     }
                 }
-                Err(error) => eprintln!("DESKTOP_LIVE_STATE_SAVE_FAILED {error:#}"),
+                Err(error) => {
+                    self.live_state_dirty = Some(Instant::now());
+                    self.status = format!("Could not request plugin state: {error:#}");
+                }
             }
         }
     }
@@ -3434,13 +3571,14 @@ impl DesktopApp {
                 if let Some(audio) = &self.audio {
                     audio.replace_voice(desktop_audio::VoiceSpec {
                         instance_id: plugin.instance_id.clone(),
+                        small_readback: plugin.small_readback.clone(),
                         plugin: plugin.runtime,
                         preset_id: selected_sound_id.clone(),
                         resources: resources.clone(),
                         // The saved state is the selected program's: kept
                         // only while that program stays selected.
                         initial_state: (selected_sound_id == plugin.selected_sound_id)
-                            .then(|| read_live_state(&live_state_dir, &plugin.plugin_id))
+                            .then(|| read_live_state(&live_state_dir, plugin))
                             .flatten(),
                         restore_live_parameters: selected_sound_id == plugin.selected_sound_id,
                     })?;
@@ -3456,6 +3594,9 @@ impl DesktopApp {
                     plugin.banks = banks;
                     plugin.sound_summaries = sound_summaries;
                     plugin.sounds = sounds;
+                    if plugin.selected_sound_id != selected_sound_id {
+                        plugin.selected_host_preset = None;
+                    }
                     plugin.selected_sound_id = selected_sound_id;
                     let next_session_state = plugin_session_state(plugin);
                     let mut session = self.session.write().expect("session lock poisoned");
@@ -3559,13 +3700,14 @@ impl DesktopApp {
                 if let Some(audio) = &self.audio {
                     audio.replace_voice(desktop_audio::VoiceSpec {
                         instance_id: plugin.instance_id.clone(),
+                        small_readback: plugin.small_readback.clone(),
                         plugin: plugin.runtime,
                         preset_id: selected_sound_id.clone(),
                         resources: plugin.resources.clone(),
                         // The saved state is the selected program's: kept
                         // only while that program stays selected.
                         initial_state: (selected_sound_id == plugin.selected_sound_id)
-                            .then(|| read_live_state(&live_state_dir, &plugin.plugin_id))
+                            .then(|| read_live_state(&live_state_dir, plugin))
                             .flatten(),
                         restore_live_parameters: selected_sound_id == plugin.selected_sound_id,
                     })?;
@@ -3580,6 +3722,9 @@ impl DesktopApp {
                 plugin.banks = banks;
                 plugin.sound_summaries = sound_summaries;
                 plugin.sounds = sounds;
+                if plugin.selected_sound_id != selected_sound_id {
+                    plugin.selected_host_preset = None;
+                }
                 plugin.selected_sound_id = selected_sound_id;
                 let next_session_state = plugin_session_state(plugin);
                 let mut session = self.session.write().expect("session lock poisoned");
@@ -3605,7 +3750,7 @@ impl DesktopApp {
 
     /// The controllers attached to enabled inputs, and every stored map.
     fn controller_maps_response(&self) -> ControlResponse {
-        let controllers = self
+        let controllers: Vec<_> = self
             .controller_semantic_profiles
             .iter()
             .map(|(controller_id, registered)| RegisteredController {
@@ -3628,27 +3773,25 @@ impl DesktopApp {
                 identified: registered.identified,
             })
             .collect();
+        #[cfg(desktop_host)]
+        let controllers = self.with_small_controller(controllers);
+        let fn_open = controllers
+            .iter()
+            .filter(|controller| {
+                controller.source.as_ref().is_some_and(|source| {
+                    rackforge_core::parameter_link::fn_layer_open(
+                        desktop_audio::stable_midi_source_key_from_id(&source.id),
+                    )
+                })
+            })
+            .map(|controller| controller.controller_id.clone())
+            .collect();
         ControlResponse::ControllerMaps {
             controllers,
             maps: self.controller_maps.values().cloned().collect(),
             takeover: self.controller_takeover,
             factory_untouched: self.controller_map_store.untouched_factory_maps(),
-            fn_open: self
-                .controller_semantic_profiles
-                .iter()
-                .filter(|(_, registered)| {
-                    registered
-                        .runtime_source_id
-                        .as_ref()
-                        .and_then(|id| rackforge_midi_api::MidiSourceId::new(id.clone()).ok())
-                        .is_some_and(|id| {
-                            rackforge_core::parameter_link::fn_layer_open(
-                                desktop_audio::stable_midi_source_key_from_id(&id),
-                            )
-                        })
-                })
-                .map(|(controller_id, _)| controller_id.clone())
-                .collect(),
+            fn_open,
         }
     }
 
@@ -3686,6 +3829,7 @@ impl DesktopApp {
     /// Registrations a driver made are kept.
     #[cfg(desktop_host)]
     fn reload_declarative_controllers(&mut self) -> Result<(), String> {
+        small_controls::ports::refresh(&self.options.rackforge_root.join("controllers"));
         let approved = self
             .audio_preferences
             .as_ref()
@@ -3893,6 +4037,7 @@ impl DesktopApp {
         #[cfg(desktop_host)]
         {
             let compiled = compile_desktop_parameter_links(
+                &self.small_surfaces,
                 &links,
                 &self.plugins,
                 &self.performance_repository,
@@ -3904,7 +4049,10 @@ impl DesktopApp {
             self.audio
                 .as_ref()
                 .ok_or_else(|| "Desktop audio is unavailable".to_owned())?
-                .replace_parameter_links(compiled)
+                .replace_parameter_links(
+                    compiled,
+                    self.rack_parameter_links(&links, &self.staged_slots.borrow()),
+                )
                 .map_err(|error| format!("Could not apply MIDI parameter links: {error:#}"))
         }
         #[cfg(not(desktop_host))]
@@ -4722,8 +4870,14 @@ impl DesktopApp {
                         .iter()
                         .cloned()
                         .collect::<BTreeSet<_>>();
-                    let sources =
+                    let mut sources =
                         approved_midi_source_statuses(self.audio_preferences.as_ref(), &present);
+                    sources.extend(self.small_surfaces.profiles().map(|surface| {
+                        MidiSourceStatus {
+                            connected: true,
+                            source: surface.source.clone(),
+                        }
+                    }));
                     ControlResponse::MidiSources { sources }
                 }
                 #[cfg(not(desktop_host))]
@@ -4924,61 +5078,10 @@ impl DesktopApp {
                         ),
                     };
                 }
-                let mut live = self
-                    .session
-                    .read()
-                    .expect("session lock poisoned")
-                    .live
-                    .clone();
-                let previous_live = live.clone();
-                let active_rack =
-                    |library: &rackforge_performance_api::PerformanceLibrary,
-                     live: &rackforge_performance_api::LivePerformanceState| {
-                        live.active_rack_id.as_ref().and_then(|id| {
-                            library.racks.iter().find(|rack| &rack.id == id).cloned()
-                        })
-                    };
-                let rack_before = active_rack(self.performance_repository.library(), &live);
-                match self
-                    .performance_repository
-                    .apply_edit(&expected_revision, edit, &mut live)
-                {
-                    Ok(()) => {
-                        // The Rack on stage follows its saved definition: a
-                        // save is heard at once, and a deleted Rack stops.
-                        let rack_after = active_rack(self.performance_repository.library(), &live);
-                        match (&rack_before, &rack_after) {
-                            (Some(_), None) => self.take_rack_off_stage(),
-                            (Some(before), Some(after)) if before != after => {
-                                self.reload_live_rack("saved")
-                            }
-                            _ => {}
-                        }
-                        if live != previous_live {
-                            if let Err(error) = self.apply_program_events(
-                                vec![SessionEvent::LiveStateReconciled { live }],
-                                None,
-                            ) {
-                                return ControlResponse::Error {
-                                    code: ControlErrorCode::Internal,
-                                    message: format!(
-                                        "Performance changed, but LIVE navigation could not be saved: {error}"
-                                    ),
-                                    current_revision: Some(
-                                        self.session
-                                            .read()
-                                            .expect("session lock poisoned")
-                                            .revision,
-                                    ),
-                                };
-                            }
-                            self.persist_session_checkpoint();
-                        }
-                        self.publish_performance_revision();
-                        ControlResponse::PerformanceEdited {
-                            snapshot: Box::new(self.performance_snapshot()),
-                        }
-                    }
+                match self.commit_performance(&expected_revision, [edit]) {
+                    Ok(()) => ControlResponse::PerformanceEdited {
+                        snapshot: Box::new(self.performance_snapshot()),
+                    },
                     Err(error) => ControlResponse::Error {
                         code: ControlErrorCode::Rejected,
                         message: format!("Could not save performance library: {error:#}"),
@@ -5342,7 +5445,7 @@ impl DesktopApp {
         }
         let Some(plugin) = self
             .plugins
-            .iter()
+            .iter_mut()
             .find(|plugin| plugin.instance_id == instance_id.as_str())
         else {
             return self.preset_error(ControlErrorCode::NotFound, "plugin instance is missing");
@@ -5375,10 +5478,13 @@ impl DesktopApp {
         let plugin_id = plugin.plugin_id.clone();
         match self.state_store.save_preset(name, reference) {
             Ok(preset) => match self.state_store.list_presets(&plugin_id) {
-                Ok(presets) => ControlResponse::PluginPresetSaved {
-                    preset: Box::new(preset),
-                    presets,
-                },
+                Ok(presets) => {
+                    plugin.selected_host_preset = Some(preset.name.clone());
+                    ControlResponse::PluginPresetSaved {
+                        preset: Box::new(preset),
+                        presets,
+                    }
+                }
                 Err(error) => self.preset_error(ControlErrorCode::Internal, error),
             },
             Err(error) => self.preset_error(ControlErrorCode::InvalidRequest, error),
@@ -5465,6 +5571,7 @@ impl DesktopApp {
             self.plugins[index].sounds.clone(),
             preset.state.selected_sound_id.as_deref(),
         );
+        self.plugins[index].selected_host_preset = Some(preset.name.clone());
         self.menu.complete_plugin_preset_load(preset_id);
         self.sync_little_plugin_parameters();
         self.live_state_dirty = Some(Instant::now());
@@ -5653,6 +5760,10 @@ impl DesktopApp {
         match result {
             Ok(value) => {
                 self.live_state_dirty = Some(Instant::now());
+                self.menu
+                    .sync_instance_parameter(instance_id.as_str(), parameter_index, value);
+                #[cfg(desktop_host)]
+                self.show_small_parameter(instance_id.as_str(), parameter_index, value);
                 ControlResponse::PluginParameterSet {
                     instance_id: instance_id.clone(),
                     parameter_index,
@@ -5811,6 +5922,7 @@ impl DesktopApp {
     /// document through the library's own edit machinery, reconciling the
     /// LIVE state once at the end the way a single edit would.
     fn import_live_show(&mut self, file: &rackforge_control_api::RfLiveFile) -> ControlResponse {
+        let _change = rackforge_core::persistence::changes::writing(&self.options.data_root);
         let error_response =
             |code: ControlErrorCode, message: String, revision: Revision| ControlResponse::Error {
                 code,
@@ -5841,39 +5953,16 @@ impl DesktopApp {
                 revision,
             );
         }
-        let mut live = self
-            .session
-            .read()
-            .expect("session lock poisoned")
-            .live
-            .clone();
-        let previous_live = live.clone();
-        for edit in rackforge_core::live_show::live_show_edits(file) {
-            let current_revision = self.performance_repository.revision();
-            if let Err(error) =
-                self.performance_repository
-                    .apply_edit(&current_revision, edit, &mut live)
-            {
-                return error_response(
-                    ControlErrorCode::Rejected,
-                    format!("Could not import the show: {error:#}"),
-                    revision,
-                );
-            }
+        let expected = self.performance_repository.revision();
+        let result =
+            self.commit_performance(&expected, rackforge_core::live_show::live_show_edits(file));
+        if let Err(error) = result {
+            return error_response(
+                ControlErrorCode::Rejected,
+                format!("Could not import the show: {error:#}"),
+                revision,
+            );
         }
-        if live != previous_live {
-            if let Err(error) =
-                self.apply_program_events(vec![SessionEvent::LiveStateReconciled { live }], None)
-            {
-                return error_response(
-                    ControlErrorCode::Internal,
-                    format!("Show imported, but LIVE navigation could not be saved: {error}"),
-                    revision,
-                );
-            }
-            self.persist_session_checkpoint();
-        }
-        self.publish_performance_revision();
         ControlResponse::LiveShowImported {
             preview: Box::new(preview),
             snapshot: Box::new(self.performance_snapshot()),
@@ -5906,7 +5995,7 @@ impl DesktopApp {
     }
 
     fn persist_session_checkpoint(&mut self) {
-        let snapshot = self.session.read().expect("session lock poisoned").clone();
+        let snapshot = self.session.read().expect("session lock poisoned");
         if let Err(error) = self.session_checkpoint.save(&snapshot) {
             eprintln!("SESSION_CHECKPOINT_ERROR {error:#}");
             self.status = format!("Session changed, but could not be saved: {error:#}");
@@ -5993,171 +6082,70 @@ impl DesktopApp {
     /// Puts a LIVE target on stage: every Slot of its Rack, built and played
     /// in place of the active voice, then the Part's sequencer freight,
     /// quantised to the next bar. LIVE records the Rack only once it plays.
-    fn activate_live_target(
-        &mut self,
-        location: rackforge_performance_api::LiveLocation,
-        command: Option<CommandRef>,
-    ) -> Result<Vec<EventEnvelope>, String> {
-        let active_mode = self
-            .session
-            .read()
-            .expect("session lock poisoned")
-            .active_mode;
-        if active_mode != SurfaceMode::Live {
-            return Err("LIVE targets can only be activated while LIVE is active".into());
-        }
-        let (rack, part_commands) = {
-            let library = self.performance_repository.library();
-            // Every saved Rack is offered and every saved Rack loads, as on
-            // the appliance: `enabled` stays in the data, unused.
-            let rack = library
-                .resolve_playable(&location)
-                .map_err(|error| error.to_string())?;
-            let commands = library
-                .resolve_part(&location)
-                .map(|part| {
-                    rackforge_core::sequencer::part_launch_commands(part, &library.patterns)
-                })
-                .unwrap_or_default();
-            (rack, commands)
-        };
-        self.put_rack_on_stage(self.performance_repository.library(), &rack)?;
-        let events = self.apply_program_events(
-            vec![SessionEvent::LiveTargetActivated {
-                location,
-                rack_id: rack.id.clone(),
-            }],
-            command,
-        )?;
-        self.persist_session_checkpoint();
-        // The Part's patterns go out once the Rack is on stage: queued
-        // before, a load that failed left them playing over the old one. A
-        // binding that fails never fails the activation; the show goes on
-        // with the lanes that resolve.
-        for part_command in part_commands {
-            match self
-                .audio
-                .as_ref()
-                .map(|audio| audio.sequencer_command(part_command))
-            {
-                Some(Ok(Ok(()))) => {}
-                Some(Ok(Err(reason))) => {
-                    eprintln!("SEQUENCER_PART_QUEUE_REJECTED reason={reason}");
-                }
-                Some(Err(error)) => {
-                    eprintln!("SEQUENCER_PART_QUEUE_UNREACHABLE reason={error:#}");
-                    break;
-                }
-                None => break,
-            }
-        }
-        Ok(events)
-    }
-
-    /// Builds a Rack's Slots from the loaded plugins -- each Slot's own
-    /// instance, with its sound from the store and the links to its
-    /// parameters -- and puts it on stage in place of the active voice. The
-    /// voice and its chain are left as they are, for PLAY.
-    fn put_rack_on_stage(
-        &self,
-        library: &rackforge_performance_api::PerformanceLibrary,
-        rack: &rackforge_performance_api::RackDefinition,
-    ) -> Result<(), String> {
-        #[cfg(desktop_host)]
-        {
-            let audio = self
-                .audio
-                .as_ref()
-                .ok_or("The audio engine is not running; the Rack cannot be loaded")?;
-            let specs =
-                rackforge_core::rack_voice::rack_runtime_specs(library, rack, &self.state_store)
-                    .map_err(|error| format!("{} cannot be built: {error:#}", rack.name))?;
-            if let Some(missing) = specs.iter().find(|spec| {
-                !self
-                    .plugins
-                    .iter()
-                    .any(|plugin| plugin.plugin_id == spec.plugin_id)
-            }) {
-                return Err(format!(
-                    "{} needs {}, which is not installed here",
-                    rack.name, missing.plugin_id
-                ));
-            }
-            let plugins = self
-                .plugins
-                .iter()
-                .map(|plugin| (plugin.plugin_id.clone(), plugin.runtime))
-                .collect();
-            let mut engine = rackforge_core::rack_voice::RackEngine::build(
-                &plugins,
-                &specs,
-                audio.sample_rate(),
-                desktop_audio::MAX_RACK_BLOCK_FRAMES,
-                2,
-            )
-            .map_err(|error| format!("{} cannot be built: {error:#}", rack.name))?;
-            engine.set_parameter_links(self.rack_parameter_links(&engine));
-            let slots = engine.slot_count();
-            audio
-                .set_rack(Some(engine))
-                .map_err(|error| format!("{} cannot be put on stage: {error:#}", rack.name))?;
-            println!("LIVE_RACK_ON_STAGE rack={} slots={slots}", rack.id);
-        }
-        #[cfg(not(desktop_host))]
-        let _ = (library, rack);
-        Ok(())
-    }
-
     /// The session's links that name one of this Rack's Slots, compiled
     /// against the Slot's plugin. A controller that is not connected waits.
     #[cfg(desktop_host)]
     fn rack_parameter_links(
         &self,
-        rack: &rackforge_core::rack_voice::RackEngine<'static>,
+        links: &[ParameterLink],
+        slots: &[(String, &'static LoadedPlugin)],
     ) -> Vec<CompiledParameterLink> {
-        let links = self
-            .session
-            .read()
-            .expect("session lock poisoned")
-            .parameter_links
-            .clone();
+        if slots.is_empty() {
+            return Vec::new();
+        }
         let approved: Vec<String> = self
             .audio_preferences
             .as_ref()
             .map(|preferences| preferences.midi_inputs.clone())
             .unwrap_or_default();
-        links
-            .into_iter()
+        let mut compiled_links: Vec<_> = links
+            .iter()
             .filter_map(|link| {
-                let plugin = rack.link_target_plugin(&link.instance_id)?;
-                let source_key = approved.iter().find_map(|name| {
-                    let descriptor = desktop_audio::midi_source_descriptor(name).ok()?;
-                    (descriptor.id == link.source.source_id)
-                        .then(|| desktop_audio::stable_midi_source_key_from_id(&descriptor.id))
+                let (_, plugin) = slots.iter().find(|(slot, _)| {
+                    rackforge_core::rack_graph::voice_matches_link_target(slot, &link.instance_id)
                 })?;
-                let mut compiled =
-                    CompiledParameterLink::new(link.clone(), source_key, plugin.parameters())
-                        .map_err(|error| {
-                            eprintln!(
-                                "PARAMETER_LINK_PENDING link={} instance={} reason={error:#}",
-                                link.id, link.instance_id
-                            );
-                        })
-                        .ok()?;
+                let source_id = &link.source.source_id;
+                if !self
+                    .small_surfaces
+                    .profiles()
+                    .any(|surface| surface.source.id == *source_id)
+                    && !approved.iter().any(|name| {
+                        desktop_audio::midi_source_descriptor(name)
+                            .is_ok_and(|port| port.id == *source_id)
+                    })
+                {
+                    return None;
+                }
+                let source_key = desktop_audio::stable_midi_source_key_from_id(source_id);
+                let mut compiled = CompiledParameterLink::new(
+                    self.small_surfaces.adapt_saved(link),
+                    source_key,
+                    plugin.parameters(),
+                )
+                .map_err(|error| {
+                    eprintln!(
+                        "PARAMETER_LINK_PENDING link={} instance={} reason={error:#}",
+                        link.id, link.instance_id
+                    );
+                })
+                .ok()?;
                 compiled.set_takeover(self.controller_takeover);
                 Some(compiled)
             })
-            .collect()
-    }
-
-    /// Takes the Rack off the stage; the active voice plays again.
-    fn take_rack_off_stage(&self) {
-        #[cfg(desktop_host)]
-        if let Some(audio) = &self.audio
-            && let Err(error) = audio.set_rack(None)
-        {
-            eprintln!("LIVE_RACK_RELEASE_FAILED error={error:#}");
+            .collect();
+        for surface in self.small_surfaces.profiles() {
+            let bindings =
+                small_controls::SurfaceBindings::new(surface, &self.controller_maps, links);
+            for (slot, plugin) in slots {
+                let id = slot.rsplit('/').next().unwrap_or(slot);
+                let mut mapped = bindings.compile(&plugin.manifest().id, id, plugin.parameters());
+                for link in &mut mapped {
+                    link.set_takeover(self.controller_takeover);
+                }
+                compiled_links.extend(mapped);
+            }
         }
+        compiled_links
     }
 
     /// The Rack LIVE names, built again: after its definition changed, or
@@ -6179,7 +6167,10 @@ impl DesktopApp {
             .map_err(|error| error.to_string())
             .and_then(|rack| self.put_rack_on_stage(self.performance_repository.library(), &rack));
         match result {
-            Ok(()) => println!("LIVE_RACK_RELOADED reason={reason}"),
+            Ok(()) => {
+                self.previewed_rack_name = None;
+                println!("LIVE_RACK_RELOADED reason={reason}");
+            }
             Err(error) => {
                 eprintln!("LIVE_RACK_RELOAD_FAILED reason={reason} error={error}");
                 self.status = format!("The LIVE Rack could not be loaded again: {error}");
@@ -6200,6 +6191,7 @@ impl DesktopApp {
             None => library.racks.push(draft.clone()),
         }
         self.put_rack_on_stage(&library, &draft)?;
+        self.previewed_rack_name = Some(draft.name);
         Ok(Vec::new())
     }
 
@@ -6242,21 +6234,15 @@ impl DesktopApp {
         }
 
         let events = {
-            let mut session = self.session.write().expect("session lock poisoned");
+            let shared = self.session.clone();
+            let mut session = shared.write().expect("session lock poisoned");
+            let mut candidate = session.clone();
             let session_events = desktop_active_mode_events(&session, mode);
-
-            let mut events = Vec::with_capacity(session_events.len());
-            for session_event in session_events {
-                let revision = session.revision.next()?;
-                let event = EventEnvelope {
-                    schema_version: SESSION_SCHEMA_VERSION,
-                    revision,
-                    command: command.clone(),
-                    event: session_event,
-                };
-                session.apply(&event)?;
-                events.push(event);
+            let events = Self::apply_events_to(&mut candidate, session_events, command)?;
+            if mode == SurfaceMode::Play {
+                self.take_rack_off_stage()?;
             }
+            *session = candidate;
             events
         };
 
@@ -6265,9 +6251,6 @@ impl DesktopApp {
         if mode == SurfaceMode::Play {
             let snapshot = self.performance_snapshot();
             self.menu.sync_performance_snapshot(snapshot);
-            // PLAY's voice never left: taking the Rack off the stage is all
-            // there is to going back.
-            self.take_rack_off_stage();
         }
 
         self.status = format!("Active mode: {active_mode:?}");
@@ -6352,6 +6335,12 @@ impl DesktopApp {
             .position(|plugin| plugin.instance_id == instance_id.as_str())
             .ok_or_else(|| format!("Unknown plugin instance: {instance_id}"))?;
 
+        if self.live_state_dirty.is_some() {
+            self.flush_live_state();
+            if self.live_state_dirty.is_some() {
+                return Err("Could not capture the current instrument. Please retry.".into());
+            }
+        }
         #[cfg(desktop_host)]
         if let Some(audio) = &self.audio {
             audio
@@ -6475,12 +6464,6 @@ impl DesktopApp {
             .iter()
             .position(|plugin| plugin.instance_id == instance_id.as_str())
             .ok_or_else(|| format!("Unknown plugin instance: {instance_id}"))?;
-        self.plugins[index]
-            .instance
-            .load_preset(sound_id)
-            .map_err(|error| format!("Could not load {sound_id}: {error:#}"))?;
-        self.plugins[index].selected_sound_id = Some(sound_id.to_owned());
-
         let active = self
             .session
             .read()
@@ -6488,6 +6471,23 @@ impl DesktopApp {
             .active_instance_id
             .as_ref()
             == Some(instance_id);
+        #[cfg(desktop_host)]
+        let previous = self.plugins[index].selected_sound_id.clone();
+        self.plugins[index]
+            .instance
+            .load_preset(sound_id)
+            .map_err(|error| format!("Could not load {sound_id}: {error:#}"))?;
+        // A full audio command queue must not commit a new program name.
+        #[cfg(desktop_host)]
+        if active
+            && let Some(audio) = &self.audio
+            && let Err(error) = audio.select_sound(instance_id.as_str(), sound_id)
+        {
+            self.restore_control_program(index, previous.as_deref())?;
+            return Err(format!("Could not schedule {sound_id}: {error:#}"));
+        }
+        self.plugins[index].selected_sound_id = Some(sound_id.to_owned());
+        self.plugins[index].selected_host_preset = None;
         if active {
             self.menu
                 .set_play_sounds(self.plugins[index].sounds.clone(), Some(sound_id));
@@ -6513,15 +6513,8 @@ impl DesktopApp {
         };
 
         self.status = format!("Loaded {sound_id}");
-        self.live_state_dirty = Some(Instant::now());
-        #[cfg(desktop_host)]
-        if active
-            && let Some(audio) = &self.audio
-            && let Err(error) = audio.select_sound(instance_id.as_str(), sound_id)
-        {
-            self.status = format!("Loaded {sound_id}, but audio did not switch: {error:#}");
-        }
         if active {
+            self.live_state_dirty = Some(Instant::now());
             self.sync_little_plugin_parameters();
         }
         self.persist_session_checkpoint();
@@ -6601,6 +6594,14 @@ impl DesktopApp {
         command: Option<CommandRef>,
     ) -> Result<Vec<EventEnvelope>, String> {
         let mut current = self.session.write().expect("session lock poisoned");
+        Self::apply_events_to(&mut current, events, command)
+    }
+
+    fn apply_events_to(
+        current: &mut SessionState,
+        events: Vec<SessionEvent>,
+        command: Option<CommandRef>,
+    ) -> Result<Vec<EventEnvelope>, String> {
         let mut session = current.clone();
         let mut envelopes = Vec::with_capacity(events.len());
         for event in events {
@@ -6640,27 +6641,6 @@ impl DesktopApp {
         {
             let _ = (instance_id, prepared, reset);
             Err("Desktop program preview requires the Windows audio runtime".into())
-        }
-    }
-
-    fn install_audio_program(
-        &self,
-        instance_id: &str,
-        prepared: PreparedProgram,
-    ) -> Result<PresetCatalog, String> {
-        #[cfg(desktop_host)]
-        {
-            let audio = self.audio.as_ref().ok_or_else(|| {
-                "Audio/MIDI is unavailable; the program cannot be installed".to_owned()
-            })?;
-            audio
-                .install_program(instance_id, prepared)
-                .map_err(|error| format!("Could not install the program in audio: {error:#}"))
-        }
-        #[cfg(not(desktop_host))]
-        {
-            let _ = (instance_id, prepared);
-            Err("Desktop program installation requires the Windows audio runtime".into())
         }
     }
 
@@ -6933,11 +6913,22 @@ impl DesktopApp {
         Ok(())
     }
 
+    #[cfg(not(desktop_host))]
+    fn save_program_draft(
+        &mut self,
+        _draft_id: u64,
+        _command: Option<CommandRef>,
+    ) -> Result<Vec<EventEnvelope>, String> {
+        Err("Program installation requires the desktop audio runtime".into())
+    }
+
+    #[cfg(desktop_host)]
     fn save_program_draft(
         &mut self,
         draft_id: u64,
         command: Option<CommandRef>,
     ) -> Result<Vec<EventEnvelope>, String> {
+        let _change = rackforge_core::persistence::changes::writing(&self.options.data_root);
         let (draft, lease_id, previous_sound_id) = self.active_program_draft(draft_id)?;
         let document: ProgramDocument = serde_json::from_str(&draft.document_json)
             .map_err(|error| format!("Stored program draft is invalid: {error}"))?;
@@ -6946,61 +6937,100 @@ impl DesktopApp {
             .iter()
             .position(|plugin| plugin.instance_id == draft.instance_id.as_str())
             .ok_or_else(|| format!("Unknown plugin instance: {}", draft.instance_id))?;
-        let prepared = self.plugins[index]
-            .instance
+        let plugin = &self.plugins[index];
+        let mut replacement = plugin
+            .runtime
+            .create_instance_with_resource_overrides(&plugin.resources)
+            .map_err(|error| format!("Could not stage the program editor: {error:#}"))?;
+        let prepared = replacement
             .prepare_program_save(&document)
             .map_err(|error| format!("Could not prepare the program for saving: {error:#}"))?;
-        PluginStorage::new(&self.options.data_root)
-            .save_prepared_program(&prepared)
-            .map_err(|error| format!("Could not save the program: {error:#}"))?;
-        self.plugins[index]
-            .instance
-            .install_program(&prepared)
-            .map_err(|error| format!("Could not install the saved program: {error:#}"))?;
-        let catalog = self.install_audio_program(draft.instance_id.as_str(), prepared.clone())?;
-        let preset_id = format!("custom.{}", prepared.document.id);
-        if !catalog.presets.iter().any(|preset| preset.id == preset_id) {
-            return Err("Installed program is missing from the plugin catalog".into());
-        }
-        self.restore_audio_program(draft.instance_id.as_str(), previous_sound_id.as_deref())?;
-        self.restore_control_program(index, previous_sound_id.as_deref())?;
-
-        let (banks, sound_summaries, sounds) = desktop_catalog_views(&catalog);
-        let saved_sound = sound_summaries
-            .iter()
-            .find(|sound| sound.id == preset_id)
-            .cloned()
-            .ok_or_else(|| "Installed program has no Desktop catalog entry".to_owned())?;
-        let events = self.apply_program_events(
-            vec![
-                SessionEvent::ProgramSaved {
-                    draft_id,
-                    instance_id: draft.instance_id.clone(),
-                    sound: saved_sound,
-                },
-                SessionEvent::AuditionEnded {
-                    lease_id,
-                    instance_id: draft.instance_id.clone(),
-                    restored_sound_id: previous_sound_id.clone(),
-                    reason: AuditionEndReason::Released,
-                },
-            ],
-            command,
-        )?;
-        self.plugins[index].banks = banks.clone();
-        self.plugins[index].sound_summaries = sound_summaries.clone();
+        let audio = self
+            .audio
+            .as_ref()
+            .ok_or_else(|| "Program installation requires audio".to_owned())?;
+        let spec = desktop_audio::VoiceSpec {
+            instance_id: plugin.instance_id.clone(),
+            small_readback: plugin.small_readback.clone(),
+            plugin: plugin.runtime,
+            preset_id: None,
+            resources: plugin.resources.clone(),
+            initial_state: None,
+            restore_live_parameters: false,
+        };
+        // Prepare before the new files exist. Portable instances import all
+        // saved programs at construction and must not install this one twice.
+        let staged = audio
+            .prepare_program_voice(spec, &prepared, previous_sound_id.as_deref())
+            .map_err(|e| format!("Could not prepare audio: {e:#}"))?;
+        let storage = PluginStorage::new(&self.options.data_root);
+        let shared = Arc::clone(&self.session);
+        let mut current = shared.write().expect("session lock poisoned");
+        self.session_checkpoint
+            .flush()
+            .map_err(|e| format!("Could not flush the session: {e:#}"))?;
+        let (banks, sound_summaries, sounds, events, ticket) = storage
+            .commit_program(&prepared, &mut current, |candidate| {
+                replacement
+                    .install_program(&prepared)
+                    .map_err(|e| format!("Could not stage the program: {e:#}"))?;
+                replacement.reset().map_err(|e| e.to_string())?;
+                if let Some(id) = previous_sound_id.as_deref() {
+                    replacement.load_preset(id).map_err(|e| e.to_string())?;
+                }
+                let (catalog, ticket) = audio
+                    .stage_program(staged)
+                    .map_err(|e| format!("Could not stage audio: {e:#}"))?;
+                let preset_id = format!("custom.{}", prepared.document.id);
+                if !replacement
+                    .preset_catalog()
+                    .map_err(|e| e.to_string())?
+                    .presets
+                    .iter()
+                    .any(|p| p.id == preset_id)
+                {
+                    return Err("Saved program missing from editor catalog".into());
+                }
+                let (banks, sound_summaries, sounds) = desktop_catalog_views(&catalog);
+                let saved_sound = sound_summaries
+                    .iter()
+                    .find(|sound| sound.id == preset_id)
+                    .cloned()
+                    .ok_or_else(|| "Installed program has no Desktop catalog entry".to_owned())?;
+                let events = Self::apply_events_to(
+                    candidate,
+                    vec![
+                        SessionEvent::ProgramSaved {
+                            draft_id,
+                            instance_id: draft.instance_id.clone(),
+                            sound: saved_sound,
+                        },
+                        SessionEvent::AuditionEnded {
+                            lease_id,
+                            instance_id: draft.instance_id.clone(),
+                            restored_sound_id: previous_sound_id.clone(),
+                            reason: AuditionEndReason::Released,
+                        },
+                    ],
+                    command,
+                )?;
+                if let Some(instance) = candidate
+                    .instances
+                    .iter_mut()
+                    .find(|instance| instance.instance_id == draft.instance_id)
+                {
+                    instance.banks = banks.clone();
+                    instance.sounds = sound_summaries.clone();
+                }
+                Ok((banks, sound_summaries, sounds, events, ticket))
+            })
+            .map_err(|e| format!("Could not commit program: {e:#}"))?;
+        drop(current);
+        self.plugins[index].instance = replacement;
+        ticket.commit();
+        self.plugins[index].banks = banks;
+        self.plugins[index].sound_summaries = sound_summaries;
         self.plugins[index].sounds = sounds.clone();
-        if let Some(instance) = self
-            .session
-            .write()
-            .expect("session lock poisoned")
-            .instances
-            .iter_mut()
-            .find(|instance| instance.instance_id == draft.instance_id)
-        {
-            instance.banks = banks;
-            instance.sounds = sound_summaries;
-        }
         self.menu.sync_active_plugin(
             &self.plugins[index].instance_id,
             &self.plugins[index].plugin_id,
@@ -7009,7 +7039,6 @@ impl DesktopApp {
             previous_sound_id.as_deref(),
         );
         self.menu.sync_program_edit(None, None);
-        self.persist_session_checkpoint();
         Ok(events)
     }
 
@@ -7640,6 +7669,9 @@ impl DesktopApp {
 
 impl eframe::App for DesktopApp {
     fn update(&mut self, context: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(error) = self.session_checkpoint.take_error() {
+            self.status = format!("Session save failed: {error}");
+        }
         if let Some(touched) = self.live_state_dirty
             && touched.elapsed() >= Duration::from_millis(1500)
         {
@@ -8067,18 +8099,26 @@ fn desktop_audio_specs(
             // From this start on, what is saved is this program's: dropped
             // here if it was another's, written by the next flush.
             let matches = plugin.live_state_matches.replace(true);
+            let initial_state = if matches {
+                read_live_state(live_state_dir, plugin)
+            } else {
+                discard_live_state(live_state_dir, &plugin.plugin_id);
+                None
+            };
+            // A tagged image that failed identity or integrity checks must not
+            // be bypassed by applying that program's old parameter overrides.
+            let tagged = live_state_dir
+                .join(format!("{}.rfresume", plugin.plugin_id))
+                .exists();
+            let restore_live_parameters = matches && (!tagged || initial_state.is_some());
             desktop_audio::VoiceSpec {
                 instance_id: plugin.instance_id.clone(),
+                small_readback: plugin.small_readback.clone(),
                 plugin: plugin.runtime,
                 preset_id: plugin.selected_sound_id.clone(),
                 resources: plugin.resources.clone(),
-                initial_state: if matches {
-                    read_live_state(live_state_dir, &plugin.plugin_id)
-                } else {
-                    discard_live_state(live_state_dir, &plugin.plugin_id);
-                    None
-                },
-                restore_live_parameters: matches,
+                initial_state,
+                restore_live_parameters,
             }
         })
         .collect()
@@ -8089,18 +8129,32 @@ fn live_state_path(dir: &Path, plugin_id: &str) -> PathBuf {
     dir.join(format!("{plugin_id}.rfstate"))
 }
 
-fn read_live_state(dir: &Path, plugin_id: &str) -> Option<Vec<u8>> {
-    fs::read(live_state_path(dir, plugin_id)).ok()
+fn read_live_state(dir: &Path, plugin: &DesktopPlugin) -> Option<Vec<u8>> {
+    InstrumentState::read(
+        dir,
+        &plugin.plugin_id,
+        &plugin.runtime.manifest().version,
+        plugin.selected_sound_id.as_deref(),
+    )
+    .unwrap_or_else(|error| {
+        eprintln!("DESKTOP_LIVE_STATE_IGNORED {error:#}");
+        None
+    })
 }
 
 /// Drops a plugin's saved live state: it belongs to a program no longer
 /// selected, and the next flush writes the one now playing.
 fn discard_live_state(dir: &Path, plugin_id: &str) {
-    match fs::remove_file(live_state_path(dir, plugin_id)) {
-        Ok(()) => eprintln!("DESKTOP_LIVE_STATE_DISCARDED plugin={plugin_id}"),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            eprintln!("DESKTOP_LIVE_STATE_NOT_DISCARDED plugin={plugin_id} error={error}")
+    for path in [
+        live_state_path(dir, plugin_id),
+        dir.join(format!("{plugin_id}.rfresume")),
+    ] {
+        match fs::remove_file(path) {
+            Ok(()) => eprintln!("DESKTOP_LIVE_STATE_DISCARDED plugin={plugin_id}"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                eprintln!("DESKTOP_LIVE_STATE_NOT_DISCARDED plugin={plugin_id} error={error}")
+            }
         }
     }
 }
@@ -8142,39 +8196,57 @@ fn start_desktop_audio(
     )
 }
 
-/// True when an installed, enabled controller package should own the
-/// hardware surface: the built-in KeyLab handling stands down for it.
-/// The KeyLab ships WITH RackForge: its manifest is embedded (the driver
-/// crate carries it) and its driver binary travels beside the desktop exe.
-/// First boot installs it into the controller store like any package --
-/// the same contract Android's bundled install honors -- so a fresh
-/// machine has its controller without anyone running a command.
-/// The KeyLab driver's platform in the package manifest, and its file name.
-#[cfg(windows)]
-const BUNDLED_DRIVER_TARGET: &str = "windows-x86-64";
-#[cfg(windows)]
-const BUNDLED_DRIVER_FILE: &str = "rackforge-arturia-keylab-essential-mk3-driver.exe";
-#[cfg(not(windows))]
-const BUNDLED_DRIVER_TARGET: &str = "linux-x86-64";
-#[cfg(not(windows))]
-const BUNDLED_DRIVER_FILE: &str = "rackforge-arturia-keylab-essential-mk3-driver";
+/// A bundle digest identifies content. Its lexical order says nothing about age.
+/// Keep newer releases and independently installed builds at the same version.
+fn keep_installed_controller(current: &str, bundled: &str) -> bool {
+    use semver::Version;
+    let (Ok(current), Ok(bundled)) = (Version::parse(current), Version::parse(bundled)) else {
+        return true;
+    };
+    match current.cmp_precedence(&bundled) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Less => false,
+        std::cmp::Ordering::Equal => {
+            current.build == bundled.build || !current.build.as_str().starts_with("bundled.")
+        }
+    }
+}
 
+/// Install the bundled package using the same manifest as the controller catalog.
 fn ensure_bundled_controller(rackforge_root: &Path) {
+    if !cfg!(feature = "bundled-controller") {
+        return;
+    }
+    let target = rackforge_controller_package::development_target();
+    let &[template] = rackforge_controller_catalog::PROCESS_MANIFESTS else {
+        return;
+    };
+    let Ok(package) =
+        toml::from_str::<rackforge_controller_package::ControllerPackageManifest>(template)
+    else {
+        return;
+    };
+    let Ok(entrypoint) = package.entrypoint_for(target) else {
+        return;
+    };
+    let Some(file_name) = Path::new(entrypoint).file_name() else {
+        return;
+    };
     let store = rackforge_controller_package::PackageStore::new(rackforge_root.join("controllers"));
     let driver = BUNDLED_CONTROLLER_DRIVER
         .map(|bytes| bytes.to_vec())
         .or_else(|| {
             std::env::current_exe()
                 .ok()
-                .and_then(|exe| fs::read(exe.parent()?.join(BUNDLED_DRIVER_FILE)).ok())
+                .and_then(|exe| fs::read(exe.parent()?.join(file_name)).ok())
         });
     let Some(driver) = driver else {
         eprintln!("DESKTOP_BUNDLED_CONTROLLER_SKIPPED reason=driver-binary-unavailable");
         return;
     };
     let manifest_text = match rackforge_controller_package::stamp_bundled_manifest(
-        keylab_essential_mk3::controller::PACKAGE_MANIFEST,
-        &[(BUNDLED_DRIVER_TARGET, driver.as_slice())],
+        template,
+        &[(target, driver.as_slice())],
     ) {
         Ok(manifest) => manifest,
         Err(error) => {
@@ -8192,7 +8264,11 @@ fn ensure_bundled_controller(rackforge_root: &Path) {
         .list()
         .map(|installed| {
             installed.iter().any(|controller| {
-                controller.record.id == manifest.id && controller.record.version == manifest.version
+                let record = &controller.record;
+                record.id == manifest.id
+                    && (!record.enabled
+                        || record.trust != rackforge_controller_package::PackageTrust::Official
+                        || keep_installed_controller(&record.version, &manifest.version))
             })
         })
         .unwrap_or(false);
@@ -8207,13 +8283,12 @@ fn ensure_bundled_controller(rackforge_root: &Path) {
         if staging.exists() {
             fs::remove_dir_all(&staging)?;
         }
-        let bin = staging.join("bin").join(BUNDLED_DRIVER_TARGET);
-        fs::create_dir_all(&bin)?;
+        let binary = staging.join(entrypoint);
+        fs::create_dir_all(binary.parent().expect("validated package entrypoint"))?;
         fs::write(
             staging.join(rackforge_controller_package::CONTROLLER_MANIFEST_FILE),
             &manifest_text,
         )?;
-        let binary = bin.join(BUNDLED_DRIVER_FILE);
         fs::write(&binary, &driver)?;
         #[cfg(unix)]
         {
@@ -8236,7 +8311,7 @@ fn ensure_bundled_controller(rackforge_root: &Path) {
         ),
         Err(error) => eprintln!("DESKTOP_BUNDLED_CONTROLLER_SKIPPED reason=install error={error}"),
     }
-    let _ = fs::remove_dir_all(rackforge_root.join("controllers").join("staging"));
+    let _ = fs::remove_dir_all(&staging);
 }
 
 fn external_controller_enabled(rackforge_root: &Path) -> bool {
@@ -8244,13 +8319,17 @@ fn external_controller_enabled(rackforge_root: &Path) -> bool {
     if !root.join("packages").exists() {
         return false;
     }
-    // A package with a driver owns its surface; a declarative one only
-    // names controls, and must not make this host let go of the KeyLab.
+    // An unrelated controller must never displace the built-in LITTLE fallback.
+    let Some(adapter) = rackforge_controller_catalog::little_fallback() else {
+        return false;
+    };
+    let fallback = adapter.profile();
     rackforge_controller_package::PackageStore::new(root)
         .list()
         .map(|installed| {
             installed.iter().any(|controller| {
                 controller.record.enabled
+                    && controller.record.id == fallback.driver_id
                     && controller.package.manifest().runtime.kind
                         != rackforge_controller_package::DriverRuntimeKind::DeclarativeV1
             })
@@ -8367,6 +8446,7 @@ fn little_play_plugins(plugins: &[DesktopPlugin], effects: bool) -> Vec<PlayPlug
         })
         .map(|plugin| {
             PlayPlugin::new(&plugin.instance_id, &plugin.plugin_id, &plugin.name)
+                .with_symbol(plugin.play_symbol.clone())
                 .short_name(plugin.runtime.manifest().little_short_name())
                 .config_available(plugin.config_available)
         })
@@ -8447,6 +8527,7 @@ fn apply_desktop_play_chain_state(
         effects.push((
             desktop_audio::VoiceSpec {
                 instance_id: instance_id.as_str().to_owned(),
+                small_readback: Default::default(),
                 plugin: plugin.runtime,
                 preset_id: effect.program_id.clone(),
                 resources: plugin.resources.clone(),
@@ -8492,7 +8573,7 @@ fn offer_factory_controller_maps(
     store.seed_factory_maps(&factory_maps(&controllers, &layouts))
 }
 
-fn load_desktop_plugins(options: &Options) -> Result<(Vec<DesktopPlugin>, Vec<String>)> {
+fn discover_packages(options: &Options) -> Result<(Vec<PluginPackage>, Vec<String>)> {
     fs::create_dir_all(&options.plugins_root).with_context(|| {
         format!(
             "creating plugin directory {}",
@@ -8515,37 +8596,13 @@ fn load_desktop_plugins(options: &Options) -> Result<(Vec<DesktopPlugin>, Vec<St
     }
     package_roots.sort();
 
-    let mut selected = BTreeMap::<String, (Version, PluginPackage)>::new();
-    let mut warnings = Vec::new();
-    for root in package_roots {
-        let package = match PluginPackage::open(&root) {
-            Ok(package) => package,
-            Err(error) => {
-                warnings.push(format!("{}: {error:#}", root.display()));
-                continue;
-            }
-        };
-        let version = match Version::parse(&package.manifest().version) {
-            Ok(version) => version,
-            Err(error) => {
-                warnings.push(format!(
-                    "{}: invalid plugin version {:?}: {error}",
-                    root.display(),
-                    package.manifest().version
-                ));
-                continue;
-            }
-        };
-        let replace = selected
-            .get(&package.manifest().id)
-            .is_none_or(|(current, _)| version >= *current);
-        if replace {
-            selected.insert(package.manifest().id.clone(), (version, package));
-        }
-    }
+    Ok(PluginPackage::open_latest(package_roots))
+}
 
+fn load_desktop_plugins(options: &Options) -> Result<(Vec<DesktopPlugin>, Vec<String>)> {
+    let (packages, mut warnings) = discover_packages(options)?;
     let mut plugins = Vec::new();
-    for (_, package) in selected.into_values() {
+    for package in packages {
         match load_desktop_plugin(&package, &options.data_root) {
             Ok(plugin) => plugins.push(plugin),
             Err(error) => warnings.push(format!("{}: {error:#}", package.root().display())),
@@ -8613,6 +8670,10 @@ fn versioned_package_roots_with_activation(
 }
 
 fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<DesktopPlugin> {
+    instantiate_plugin(package, load_runtime(package, data_root)?)
+}
+
+fn load_runtime(package: &PluginPackage, data_root: &Path) -> Result<&'static LoadedPlugin> {
     if !matches!(
         package.manifest().kind,
         PluginKind::Instrument | PluginKind::Effect
@@ -8622,17 +8683,23 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
             package.manifest().kind
         );
     }
-    let instance_id = format!("desktop.{}", package.manifest().id);
-    InstanceId::new(instance_id.clone()).map_err(anyhow::Error::msg)?;
-    let version = Version::parse(&package.manifest().version)
-        .with_context(|| format!("invalid plugin version {:?}", package.manifest().version))?;
-
     // SAFETY: Desktop only scans the user's installed RackForge plugin root.
     // Native packages are trusted by the same boundary as the appliance host.
     let loaded = unsafe { LoadedPlugin::load(package, None, &BTreeMap::new(), Some(data_root)) }?;
     // Native plugin libraries are process-lifetime objects. Leaking this box is
     // intentional: unloading while an instance may hold ABI pointers is unsafe.
-    let loaded: &'static LoadedPlugin = Box::leak(Box::new(loaded));
+    Ok(Box::leak(Box::new(loaded)))
+}
+
+fn instantiate_plugin(
+    package: &PluginPackage,
+    loaded: &'static LoadedPlugin,
+) -> Result<DesktopPlugin> {
+    let instance_id = format!("desktop.{}", package.manifest().id);
+    InstanceId::new(instance_id.clone()).map_err(anyhow::Error::msg)?;
+    let version = Version::parse(&package.manifest().version)
+        .with_context(|| format!("invalid plugin version {:?}", package.manifest().version))?;
+
     let mut instance = loaded.create_instance()?;
     let catalog = instance.preset_catalog()?;
     let (banks, sound_summaries, sounds) = desktop_catalog_views(&catalog);
@@ -8643,7 +8710,17 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
             .with_context(|| format!("loading initial preset {id:?}"))?;
     }
 
+    let play_symbol = small_symbols::load(package.root(), &package.manifest().id);
+    let small_interface =
+        small_symbols::load_interface(package.root(), &package.manifest().id, &play_symbol);
     Ok(DesktopPlugin {
+        #[cfg(desktop_host)]
+        small_readback: small_readback::ParameterReadback::new(
+            small_interface.as_ref(),
+            loaded.parameters(),
+        ),
+        play_symbol,
+        small_interface,
         package_root: package.root().to_path_buf(),
         instance_id,
         plugin_id: package.manifest().id.clone(),
@@ -8655,6 +8732,7 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
         sound_summaries,
         sounds,
         selected_sound_id,
+        selected_host_preset: None,
         live_state_matches: Cell::new(false),
         instance,
         resources: BTreeMap::new(),
@@ -8672,8 +8750,7 @@ fn load_desktop_plugin(package: &PluginPackage, data_root: &Path) -> Result<Desk
     })
 }
 
-fn create_desktop(options: Options) -> Result<DesktopApp> {
-    let startup = rackforge_core::startup::StartupTimeline::new("desktop");
+fn install_startup_packages(options: &Options) -> Result<()> {
     if !options.install_archives.is_empty() {
         let store_root = options
             .plugin_store_root
@@ -8686,14 +8763,25 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         }
     }
 
-    install_bundled_default_plugin(&options)?;
-    install_bundled_official_plugins(&options)?;
+    install_bundled_default_plugin(options)?;
+    install_bundled_official_plugins(options)?;
     // The controllers RackForge describes from their makers' documentation,
     // installed before the MIDI inputs are matched against the store.
     rackforge_controller_catalog::install_bundled_and_report(
         &options.rackforge_root.join("controllers"),
     );
 
+    ensure_bundled_controller(&options.rackforge_root);
+    #[cfg(desktop_host)]
+    small_controls::ports::refresh(&options.rackforge_root.join("controllers"));
+    Ok(())
+}
+
+fn create_desktop(
+    options: Options,
+    prepared: opening::Prepared,
+    startup: rackforge_core::startup::StartupTimeline,
+) -> Result<DesktopApp> {
     let session = Arc::new(RwLock::new(SessionState::new(
         SessionId::new(DEFAULT_LIVE_SESSION_ID).expect("valid live session id"),
     )));
@@ -8717,12 +8805,12 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
         &options,
         web_servers,
         web_control,
+        prepared,
     )?;
     #[cfg(desktop_host)]
     if app.audio.is_some() {
         startup.advance(rackforge_core::startup::StartupPhase::AudioReady)?;
     }
-    ensure_bundled_controller(&options.rackforge_root);
 
     // The controller supervisor: every enabled .rfcontroller package runs
     // only after DesktopAudio has completed its device/plugin generation.
@@ -8765,15 +8853,14 @@ fn create_desktop(options: Options) -> Result<DesktopApp> {
     };
     #[cfg(desktop_host)]
     if app.audio.is_some() {
-        if let Err(error) = controller_ready_receiver.recv_timeout(Duration::from_secs(2)) {
-            eprintln!("DESKTOP_CONTROLLER_STARTUP_DEGRADED error={error}");
-        }
-        startup.advance(rackforge_core::startup::StartupPhase::ControlReady)?;
-        if let Err(error) = app.web_servers.apply(options.web_preferences.clone()) {
-            eprintln!("DESKTOP_BACKGROUND_WEB_FAILED error={error:#}");
-            app.web_preferences.enabled = false;
-        }
-        startup.advance(rackforge_core::startup::StartupPhase::BackgroundReady)?;
+        app.controller_start = Some(opening::ControllerStart::new(
+            controller_ready_receiver,
+            startup,
+        ));
+    }
+    #[cfg(desktop_host)]
+    if app.controller_start.is_none() {
+        app.web_servers.start_controller_displays();
     }
     app.controller_shutdown = Some(controller_shutdown);
     app.controller_supervisor = Some(controller_supervisor);
@@ -8860,7 +8947,9 @@ fn install_bundled_official_plugins(options: &Options) -> Result<()> {
 impl RackForgeApp {
     fn initial_mode(startup: Startup) -> Result<AppMode> {
         let mode = match startup {
-            Startup::Ready(options) => AppMode::Desktop(Box::new(create_desktop(options)?)),
+            Startup::Ready(options) => {
+                AppMode::Opening(Box::new(opening::Opening::start(options)?))
+            }
             Startup::FirstStart {
                 web_preferences,
                 default_root,
@@ -8902,6 +8991,9 @@ impl eframe::App for RackForgeApp {
         if let AppMode::Desktop(app) = &mut self.mode {
             if app.live_state_dirty.is_some() {
                 app.flush_live_state();
+            }
+            if let Err(error) = app.session_checkpoint.flush() {
+                eprintln!("SESSION_EXIT_SAVE_FAILED {error:#}");
             }
             if let Some(shutdown) = &app.controller_shutdown {
                 shutdown.store(true, std::sync::atomic::Ordering::Release);
@@ -8949,6 +9041,7 @@ impl eframe::App for RackForgeApp {
         }
 
         let transition = match &mut self.mode {
+            AppMode::Opening(opening) => opening.poll(context).map(Ok),
             AppMode::Setup {
                 state,
                 web_preferences,
@@ -8965,16 +9058,21 @@ impl eframe::App for RackForgeApp {
                             layout,
                             std::mem::take(install_archives),
                         );
-                        create_desktop(options)
+                        opening::Opening::start(options)
+                            .map(|loading| AppMode::Opening(Box::new(loading)))
                     })
                 })
             }
             AppMode::Desktop(app) => {
                 #[cfg(desktop_host)]
+                app.poll_starting_controller();
+                #[cfg(desktop_host)]
                 app.poll_audio_error();
                 #[cfg(desktop_host)]
                 app.poll_controller();
                 app.poll_web_control();
+                app.poll_recovery();
+                app.web_servers.refresh_gallery_stage(|| app.small_stage());
                 #[cfg(desktop_host)]
                 app.publish_forwarded_midi_route();
                 #[cfg(desktop_host)]
@@ -9006,7 +9104,7 @@ impl eframe::App for RackForgeApp {
                 });
                 None
             }
-            AppMode::Error(message) => {
+            AppMode::Error(message, recovery) => {
                 #[cfg(desktop_host)]
                 {
                     let _ = self.webview.hide();
@@ -9021,6 +9119,9 @@ impl eframe::App for RackForgeApp {
                         ui.add_space(16.0);
                         ui.label(message.as_str());
                         ui.add_space(16.0);
+                        if let Some(recovery) = recovery {
+                            recovery.render(ui);
+                        }
                         if ui.button("Close").clicked() {
                             context.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
@@ -9032,8 +9133,8 @@ impl eframe::App for RackForgeApp {
 
         if let Some(result) = transition {
             self.mode = match result {
-                Ok(app) => AppMode::Desktop(Box::new(app)),
-                Err(error) => AppMode::Error(format!("{error:#}")),
+                Ok(mode) => mode,
+                Err(error) => AppMode::Error(format!("{error:#}"), None),
             };
             context.request_repaint();
         }

@@ -382,7 +382,7 @@ struct ControlContext {
     plugin_maximum_frames: u32,
     plugin_output_channels: u32,
     storage: Option<PluginStorage>,
-    checkpoint: Option<SessionCheckpointStore>,
+    checkpoint: Option<crate::persistence::SessionWriter>,
     dispatch_lock: Mutex<()>,
     lease_deadline: Mutex<Option<LeaseDeadline>>,
     next_draft_id: AtomicU64,
@@ -505,7 +505,10 @@ pub fn start(socket_path: &Path, options: ControlServerOptions) -> Result<Contro
         plugin_maximum_frames: options.plugin_maximum_frames,
         plugin_output_channels: options.plugin_output_channels,
         storage: options.storage,
-        checkpoint: options.checkpoint,
+        checkpoint: options
+            .checkpoint
+            .map(crate::persistence::SessionWriter::start)
+            .transpose()?,
         dispatch_lock: Mutex::new(()),
         lease_deadline: Mutex::new(None),
         next_draft_id: AtomicU64::new(1),
@@ -1768,6 +1771,14 @@ fn edit_performance(
     expected_revision: LibraryRevision,
     edit: PerformanceEdit,
 ) -> ControlResponse {
+    edit_performance_batch(context, expected_revision, [edit])
+}
+
+fn edit_performance_batch(
+    context: &Arc<ControlContext>,
+    expected_revision: LibraryRevision,
+    edits: impl IntoIterator<Item = PerformanceEdit>,
+) -> ControlResponse {
     if let Err(error) = expected_revision.validate() {
         return error_response(
             ControlErrorCode::InvalidRequest,
@@ -1775,13 +1786,8 @@ fn edit_performance(
             current_revision(context),
         );
     }
-    let (session_revision, mut live, program_draft, audition) = match context.store.lock() {
-        Ok(store) => (
-            store.state().revision,
-            store.state().live.clone(),
-            store.state().program_draft.clone(),
-            store.state().audition.clone(),
-        ),
+    let session_revision = match context.store.lock() {
+        Ok(store) => store.state().revision,
         Err(_) => return internal_error("session store lock is poisoned", None),
     };
     let current = match context.performance_repository.lock() {
@@ -1804,10 +1810,13 @@ fn edit_performance(
             Some(session_revision),
         );
     }
-    let edit = match materialize_performance_edit(context, edit, session_revision) {
-        Ok(edit) => edit,
-        Err(failure) => return failure.into_response(),
-    };
+    let mut prepared = Vec::new();
+    for edit in edits {
+        match materialize_performance_edit(context, edit, session_revision) {
+            Ok(edit) => prepared.push(edit),
+            Err(failure) => return failure.into_response(),
+        }
+    }
     let mut repository = match context.performance_repository.lock() {
         Ok(repository) => repository,
         Err(_) => {
@@ -1829,7 +1838,29 @@ fn edit_performance(
             Some(session_revision),
         );
     }
-    let previous_live = live.clone();
+    let mut store = match context.store.lock() {
+        Ok(store) if store.state().revision == session_revision => store,
+        Ok(store) => {
+            return error_response(
+                ControlErrorCode::Conflict,
+                "session changed during edit",
+                Some(store.state().revision),
+            );
+        }
+        Err(_) => return internal_error("session store lock is poisoned", None),
+    };
+    let previous_live = store.state().live.clone();
+    let (candidate, live) =
+        match repository.prepare_live_edits(&expected_revision, prepared, &previous_live) {
+            Ok(values) => values,
+            Err(error) => {
+                return error_response(
+                    ControlErrorCode::Rejected,
+                    error.to_string(),
+                    Some(session_revision),
+                );
+            }
+        };
     let active_rack =
         |library: &rackforge_performance_api::PerformanceLibrary,
          live: &rackforge_performance_api::LivePerformanceState| {
@@ -1837,14 +1868,48 @@ fn edit_performance(
                 .as_ref()
                 .and_then(|id| library.racks.iter().find(|rack| &rack.id == id).cloned())
         };
-    let previous_active_rack = active_rack(repository.library(), &live);
-    if let Err(error) = repository.apply_edit(&expected_revision, edit, &mut live) {
+    let previous_active_rack = active_rack(repository.library(), &previous_live);
+    let active_rack_deleted =
+        previous_live.active_rack_id.is_some() && live.active_rack_id.is_none();
+    let result = if live != previous_live {
+        let program_draft = &store.state().program_draft;
+        let audition = &store.state().audition;
+        let mut events = vec![SessionEvent::LiveStateReconciled { live: live.clone() }];
+        if active_rack_deleted {
+            if let Some(draft) = program_draft.as_ref() {
+                events.push(SessionEvent::ProgramEditCancelled {
+                    draft_id: draft.draft_id,
+                    instance_id: draft.instance_id.clone(),
+                });
+            }
+            if let Some(audition) = audition.as_ref() {
+                events.push(SessionEvent::AuditionEnded {
+                    lease_id: audition.lease_id,
+                    instance_id: audition.instance_id.clone(),
+                    restored_sound_id: None,
+                    reason: AuditionEndReason::Cancelled,
+                });
+            }
+            events.push(SessionEvent::ActiveModeChanged {
+                mode: rackforge_session_api::SurfaceMode::Idle,
+            });
+        }
+        store
+            .record_after_commit(None, events, |state| {
+                repository.commit_candidate(candidate, Some(state), context.checkpoint.as_ref())
+            })
+            .map(|_| ())
+    } else {
+        repository.commit_candidate(candidate, None, context.checkpoint.as_ref())
+    };
+    if let Err(error) = result {
         return error_response(
             ControlErrorCode::Rejected,
-            error.to_string(),
+            format!("commit performance: {error:#}"),
             Some(session_revision),
         );
     }
+    drop(store);
     let revision = repository.revision();
     let library = repository.library().clone();
     drop(repository);
@@ -1879,8 +1944,6 @@ fn edit_performance(
         }
     }
 
-    let active_rack_deleted =
-        previous_live.active_rack_id.is_some() && live.active_rack_id.is_none();
     if active_rack_deleted {
         let (reply_sender, reply_receiver) = sync_channel(1);
         let silence_result = send_audio(
@@ -1913,42 +1976,6 @@ fn edit_performance(
         set_lease_deadline(context, None);
     }
 
-    if live != previous_live {
-        let checkpoint_state = match context.store.lock() {
-            Ok(mut store) => {
-                let mut events = vec![SessionEvent::LiveStateReconciled { live: live.clone() }];
-                if active_rack_deleted {
-                    if let Some(draft) = program_draft.as_ref() {
-                        events.push(SessionEvent::ProgramEditCancelled {
-                            draft_id: draft.draft_id,
-                            instance_id: draft.instance_id.clone(),
-                        });
-                    }
-                    if let Some(audition) = audition.as_ref() {
-                        events.push(SessionEvent::AuditionEnded {
-                            lease_id: audition.lease_id,
-                            instance_id: audition.instance_id.clone(),
-                            restored_sound_id: None,
-                            reason: AuditionEndReason::Cancelled,
-                        });
-                    }
-                    events.push(SessionEvent::ActiveModeChanged {
-                        mode: rackforge_session_api::SurfaceMode::Idle,
-                    });
-                }
-                if let Err(error) = store.record_many(None, events) {
-                    return internal_error(error.to_string(), Some(store.state().revision));
-                }
-                Some(store.snapshot())
-            }
-            Err(_) => return internal_error("session store lock is poisoned", None),
-        };
-        if let (Some(checkpoint), Some(state)) = (&context.checkpoint, checkpoint_state.as_ref())
-            && let Err(error) = checkpoint.save(state)
-        {
-            eprintln!("SESSION_CHECKPOINT_ERROR {error:#}");
-        }
-    }
     let snapshot = PerformanceSnapshot {
         schema_version: PERFORMANCE_SNAPSHOT_SCHEMA_VERSION,
         revision,
@@ -2260,32 +2287,15 @@ fn import_live_show(
             );
         }
     }
-    let mut last_snapshot = None;
-    for edit in crate::live_show::live_show_edits(file) {
-        let current = match context.performance_repository.lock() {
-            Ok(repository) => repository.revision(),
-            Err(_) => return internal_error("performance repository lock is poisoned", revision),
-        };
-        match edit_performance(context, current, edit) {
-            ControlResponse::PerformanceEdited { snapshot } => last_snapshot = Some(snapshot),
-            other => return other,
-        }
-    }
-    let snapshot = match last_snapshot {
-        Some(snapshot) => snapshot,
-        None => {
-            // An empty show is legal; answer with the library as it stands.
-            match (context.performance_repository.lock(), context.store.lock()) {
-                (Ok(repository), Ok(store)) => Box::new(PerformanceSnapshot {
-                    schema_version: PERFORMANCE_SNAPSHOT_SCHEMA_VERSION,
-                    revision: repository.revision(),
-                    library: repository.library().clone(),
-                    live: store.state().live.clone(),
-                }),
-                _ => return internal_error("library or session lock is poisoned", revision),
-            }
-        }
+    let current = match context.performance_repository.lock() {
+        Ok(repository) => repository.revision(),
+        Err(_) => return internal_error("performance repository lock is poisoned", revision),
     };
+    let snapshot =
+        match edit_performance_batch(context, current, crate::live_show::live_show_edits(file)) {
+            ControlResponse::PerformanceEdited { snapshot } => snapshot,
+            other => return other,
+        };
     ControlResponse::LiveShowImported {
         preview: Box::new(preview),
         snapshot,

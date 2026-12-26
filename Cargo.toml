@@ -35,6 +35,7 @@ members = [
     "apps/rackforge-browser",
     "crates/rackforge-store",
     "hardware/keylab-bridge",
+    "hardware/keylab-bridge/small-midi",
     "plugins/demo-synth",
     "plugins/gain",
     "plugins/gain-portable",

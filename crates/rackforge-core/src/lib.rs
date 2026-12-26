@@ -8,6 +8,7 @@ pub mod capture_route;
 pub mod control;
 pub mod controller_layouts;
 pub mod controller_map_store;
+pub mod controller_surface;
 pub mod default_instrument;
 /// The handshake between the interface and the native shell holding it.
 /// Outside every platform gate: Android and the VST3 editor both stamp it,
@@ -39,6 +40,8 @@ pub mod parameter_link;
 /// The parameter a control last moved, for LITTLE's header on every host.
 pub mod parameter_touch;
 pub mod performance;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod persistence;
 pub mod play_output;
 pub mod rack_graph;
 /// A LIVE Rack's Slots and their mix, for every host with a render pool:
@@ -65,6 +68,12 @@ pub use rackforge_startup as startup;
 pub mod sequencer;
 pub mod state_store;
 pub mod storage;
+#[cfg(target_arch = "wasm32")]
+mod volatile_edit;
+#[cfg(not(target_arch = "wasm32"))]
+use persistence::edit::Edit as DocumentEdit;
+#[cfg(target_arch = "wasm32")]
+use volatile_edit::Edit as DocumentEdit;
 /// Deliberately outside every platform gate: the clock is host infrastructure
 /// like the render pool, and the browser, Android and desktop hosts advance
 /// the same arithmetic the Linux LIVE host does.

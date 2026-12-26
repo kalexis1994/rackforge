@@ -1324,6 +1324,11 @@ pub enum PerformanceEdit {
 
 impl PerformanceEdit {
     pub fn apply_to(&self, library: &mut PerformanceLibrary) -> Result<(), PerformanceError> {
+        *library = library.edited(std::iter::once(self))?;
+        Ok(())
+    }
+
+    fn stage(&self, library: &mut PerformanceLibrary) -> Result<(), PerformanceError> {
         match self {
             Self::PutRack { rack } => upsert(&mut library.racks, rack.clone(), |item| &item.id),
             Self::DeleteRack { rack_id } => {
@@ -1369,7 +1374,23 @@ impl PerformanceEdit {
                     .ok_or(PerformanceError::MissingSequencerTab(*lane))?;
             }
         }
-        library.validate()
+        Ok(())
+    }
+}
+
+impl PerformanceLibrary {
+    /// Validate references against the complete proposed graph. A show may
+    /// contain songs that depend on patterns appearing later in the same file.
+    pub fn edited<'a>(
+        &self,
+        edits: impl IntoIterator<Item = &'a PerformanceEdit>,
+    ) -> Result<Self, PerformanceError> {
+        let mut candidate = self.clone();
+        for edit in edits {
+            edit.stage(&mut candidate)?;
+        }
+        candidate.validate()?;
+        Ok(candidate)
     }
 }
 
@@ -2164,6 +2185,26 @@ mod tests {
             }],
             sequencer_tabs: Vec::new(),
         }
+    }
+
+    #[test]
+    fn an_import_resolves_forward_references_and_failure_leaves_the_library_untouched() {
+        let mut current = library();
+        let pattern = current.patterns.pop().unwrap();
+        let mut song = current.songs[0].clone();
+        song.parts[0].patterns = vec![SongPartPatternBinding {
+            lane: 2,
+            pattern_id: pattern.id.clone(),
+        }];
+        let put_song = PerformanceEdit::PutSong { song };
+        let put_pattern = PerformanceEdit::PutPattern { pattern };
+        let original = current.clone();
+        assert!(put_song.apply_to(&mut current).is_err());
+        assert_eq!(current, original);
+        let result = current.edited([&put_song, &put_pattern]).unwrap();
+        assert_eq!(result.songs[0].parts[0].patterns.len(), 1);
+        assert_eq!(result.patterns.len(), 1);
+        assert_eq!(current, original);
     }
 
     #[test]

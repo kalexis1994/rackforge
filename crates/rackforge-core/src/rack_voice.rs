@@ -12,6 +12,11 @@
 //! hardware capture and telemetry between them. A host without that loop
 //! uses [`RackEngine`], which is the same pieces in the same order.
 
+pub mod continuity;
+pub mod handoff;
+mod main_send;
+pub use main_send::MainSendControl;
+
 use crate::capture_route::CaptureRoute;
 use crate::midi2::Midi2Event;
 use crate::parallel_render::{
@@ -902,6 +907,7 @@ fn sort_events_by_frame(events: &mut [Midi2Event]) {
 /// interleaved stereo buffer; everything between is the appliance's own
 /// Rack code, so a Rack sounds the same on every host that runs it.
 pub struct RackEngine<'plugin> {
+    main_sends: Vec<Option<main_send::MainSend>>,
     voices: Vec<RackSlotVoice<'plugin>>,
     channels: usize,
     max_frames: usize,
@@ -934,6 +940,7 @@ impl<'plugin> RackEngine<'plugin> {
         }
         let voices = create_rack_voices(plugins, specs, sample_rate_hz, max_frames, channels)?;
         Ok(Self {
+            main_sends: Vec::new(),
             voices,
             channels: channels as usize,
             max_frames: max_frames as usize,
@@ -1017,6 +1024,19 @@ impl<'plugin> RackEngine<'plugin> {
         layers: &mut crate::parameter_link::ControlLayers,
     ) {
         self.deliver(event, None, layers, false);
+    }
+
+    /// Deliver performance data without applying the inactive control map.
+    fn route_performance(&mut self, event: IngressMidiEvent) {
+        for voice in &mut self.voices {
+            if let Some(packet) = route_through_stages(event, &voice.midi_stages, None) {
+                if voice.events.len() < MAX_EVENTS_PER_BLOCK {
+                    voice.events.push(packet);
+                } else {
+                    self.dropped_events += 1;
+                }
+            }
+        }
     }
 
     fn deliver(
@@ -1132,7 +1152,13 @@ impl<'plugin> RackEngine<'plugin> {
         output.fill(0.0);
         for (slot, voice) in self.voices.iter_mut().enumerate() {
             report_budget(&mut voice.budget, slot, telemetry);
-            if !voice.process_faulted && voice.sends_to_main {
+            if let Some(Some(send)) = self.main_sends.get_mut(slot) {
+                if voice.process_faulted {
+                    send.silence_meter();
+                } else {
+                    send.mix(output, &voice.output);
+                }
+            } else if !voice.process_faulted && voice.sends_to_main {
                 mix_rack_slot(output, &voice.output, self.channels, voice.level, voice.pan);
             }
             voice.events.clear();
@@ -1145,12 +1171,24 @@ impl<'plugin> RackEngine<'plugin> {
         Ok(())
     }
 
-    /// Every Slot's notes let go and its voices silenced: a panic, or the
-    /// Rack about to be left.
+    /// Reset every slot and its parallel units for an explicit stop or panic.
+    /// A Live transition keeps sounding instances intact until retirement.
     pub fn reset(&mut self) {
         for voice in &mut self.voices {
             voice.events.clear();
             voice.parameter_events.clear();
+            if let Some(units) = &mut voice.parallel {
+                // Continue through all units even if a single reset fails.
+                let _: Result<(), std::convert::Infallible> = units.mirror(|unit| {
+                    if let Err(error) = unit.reset() {
+                        eprintln!(
+                            "LIVE_RACK_UNIT_RESET_FAILED slot={} error={error:#}",
+                            voice.slot_id
+                        );
+                    }
+                    Ok(())
+                });
+            }
             if let Err(error) = voice.instance.reset() {
                 eprintln!(
                     "LIVE_RACK_RESET_FAILED slot={} error={error:#}",

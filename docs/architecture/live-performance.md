@@ -113,6 +113,34 @@ released. The Raspberry Pi 4 profile currently admits up to eight simultaneous
 enabled Slots; the persisted contract remains independent of that platform
 capacity.
 
+## Desktop activation and cancellation
+
+[Desktop](../../apps/rackforge-desktop/src/live_activation.rs) builds the candidate rack, parameter links, mixer and Part launch plan before delivery. It checks that the proposed session events apply before submitting a rack change. Desktop holds the session write guard while waiting for confirmation. A stalled device can delay session readers during the control timeout.
+
+Each audio stream has one [exchange slot](../../crates/rackforge-core/src/rack_voice/handoff.rs). A command carries its generation and a wake-up channel. At the block boundary the renderer tries the slot once, checks the generation and swaps the rack. The renderer leaves the displaced engine and pattern references in the slot. The control thread reclaims them after the exchange. A queue rejection or a cancellation before the swap leaves the previous rack active. A delayed command cannot claim the next generation.
+
+After the three-second wait, Desktop checks the applied generation under the same guard used for the exchange. If the callback already swapped the rack, a missing wake-up produces `LIVE_RACK_RECONCILED` and a successful activation. Otherwise taking the candidate cancels the change. The wait deadline bounds the notification wait. A callback already inside the short exchange must finish before Desktop can read the decision. Only a confirmed change publishes the new slot identities, mixer, session and asynchronous checkpoint request. Session durability still requires the writer to flush.
+
+The [Part plan](../../crates/rackforge-core/src/sequencer/part_activation.rs) compiles valid bindings off the audio thread. One block arms all resolved lanes for the same next bar. Missing, duplicate or rejected bindings appear in Desktop status and the `LIVE_PART_PARTIAL` log. Unbound lanes retain their manual launches. Rack previews and reloads do not trigger Part patterns.
+
+Run `cargo test --locked -p rackforge-core handoff`, `cargo test --locked -p rackforge-core --test rack_engine cancelled_activation` and `cargo test --locked -p rackforge-core a_part_activation`. The tests exercise a lost acknowledgement, rejection, stale delivery during a retry, disposal on the control thread, note release and mixed output from distinct Wasm instruments. The [Desktop edit coordinator](../../apps/rackforge-desktop/src/live_activation/edits.rs) resolves the sounding location on both sides of an edit. It compares child rack routes even if the active Song Part keeps the same root. Inactive edits bypass audio. A replacement prepares its plugins, parameter links and mixer before any file changes. Removing the active target uses the same exchange to release the rack.
+
+The [transaction](../../crates/rackforge-core/src/performance/transaction.rs) writes documents and a checkpoint under the pending undo journal, then requests the block boundary exchange. Rejection restores the original files and leaves the old session and library revision visible. After confirmation, retiring the journal commits the edit. If retirement itself fails, Desktop attempts to rebuild the previous rack. A failure of that compensating exchange requires a restart. Rebuilding a graph cannot rewind samples already played or reproduce exact internal effect state. The session write lock covers preparation, storage and confirmation, so readers can wait during slow edits.
+
+Run `cargo test --locked -p rackforge-core staged_` to exercise preparation failure, checkpoint failure, rejection after the writes and recovery on reopen. The controller release test counts overlapping attacks per channel and key. The multi-source stress test runs 48 disconnect cycles across three racks and checks the mixed output after each release.
+
+### Held notes, sustain and effect tails
+
+During a confirmed Desktop Live rack change, [RackStage](../../crates/rackforge-core/src/rack_voice/continuity.rs) keeps the outgoing instruments and their internal effect state running. Only the new rack receives new attacks, hardware audio and control mappings. The outgoing mix joins the active mix before master processing. Leaving Live or issuing panic stops this overlap immediately.
+
+The stage tracks up to 128 concurrent MIDI source and channel pairs per rack before input transforms. A note release, including a zero-velocity note-on, goes to the oldest matching rack first. The incoming rack receives the current CC64 value at frame zero without replaying held notes. A release under sustain stays latched at values of 64 or above. Matching older racks continue to receive pedal changes, all sound off, reset controllers and all notes off through their original slot routing.
+
+The stage reserves space for two outgoing racks. Rapid changes keep racks with held or sustained notes first, then the newest racks. An extra rack can be cut off at the change. The control thread receives excess instances with the old stage. Finished instances go to the reclaimer, with a retry next block if its queue fills.
+
+Held notes have no time limit within that capacity. After release, a rack retires after two consecutive seconds below a stereo peak of 0.00001 or eight seconds of tail playback. The last 40 ms before the hard limit fade to zero. This bounds continuous output but can truncate very long reverbs or delays with gaps of two seconds or more.
+
+Run `cargo test --locked -p rackforge-core --test rack_engine continuity` for deterministic transitions. Run `cargo test --locked --release -p rackforge-core --test rack_engine measure_overlapping_racks -- --ignored --nocapture` for 10,000 blocks per overlap level at 48 kHz and 64 frames. Each rack contains a single synthetic Wasm instrument. The [Windows rehearsal](v1-readiness.md) exercised one instrument and effect chain. Qualify heavier loads separately.
+
 ## Bootstrap and evolution
 
 An installation without performance documents imports the plugin's current
@@ -133,14 +161,15 @@ LITTLE surface they support:
 Editing happens in a surface-local draft. `SAVE` sends one complete typed
 document together with the library revision that was used to create the draft.
 Core clones and validates the complete candidate graph before changing disk.
-It rejects stale revisions, dangling references, invalid collection sizes and
-deletion of objects used by the active LIVE location.
+It rejects stale revisions, dangling references and invalid collection sizes.
+When deletion removes the current target, the host reconciles Live navigation
+against the resulting library before publishing the edit.
 
 The revision is the SHA-256 digest of the canonical serialized library, so it
-survives restart without a separately synchronized counter. Publication uses a
-temporary file, file `fsync`, atomic rename and directory `fsync`; the in-memory
-library changes only after persistence succeeds. A failed or conflicting save
-leaves the surface draft available.
+survives restart without a separately synchronized counter. Native publication
+uses an [edit journal](session-recovery.md#individual-edits) across affected
+files, including dependent sequencer tabs and any reconciled Live checkpoint
+on Desktop and Linux. A failed or conflicting save leaves the surface draft available.
 
 LITTLE and WEB are views over this one authoritative transaction contract;
 neither owns an alternate format or may silently overwrite the other.

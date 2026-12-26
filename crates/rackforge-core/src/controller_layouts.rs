@@ -125,16 +125,7 @@ impl SlottedController {
     }
 }
 
-/// RackForge's own controller packages beyond the catalog: known here so
-/// they are offered their map even before a host installs them.
-const RACKFORGE_CONTROLLERS: &[&str] = &[include_str!(
-    "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
-)];
-
-/// Every controller that names slots: the packages installed at
-/// `controllers_root`, and RackForge's own -- the catalog and the KeyLab --
-/// where the store does not hold them yet, so a keyboard is offered its map
-/// even before its package is installed.
+/// Offer slot maps even before the bundled packages have been installed.
 pub fn slotted_controllers(controllers_root: Option<&Path>) -> Vec<SlottedController> {
     known_controller_packages(controllers_root)
         .iter()
@@ -142,11 +133,8 @@ pub fn slotted_controllers(controllers_root: Option<&Path>) -> Vec<SlottedContro
         .collect()
 }
 
-/// Every controller package a host knows: those installed at
-/// `controllers_root`, and RackForge's own -- the catalog and the KeyLab.
-/// For RackForge's own, the copy this build carries wins: the installed one
-/// was made from it, and may be an older build's until the host installs
-/// again.
+/// Include the current declarative catalog and installed controller packages.
+/// An installed executable driver owns its slot layout across host upgrades.
 pub fn known_controller_packages(
     controllers_root: Option<&Path>,
 ) -> Vec<ControllerPackageManifest> {
@@ -165,13 +153,21 @@ pub fn known_controller_packages(
     let own = rackforge_controller_catalog::BUNDLED
         .iter()
         .map(|bundled| bundled.manifest)
-        .chain(RACKFORGE_CONTROLLERS.iter().copied());
+        .chain(
+            rackforge_controller_catalog::PROCESS_MANIFESTS
+                .iter()
+                .copied(),
+        );
     for text in own {
         let manifest = stamp_bundled_manifest(text, &[])
             .ok()
             .and_then(|text| toml::from_str::<ControllerPackageManifest>(&text).ok());
         if let Some(manifest) = manifest {
-            packages.insert(manifest.id.clone(), manifest);
+            if manifest.is_declarative() {
+                packages.insert(manifest.id.clone(), manifest);
+            } else {
+                packages.entry(manifest.id.clone()).or_insert(manifest);
+            }
         }
     }
     packages.into_values().collect()
@@ -209,12 +205,10 @@ mod tests {
     use super::*;
     use rackforge_midi_api::control_layout::ControlSlot;
 
-    const KEYLAB_PACKAGE: &str = include_str!(
-        "../../../hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml"
-    );
-
+    #[cfg(feature = "bundled-controller")]
     fn keylab() -> SlottedController {
-        let manifest: ControllerPackageManifest = toml::from_str(KEYLAB_PACKAGE).unwrap();
+        let manifest: ControllerPackageManifest =
+            toml::from_str(rackforge_controller_catalog::PROCESS_MANIFESTS[0]).unwrap();
         manifest.validate().unwrap();
         SlottedController::from_manifest(&manifest).unwrap()
     }
@@ -250,8 +244,10 @@ mod tests {
         let controllers = slotted_controllers(None);
         assert_eq!(
             controllers.len(),
-            rackforge_controller_catalog::BUNDLED.len() + RACKFORGE_CONTROLLERS.len()
+            rackforge_controller_catalog::BUNDLED.len()
+                + rackforge_controller_catalog::PROCESS_MANIFESTS.len()
         );
+        #[cfg(feature = "bundled-controller")]
         assert!(
             controllers
                 .iter()
@@ -273,10 +269,10 @@ mod tests {
         }
     }
 
-    /// The KeyLab's layout came from its own map: laid out again on its
-    /// slots, it plays the organ as before.
+    /// The nine drawbars occupy the entire fader row.
     #[test]
-    fn the_keylab_plays_the_organ_on_the_controls_it_always_did() {
+    #[cfg(feature = "bundled-controller")]
+    fn keylab_drawbars_follow_the_faders_in_harmonic_order() {
         let map = factory_maps(&[keylab()], &bundled_layouts()).remove(0);
         let organ = map.plugin("org.rackforge.organ").unwrap();
         let on = |input: &str| {
@@ -286,14 +282,19 @@ mod tests {
                 .find(|mapping| mapping.input.id == input)
                 .map(|mapping| mapping.parameter_id.as_str())
         };
-        assert_eq!(on("fader-1"), Some("drawbar-16"));
-        assert_eq!(on("encoder-8"), Some("drawbar-1"));
+        for (index, length) in ["16", "5-1-3", "8", "4", "2-2-3", "2", "1-3-5", "1-1-3", "1"]
+            .iter()
+            .enumerate()
+        {
+            let id = format!("drawbar-{length}");
+            assert_eq!(on(&format!("fader-{}", index + 1)), Some(id.as_str()));
+        }
+        assert_eq!(on("encoder-8"), None);
         assert_eq!(on("pad-b8"), Some("rotary-mode"));
         assert_eq!(on("rewind"), Some("registration"));
         assert_eq!(on("undo"), Some("scanner-mode"));
-        // Knob 9 and fader 9 keep the master pan and level.
+        // The ninth knob is the global master level.
         assert_eq!(on("encoder-9"), None);
-        assert_eq!(on("fader-9"), None);
     }
 
     #[test]

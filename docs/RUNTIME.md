@@ -42,7 +42,12 @@ The Flatpak script builds the shared Web interface and compiles Desktop with
 the GNOME 49 SDK. It needs Flatpak with `org.flatpak.Builder`, Cargo, pnpm,
 Python and Git. [Flatpak manifest](../platforms/linux-flatpak/io.github.kalexis1994.RackForge.yml)
 
-GitHub Actions checks the shared contracts and builds the supported artifacts.
+Pull requests run shared tests, browser checks, Windows Clippy, Linux binary
+checks, Android native checks and JVM tests, and ARM64 tests on Linux.
+Pushes to `main` and manual runs also build the full packages, run the
+Windows application tests, verify bundle contents and exercise Linux updates
+and recovery. To download a build before merging, run **Build main artifacts**
+manually on the branch.
 [Build workflow](../.github/workflows/build-main.yml) · [Release contents](RELEASE_EDITIONS.md)
 
 ## Checking documentation

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_PLAY_CHAIN_EFFECTS,
   chainOf,
+  chainToAdopt,
   effectPlugins,
   emptyChain,
   isAddableSuggestion,
-  openingPianoChain,
   sameChain,
   suggestedEffects,
   withEffect,
@@ -51,12 +51,21 @@ it("opens Concert Grand with warm hall only on an undecided chain", () => {
     suggested_chain: [{ plugin: room.plugin_id, preset: "sala_calida" }] };
   const available = [instance(room.plugin_id)];
   const start = (chains: ReturnType<typeof emptyChain>[]) =>
-    openingPianoChain(piano, "piano", chains, [room], available);
+    chainToAdopt("piano", chains, piano.suggested_chain, [room], available);
   const expected = withEffect(emptyChain("piano"), room.plugin_id, "sala_calida");
   expect(start([])).toEqual(expected);
   expect(start([expected])).toBeNull();
   expect(start([emptyChain("piano")])).toBeNull();
-  expect(openingPianoChain(piano, "piano", [], [], [])).toBeNull();
+  expect(chainToAdopt("piano", [], piano.suggested_chain, [], [])).toBeNull();
+});
+
+it("allows on-demand effects but excludes the source, duplicates and disabled effects", () => {
+  const plugins = ["source", "room", "muted"].map((id) => ({
+    ...descriptor(id, "effect", id !== "muted"), chainable: true,
+  }));
+  const suggested = ["source", "room", "muted", "room"].map((plugin) => ({ plugin }));
+  expect(chainToAdopt("new", [emptyChain("other")], suggested, plugins, [], "source"))
+    .toEqual(withEffect(emptyChain("new"), "room"));
 });
 
 describe("the PLAY chain", () => {
@@ -157,6 +166,44 @@ describe("the PLAY chain", () => {
     expect(effectPlugins(plugins, []).map((plugin) => plugin.plugin_id)).toEqual([
       "org.rackforge.comp",
     ]);
+  });
+
+  it("adopts what the instrument asks for when it has never had a chain", () => {
+    const plugins = [
+      descriptor("org.rackforge.comp", "effect"),
+      descriptor("org.rackforge.limiter", "effect"),
+      descriptor("org.rackforge.absent", "effect"),
+    ];
+    const instances = [instance("org.rackforge.comp"), instance("org.rackforge.limiter")];
+    const suggested = [
+      { plugin: "org.rackforge.comp", preset: "piano_glue" },
+      { plugin: "org.rackforge.absent" },
+      { plugin: "org.rackforge.limiter", preset: "transparent" },
+    ];
+    const adopted = chainToAdopt("play.piano", [], suggested, plugins, instances);
+    expect(adopted).toEqual({
+      instrument_id: "play.piano",
+      effects: [
+        { id: "fx-1", plugin_id: "org.rackforge.comp", enabled: true, program_id: "piano_glue" },
+        {
+          id: "fx-2",
+          plugin_id: "org.rackforge.limiter",
+          enabled: true,
+          program_id: "transparent",
+        },
+      ],
+    });
+  });
+
+  it("leaves the player's own answer alone, including an empty chain", () => {
+    const plugins = [descriptor("org.rackforge.comp", "effect")];
+    const instances = [instance("org.rackforge.comp")];
+    const suggested = [{ plugin: "org.rackforge.comp" }];
+    const decided = [emptyChain("play.piano")];
+    expect(chainToAdopt("play.piano", decided, suggested, plugins, instances)).toBeNull();
+    expect(chainToAdopt("play.piano", [], undefined, plugins, instances)).toBeNull();
+    // An instrument whose suggestions this host cannot build adopts nothing.
+    expect(chainToAdopt("play.piano", [], suggested, plugins, [])).toBeNull();
   });
 
   it("resolves the instrument's suggestions against the catalog and the chain", () => {

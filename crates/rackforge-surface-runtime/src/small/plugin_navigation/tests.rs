@@ -684,6 +684,47 @@ fn preview_instrument_sections() {
             )
             .unwrap();
         }
+        use crate::small::instrument_panel::Diagram;
+        if matches!(
+            ui.sections[i].diagram,
+            Diagram::ReedPiano | Diagram::Tremolo | Diagram::Crossfade
+        ) {
+            for control in &ui.sections[i].controls {
+                let schema = menu.plugin_parameter_schema.as_ref().unwrap();
+                let parameter = schema
+                    .parameters
+                    .iter()
+                    .find(|p| p.id == control.parameter)
+                    .unwrap();
+                let index = parameter.index;
+                let original = menu.plugin_parameter_value(parameter);
+                let mut drawings = std::collections::BTreeSet::new();
+                for setting in [0., 0.5, 1.] {
+                    menu.sync_instance_parameter("one", index, setting);
+                    let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
+                    let frame = screen.artwork().encode(PixelFormat::MonoPages);
+                    // Compare only the illustration, excluding text, dial readouts and footer.
+                    let width = if ui.sections[i].diagram == Diagram::ReedPiano {
+                        56
+                    } else {
+                        80
+                    };
+                    let drawing: Vec<_> = frame
+                        .chunks_exact(128)
+                        .skip(2)
+                        .take(4)
+                        .flat_map(|page| &page[..width])
+                        .copied()
+                        .collect();
+                    assert!(
+                        drawings.insert(drawing),
+                        "static drawing for {}",
+                        control.parameter
+                    );
+                }
+                menu.sync_instance_parameter("one", index, original);
+            }
+        }
         for row in &ui.sections[i].illustration_rows {
             let schema = menu.plugin_parameter_schema.as_ref().unwrap();
             let wave = schema
@@ -758,6 +799,9 @@ fn preview_instrument_sections() {
             || matches!(
                 ui.sections[i].diagram,
                 crate::small::instrument_panel::Diagram::Illustrated
+                    | crate::small::instrument_panel::Diagram::ReedPiano
+                    | crate::small::instrument_panel::Diagram::Tremolo
+                    | crate::small::instrument_panel::Diagram::Crossfade
                     | crate::small::instrument_panel::Diagram::OscillatorMixer
                     | crate::small::instrument_panel::Diagram::Fm
                     | crate::small::instrument_panel::Diagram::Bellows

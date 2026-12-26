@@ -341,6 +341,11 @@ impl PluginPage {
             .replace('\u{d7}', "x");
     }
 
+    pub(super) fn endpoint_symbols(&self, id: &str) -> Option<[&PlaySymbol; 2]> {
+        let frames = &self.controls.get(id)?.frames;
+        (frames.len() >= 2).then(|| [&frames[0], &frames[frames.len() - 1]])
+    }
+
     pub(super) fn control_frame(&self, id: &str, widget: Widget) -> Option<&PlaySymbol> {
         let frames = &self.controls.get(id)?.frames;
         let index = match widget {

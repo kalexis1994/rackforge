@@ -30,6 +30,9 @@ pub(super) struct Binding {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Diagram {
+    ReedPiano,
+    Tremolo,
+    Crossfade,
     Fm,
     Illustrated,
     Bellows,
@@ -104,6 +107,8 @@ pub(super) fn validate(sections: &[Section]) -> Result<(), String> {
             return Err("Unexpected mixer rows".into());
         }
         let range = match section.diagram {
+            Diagram::ReedPiano => 3..=3,
+            Diagram::Tremolo | Diagram::Crossfade => 1..=1,
             Diagram::OscillatorMixer => 6..=6,
             Diagram::WaveSelector | Diagram::Ads => 3..=4,
             Diagram::Fm => 6..=6,

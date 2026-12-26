@@ -13,7 +13,9 @@ impl Canvas {
         } else {
             1
         };
-        let split = if spacious {
+        let split = if panel.diagram == Diagram::ReedPiano {
+            (width * 46 / 100).min(width.saturating_sub(57))
+        } else if spacious {
             width * 36 / 100
         } else {
             width / 3
@@ -26,7 +28,9 @@ impl Canvas {
         };
         self.ink = Role::Face;
         self.fill(drawing.x, drawing.y, drawing.width, drawing.height);
-        if panel.diagram == Diagram::Bellows {
+        if panel.diagram == Diagram::ReedPiano {
+            self.reed_piano(drawing, panel, home.selected);
+        } else if panel.diagram == Diagram::Bellows {
             self.accordion_bellows(drawing, panel);
         } else {
             let inset = if spacious { pad } else { 1 };
@@ -51,7 +55,12 @@ impl Canvas {
                 width: width - split - 2 * pad,
                 height: top + (index + 1) * height / 3 - y - pad,
             };
-            self.ink = if active { Role::Value } else { Role::Strip };
+            let accent = if panel.diagram == Diagram::ReedPiano {
+                super::reed_piano::DIAL_COLORS[index]
+            } else {
+                Role::Value
+            };
+            self.ink = if active { accent } else { Role::Strip };
             self.fill(line.x, line.y, line.width, line.height);
             let text = if active { Role::OnFocus } else { Role::Label };
             let legend = if active {
@@ -61,7 +70,11 @@ impl Canvas {
             };
             if spacious {
                 let inset = (line.height / 6).max(2);
-                let label_width = line.width * 2 / 5;
+                let label_width = if panel.diagram == Diagram::ReedPiano {
+                    line.width * 3 / 5
+                } else {
+                    line.width * 2 / 5
+                };
                 let cap = (line.height * 3 / 5).min(20);
                 let caption = Area {
                     x: line.x + inset,

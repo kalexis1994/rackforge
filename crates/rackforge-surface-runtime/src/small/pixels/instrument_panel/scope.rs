@@ -14,7 +14,11 @@ fn mixed_wave(t: f64, rate: f64, saw: f64, pulse: f64, width: f64, triangle: f64
 fn trace(panel: &Panel, t: f64, channel: usize) -> f64 {
     let level = |i: usize| panel.levels[i].at(1000) as f64 / 1000.;
     match panel.diagram {
-        Diagram::OscillatorMixer
+        // A depth guide over two cycles, independent of the oscillator clock.
+        Diagram::Tremolo => 0.5 + 0.43 * level(0) * (2. * TAU * t).sin(),
+        Diagram::ReedPiano
+        | Diagram::Crossfade
+        | Diagram::OscillatorMixer
         | Diagram::WaveSelector
         | Diagram::Fm
         | Diagram::Illustrated

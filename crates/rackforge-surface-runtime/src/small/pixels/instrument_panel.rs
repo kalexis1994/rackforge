@@ -11,8 +11,10 @@ use crate::small::{
 mod analog;
 mod console;
 mod fm;
+mod focus;
 mod illustrated;
 mod oscillator_mixer;
+mod reed_piano;
 mod scope;
 
 impl Canvas {
@@ -30,6 +32,13 @@ impl Canvas {
         if matches!(panel.diagram, Diagram::Illustrated | Diagram::Bellows) && w >= 100 && h >= 30 {
             self.illustrated_panel(home, panel);
             return;
+        }
+        if w >= 100 && h >= 30 {
+            match panel.diagram {
+                Diagram::ReedPiano => return self.illustrated_panel(home, panel),
+                Diagram::Tremolo | Diagram::Crossfade => return self.focus_panel(home, panel),
+                _ => {}
+            }
         }
         if panel.diagram == Diagram::OscillatorMixer && w >= 100 && h >= 30 {
             self.oscillator_mixer(home, panel);

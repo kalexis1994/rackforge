@@ -175,7 +175,17 @@ impl Menu {
             tiles,
             memory: None,
             knobs: vec![],
-            illustration_rows: self.program_rows(ui, &section.illustration_rows)?,
+            illustration_rows: if section.diagram == Diagram::Crossfade {
+                let id = &section.controls[0].parameter;
+                let descriptor = schema.parameters.iter().find(|p| p.id == *id)?;
+                ui.page(&descriptor.page)?
+                    .endpoint_symbols(id)?
+                    .into_iter()
+                    .map(|symbol| Some(symbol.clone()))
+                    .collect()
+            } else {
+                self.program_rows(ui, &section.illustration_rows)?
+            },
             symbol: if matches!(
                 section.diagram,
                 Diagram::Rotor | Diagram::Illustrated | Diagram::WaveSelector

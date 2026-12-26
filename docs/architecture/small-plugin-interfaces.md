@@ -399,6 +399,15 @@ undo, minimum and maximum positions on monochrome and color screens.
 Run `cargo test --locked -p rackforge-surface-runtime --lib plugin_interface`
 and `cargo test --locked -p rackforge-desktop small_symbols` for host checks.
 
+## Reed piano and single-control views
+
+The `reed_piano` section takes three controls in rail order. Their normalized
+positions drive the miniature knobs. Use `tremolo` for a single depth control.
+The two-cycle curve illustrates depth, without implying a measured signal or
+a particular LFO frequency. A `crossfade` section binds one blend parameter
+and uses the first and last illustration frames from its editor as endpoints.
+The marker follows the parameter continuously between those two symbols.
+
 ## Oscillator banks and analog contours
 
 An `oscillator_mixer` section binds three switch and level pairs in order.

@@ -48,7 +48,19 @@ Automatic snapshots run every 15 minutes while Desktop is open. The other choice
 
 [The restore journal](../../crates/rackforge-core/src/persistence/project/recovery/activation.rs) binds the selection to its file digests. On startup Desktop acquires the project lease and verifies the staged copy before recording the install decision. Each managed root is moved to the safety directory and its replacement is moved into place. Unmanaged siblings stay in place. An interruption resumes the same decision before loading instruments or starting the server. Desktop refuses a mixed inventory. A valid previous project is listed as a pre-restore copy. Damaged originals are retained without a backup manifest for manual inspection.
 
-The transaction boundary is a complete published snapshot or a Desktop restore. Individual live edits remain incremental. A crash before the next successful snapshot can lose changes since that snapshot. External tools must not write while Desktop is restoring. The Desktop lease only coordinates participating processes. If an installation cannot finish, preserve both the data and history directories before troubleshooting. Do not discard the journal.
+External tools must not write while Desktop is restoring. The Desktop lease only coordinates participating processes. If an installation cannot finish, preserve both the data and history directories before troubleshooting. Do not discard the journal.
+
+## Individual edits
+
+The [performance planner](../../crates/rackforge-core/src/performance/transaction.rs) applies a command or a complete show import to a private library, validates the resulting graph and computes the changed files. This includes indirect changes such as clearing a sequencer slot or removing the last tab using a deleted pattern. A song can refer to a pattern supplied later in the same import. Document order does not affect the library revision. Order inside a rack, song or setlist remains significant.
+
+On Desktop and the Linux core, a change to Live navigation participates in the same commit as the library. The host drains older checkpoint requests before publishing that change and rejects late requests with older revisions. Only then can the new library and session become visible to clients. Desktop also groups program files, derived artifacts and the final session checkpoint. Native plugin storage groups program and artifact files even for callers without a Desktop session. Preset metadata and controller maps retain their individual atomic replacement paths. Immutable state blobs are saved before references to them. Failed operations can leave unreferenced blobs.
+
+The [native edit journal](../../crates/rackforge-core/src/persistence/edit.rs) serializes compound edits for one data directory. It saves only the previous contents of affected files and records absent files explicitly. After syncing those originals it renames the staging directory to `.rackforge-edit.pending`. A successful edit retires the journal with one directory rename. On error, or when a process exits with that journal still pending, the host restores the originals and removes files created by the failed edit. Recovery verifies the manifest and original digests before moving anything. Repeating a partially completed rollback is safe. A damaged journal blocks startup. Preserve it with the project for investigation.
+
+This protocol provides recovery for participating writers. External readers can observe intermediate filesystem changes. Keep external tools closed during edits. The audio callback never copies documents. Explicit saves can wait for disk on the control thread. Runtime changes inside a third-party instrument, audio already played and external MIDI output have no undo protocol. A failed device or instrument update may require reloading the last saved sound. Continuous control gestures still use the existing asynchronous writers. The last unsaved movement can be lost on abrupt exit.
+
+The browser uses [in-memory file rollback](../../crates/rackforge-core/src/volatile_edit.rs) for failed document writes in the virtual filesystem. The separate IndexedDB transaction remains the browser durability boundary. An in-memory success alone cannot guarantee browser storage availability.
 
 ## Offline project recovery
 
@@ -71,6 +83,8 @@ The tool inventories source files again after copying, checks the staged content
 Run `cargo test --locked -p rackforge-core session_checkpoint` and the [isolated Windows rehearsal](../../tools/audit/checkpoint_restart.py) with `python -B tools/audit/checkpoint_restart.py`. The latter recreates the old interrupted directory with different pending and committed modes and now expects Live on restart. A second case ends a child process holding the writer lock with a partial file staged. The next writer must acquire the released lock, read the old mode and save successfully. Both use disposable directories.
 
 [Recovery tests](../../crates/rackforge-core/src/session_checkpoint/recovery_tests.rs) cover two restarts, a pending first save, damaged data, foreign and future sessions, schema compatibility, staging failure, writer exclusion, Windows sharing denial, no-op rotation and delayed revisions.
+
+Run `cargo test --locked -p rackforge-core persistence::` to exercise failed checkpoint publication after a multi-file edit, failed instrument installation, partial undo, damaged journals, process exit on both sides of the commit decision, and a fresh load after a pattern deletion. Tests use disposable roots.
 
 ## Remaining qualification
 

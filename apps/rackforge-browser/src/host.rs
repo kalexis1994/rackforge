@@ -422,7 +422,7 @@ impl BrowserHost {
             ControlRequest::EditPerformance {
                 expected_revision,
                 edit,
-            } => self.edit_performance(expected_revision, edit),
+            } => self.edit_performance(expected_revision, [edit]),
             ControlRequest::PluginPresets { plugin_id } => {
                 let presets = self.host_presets(&plugin_id)?;
                 Ok(ControlResponse::PluginPresets { plugin_id, presets })
@@ -699,10 +699,8 @@ impl BrowserHost {
                     .map_err(|error| {
                         Failure::new(ControlErrorCode::Rejected, format!("{error:#}"))
                     })?;
-                for edit in rackforge_core::live_show::live_show_edits(&file) {
-                    let revision = self.performance.revision();
-                    self.edit_performance(revision, edit)?;
-                }
+                let revision = self.performance.revision();
+                self.edit_performance(revision, rackforge_core::live_show::live_show_edits(&file))?;
                 Ok(ControlResponse::LiveShowImported {
                     preview: Box::new(preview),
                     snapshot: Box::new(self.performance_snapshot()),
@@ -749,7 +747,7 @@ impl BrowserHost {
     fn edit_performance(
         &mut self,
         expected_revision: LibraryRevision,
-        edit: PerformanceEdit,
+        edits: impl IntoIterator<Item = PerformanceEdit>,
     ) -> Result<ControlResponse, Failure> {
         let current = self.performance.revision();
         if current != expected_revision {
@@ -765,7 +763,7 @@ impl BrowserHost {
         let previous_live = self.store.state().live.clone();
         let mut live = previous_live.clone();
         self.performance
-            .apply_edit(&expected_revision, edit, &mut live)
+            .apply_edits(&expected_revision, edits, &mut live)
             .map_err(|error| Failure::new(ControlErrorCode::Rejected, format!("{error:#}")))?;
 
         if previous_live.active_rack_id.is_some() && live.active_rack_id.is_none() {

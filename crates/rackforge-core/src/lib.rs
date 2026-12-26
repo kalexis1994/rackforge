@@ -68,6 +68,12 @@ pub use rackforge_startup as startup;
 pub mod sequencer;
 pub mod state_store;
 pub mod storage;
+#[cfg(target_arch = "wasm32")]
+mod volatile_edit;
+#[cfg(not(target_arch = "wasm32"))]
+use persistence::edit::Edit as DocumentEdit;
+#[cfg(target_arch = "wasm32")]
+use volatile_edit::Edit as DocumentEdit;
 /// Deliberately outside every platform gate: the clock is host infrastructure
 /// like the render pool, and the browser, Android and desktop hosts advance
 /// the same arithmetic the Linux LIVE host does.

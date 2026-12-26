@@ -305,3 +305,170 @@ fn queued_instrument_is_included_but_a_later_edit_rejects_the_snapshot() -> Resu
     );
     Ok(())
 }
+
+#[test]
+fn failed_final_checkpoint_rolls_back_an_entire_show_then_retry_commits() -> Result<()> {
+    use rackforge_performance_api::PerformanceEdit::*;
+    let f = Fixture::new();
+    f.project()?;
+    let root = f.data();
+    let mut repository = PerformanceRepository::inspect(&root)?;
+    let mut session = f.session();
+    session.live = repository.initial_live_state();
+    let store = SessionCheckpointStore::live(&root);
+    store.save(&session)?;
+    let writer = SessionWriter::start(store.clone())?;
+    let revision = repository.revision();
+    let before = session.live.clone();
+    let library = repository.library().clone();
+    let edits = vec![
+        DeleteSetlist {
+            setlist_id: library.setlists[0].id.clone(),
+        },
+        DeleteSong {
+            song_id: library.songs[0].id.clone(),
+        },
+        DeleteRack {
+            rack_id: library.racks[0].id.clone(),
+        },
+    ];
+    // Fail only after all three documents have been removed.
+    let blocked = root.join("sessions/live.main.json.tmp");
+    fs::create_dir(&blocked)?;
+    assert!(
+        repository
+            .commit_live_edits(&revision, edits.clone(), &mut session, &writer)
+            .is_err()
+    );
+    assert_eq!(repository.revision(), revision);
+    assert_eq!(session.live, before);
+    assert_eq!(PerformanceRepository::inspect(&root)?.library(), &library);
+    assert_eq!(store.live_state(&session.session_id)?, Some(before));
+    fs::remove_dir(blocked)?;
+    repository.commit_live_edits(&revision, edits, &mut session, &writer)?;
+    assert!(session.live.active_rack_id.is_none());
+    assert!(
+        writer.save(&f.session()).is_err(),
+        "a delayed pre-edit checkpoint must be rejected"
+    );
+    assert_eq!(
+        store.live_state(&session.session_id)?,
+        Some(session.live.clone())
+    );
+    assert!(
+        PerformanceRepository::inspect(&root)?
+            .library()
+            .racks
+            .is_empty()
+    );
+    assert!(
+        repository
+            .commit_live_edits(&revision, [], &mut session, &writer)
+            .is_err()
+    );
+    Ok(())
+}
+
+#[test]
+fn deleting_a_pattern_persists_both_removed_and_surviving_tabs() -> Result<()> {
+    use rackforge_performance_api::{
+        PatternDefinition, PerformanceEdit::*, SequencerTabDefinition,
+    };
+    let f = Fixture::new();
+    let root = f.data();
+    let mut repo = PerformanceRepository::load_or_empty(Some(&root))?;
+    let mut live = repo.initial_live_state();
+    let pattern = |id: &str| -> Result<PatternDefinition> {
+        Ok(serde_json::from_value(
+            serde_json::json!({"id":id,"name":"Test","length_ticks":960}),
+        )?)
+    };
+    let first = pattern("pattern.zulu")?;
+    let second = pattern("pattern.alpha")?;
+    repo.apply_edits(
+        &repo.revision(),
+        [
+            PutPattern {
+                pattern: first.clone(),
+            },
+            PutPattern {
+                pattern: second.clone(),
+            },
+        ],
+        &mut live,
+    )?;
+    assert_eq!(
+        repo.revision(),
+        PerformanceRepository::inspect(&root)?.revision()
+    );
+    let tab = |lane, slot_ids| PutSequencerTab {
+        tab: SequencerTabDefinition {
+            lane,
+            slot_ids,
+            view: Default::default(),
+            active_slot: 0,
+        },
+    };
+    for edit in [
+        tab(0, vec![Some(first.id.clone())]),
+        tab(1, vec![Some(first.id.clone()), Some(second.id)]),
+        DeletePattern {
+            pattern_id: first.id,
+        },
+    ] {
+        repo.apply_edit(&repo.revision(), edit, &mut live)?;
+    }
+    let disk = PerformanceRepository::inspect(&root)?;
+    assert_eq!(repo.library(), disk.library());
+    assert_eq!(disk.library().sequencer_tabs.len(), 1);
+    assert!(disk.library().sequencer_tabs[0].slot_ids[0].is_none());
+    Ok(())
+}
+
+#[test]
+fn failed_program_install_restores_artifacts_program_and_selection() -> Result<()> {
+    use rackforge_plugin_api::{PROGRAM_EDIT_SCHEMA_VERSION, PreparedProgram, ProgramArtifact};
+    let f = Fixture::new();
+    f.project()?;
+    let root = f.data();
+    let storage = PluginStorage::new(&root);
+    let old = storage.list_programs(ORGAN)?.remove(0);
+    let mut changed = old.clone();
+    changed.name = "Replacement".into();
+    let artifact = |path: &str| ProgramArtifact {
+        storage_path: path.into(),
+        media_type: "application/octet-stream".into(),
+        bytes: vec![42],
+    };
+    let program = PreparedProgram {
+        schema_version: PROGRAM_EDIT_SCHEMA_VERSION,
+        storage_path: "programs/warm.rackforge-program.json".into(),
+        preview_sound_id: "custom.user.warm".into(),
+        document: changed,
+        artifacts: vec![artifact("exports/old.bin"), artifact("exports/new.bin")],
+    };
+    let existing = std::path::Path::new("exports/old.bin");
+    storage.write_atomic(ORGAN, existing, b"original")?;
+    let mut session = f.session();
+    let rejected: Result<()> = storage.commit_program(&program, &mut session, |candidate| {
+        candidate.active_mode = SurfaceMode::Live;
+        Err("plugin rejected candidate".into())
+    });
+    assert!(
+        rejected
+            .unwrap_err()
+            .to_string()
+            .contains("plugin rejected")
+    );
+    assert_eq!(session.active_mode, SurfaceMode::Play);
+    assert_eq!(storage.list_programs(ORGAN)?, vec![old]);
+    assert_eq!(storage.read(ORGAN, existing)?, b"original");
+    assert!(
+        !root
+            .join("plugins")
+            .join(ORGAN)
+            .join("exports/new.bin")
+            .exists()
+    );
+    Ok(())
+}

@@ -64,6 +64,15 @@ impl SessionStore {
         command: Option<CommandRef>,
         events: Vec<SessionEvent>,
     ) -> Result<Vec<EventEnvelope>> {
+        self.record_after_commit(command, events, |_| Ok(()))
+    }
+
+    pub(crate) fn record_after_commit(
+        &mut self,
+        command: Option<CommandRef>,
+        events: Vec<SessionEvent>,
+        commit: impl FnOnce(&SessionState) -> Result<()>,
+    ) -> Result<Vec<EventEnvelope>> {
         if events.is_empty() {
             bail!("at least one session event is required");
         }
@@ -81,6 +90,7 @@ impl SessionStore {
                 .map_err(|message| anyhow!(message))?;
             envelopes.push(envelope);
         }
+        commit(&staged)?;
         self.state = staged;
         for envelope in &envelopes {
             if self.events.len() == self.event_capacity {
@@ -118,6 +128,24 @@ impl SessionStore {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failed_publication_keeps_the_event_history_unchanged() -> anyhow::Result<()> {
+        let state = SessionState::new(rackforge_session_api::SessionId::new("live.main").unwrap());
+        let revision = state.revision;
+        let mut store = SessionStore::new(state)?;
+        let result = store.record_after_commit(
+            None,
+            vec![SessionEvent::LiveStateReconciled {
+                live: Default::default(),
+            }],
+            |_| anyhow::bail!("disk full"),
+        );
+        assert!(result.is_err());
+        assert_eq!(store.state().revision, revision);
+        assert!(store.events_after(revision)?.is_empty());
+        Ok(())
+    }
+
     use super::*;
     use rackforge_session_api::{
         ClientId, DEFAULT_LIVE_INSTANCE_ID, DEFAULT_LIVE_SESSION_ID, InstanceId,

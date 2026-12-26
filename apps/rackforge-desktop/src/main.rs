@@ -5067,63 +5067,10 @@ impl DesktopApp {
                         ),
                     };
                 }
-                let mut live = self
-                    .session
-                    .read()
-                    .expect("session lock poisoned")
-                    .live
-                    .clone();
-                let previous_live = live.clone();
-                let active_rack =
-                    |library: &rackforge_performance_api::PerformanceLibrary,
-                     live: &rackforge_performance_api::LivePerformanceState| {
-                        live.active_rack_id.as_ref().and_then(|id| {
-                            library.racks.iter().find(|rack| &rack.id == id).cloned()
-                        })
-                    };
-                let _change =
-                    rackforge_core::persistence::changes::writing(&self.options.data_root);
-                let rack_before = active_rack(self.performance_repository.library(), &live);
-                match self
-                    .performance_repository
-                    .apply_edit(&expected_revision, edit, &mut live)
-                {
-                    Ok(()) => {
-                        // The Rack on stage follows its saved definition: a
-                        // save is heard at once, and a deleted Rack stops.
-                        let rack_after = active_rack(self.performance_repository.library(), &live);
-                        match (&rack_before, &rack_after) {
-                            (Some(_), None) => self.take_rack_off_stage(),
-                            (Some(before), Some(after)) if before != after => {
-                                self.reload_live_rack("saved")
-                            }
-                            _ => {}
-                        }
-                        if live != previous_live {
-                            if let Err(error) = self.apply_program_events(
-                                vec![SessionEvent::LiveStateReconciled { live }],
-                                None,
-                            ) {
-                                return ControlResponse::Error {
-                                    code: ControlErrorCode::Internal,
-                                    message: format!(
-                                        "Performance changed, but LIVE navigation could not be saved: {error}"
-                                    ),
-                                    current_revision: Some(
-                                        self.session
-                                            .read()
-                                            .expect("session lock poisoned")
-                                            .revision,
-                                    ),
-                                };
-                            }
-                            self.persist_session_checkpoint();
-                        }
-                        self.publish_performance_revision();
-                        ControlResponse::PerformanceEdited {
-                            snapshot: Box::new(self.performance_snapshot()),
-                        }
-                    }
+                match self.commit_performance(&expected_revision, [edit]) {
+                    Ok(()) => ControlResponse::PerformanceEdited {
+                        snapshot: Box::new(self.performance_snapshot()),
+                    },
                     Err(error) => ControlResponse::Error {
                         code: ControlErrorCode::Rejected,
                         message: format!("Could not save performance library: {error:#}"),
@@ -5995,43 +5942,53 @@ impl DesktopApp {
                 revision,
             );
         }
-        let mut live = self
-            .session
-            .read()
-            .expect("session lock poisoned")
-            .live
-            .clone();
-        let previous_live = live.clone();
-        for edit in rackforge_core::live_show::live_show_edits(file) {
-            let current_revision = self.performance_repository.revision();
-            if let Err(error) =
-                self.performance_repository
-                    .apply_edit(&current_revision, edit, &mut live)
-            {
-                return error_response(
-                    ControlErrorCode::Rejected,
-                    format!("Could not import the show: {error:#}"),
-                    revision,
-                );
-            }
+        let expected = self.performance_repository.revision();
+        let result =
+            self.commit_performance(&expected, rackforge_core::live_show::live_show_edits(file));
+        if let Err(error) = result {
+            return error_response(
+                ControlErrorCode::Rejected,
+                format!("Could not import the show: {error:#}"),
+                revision,
+            );
         }
-        if live != previous_live {
-            if let Err(error) =
-                self.apply_program_events(vec![SessionEvent::LiveStateReconciled { live }], None)
-            {
-                return error_response(
-                    ControlErrorCode::Internal,
-                    format!("Show imported, but LIVE navigation could not be saved: {error}"),
-                    revision,
-                );
-            }
-            self.persist_session_checkpoint();
-        }
-        self.publish_performance_revision();
         ControlResponse::LiveShowImported {
             preview: Box::new(preview),
             snapshot: Box::new(self.performance_snapshot()),
         }
+    }
+
+    fn commit_performance(
+        &mut self,
+        expected: &rackforge_performance_api::LibraryRevision,
+        edits: impl IntoIterator<Item = rackforge_performance_api::PerformanceEdit>,
+    ) -> Result<()> {
+        let _change = rackforge_core::persistence::changes::writing(&self.options.data_root);
+        let active = |library: &rackforge_performance_api::PerformanceLibrary,
+                      session: &SessionState| {
+            session
+                .live
+                .active_rack_id
+                .as_ref()
+                .and_then(|id| library.racks.iter().find(|rack| &rack.id == id).cloned())
+        };
+        let mut session = self.session.write().expect("session lock poisoned");
+        let before = active(self.performance_repository.library(), &session);
+        self.performance_repository.commit_live_edits(
+            expected,
+            edits,
+            &mut session,
+            &self.session_checkpoint,
+        )?;
+        let after = active(self.performance_repository.library(), &session);
+        drop(session);
+        match (before, after) {
+            (Some(_), None) => self.take_rack_off_stage(),
+            (Some(a), Some(b)) if a != b => self.reload_live_rack("saved"),
+            _ => {}
+        }
+        self.publish_performance_revision();
+        Ok(())
     }
 
     /// Publishes the library's revision to the web layer; each session
@@ -6820,6 +6777,14 @@ impl DesktopApp {
         command: Option<CommandRef>,
     ) -> Result<Vec<EventEnvelope>, String> {
         let mut current = self.session.write().expect("session lock poisoned");
+        Self::apply_events_to(&mut current, events, command)
+    }
+
+    fn apply_events_to(
+        current: &mut SessionState,
+        events: Vec<SessionEvent>,
+        command: Option<CommandRef>,
+    ) -> Result<Vec<EventEnvelope>, String> {
         let mut session = current.clone();
         let mut envelopes = Vec::with_capacity(events.len());
         for event in events {
@@ -7170,57 +7135,68 @@ impl DesktopApp {
             .instance
             .prepare_program_save(&document)
             .map_err(|error| format!("Could not prepare the program for saving: {error:#}"))?;
-        PluginStorage::new(&self.options.data_root)
-            .save_prepared_program(&prepared)
-            .map_err(|error| format!("Could not save the program: {error:#}"))?;
-        self.plugins[index]
-            .instance
-            .install_program(&prepared)
-            .map_err(|error| format!("Could not install the saved program: {error:#}"))?;
-        let catalog = self.install_audio_program(draft.instance_id.as_str(), prepared.clone())?;
-        let preset_id = format!("custom.{}", prepared.document.id);
-        if !catalog.presets.iter().any(|preset| preset.id == preset_id) {
-            return Err("Installed program is missing from the plugin catalog".into());
-        }
-        self.restore_audio_program(draft.instance_id.as_str(), previous_sound_id.as_deref())?;
-        self.restore_control_program(index, previous_sound_id.as_deref())?;
+        let storage = PluginStorage::new(&self.options.data_root);
+        let shared = Arc::clone(&self.session);
+        let mut current = shared.write().expect("session lock poisoned");
+        self.session_checkpoint
+            .flush()
+            .map_err(|e| format!("Could not flush the session: {e:#}"))?;
+        let (banks, sound_summaries, sounds, events) = storage
+            .commit_program(&prepared, &mut current, |candidate| {
+                self.plugins[index]
+                    .instance
+                    .install_program(&prepared)
+                    .map_err(|error| format!("Could not install the saved program: {error:#}"))?;
+                let catalog =
+                    self.install_audio_program(draft.instance_id.as_str(), prepared.clone())?;
+                let preset_id = format!("custom.{}", prepared.document.id);
+                if !catalog.presets.iter().any(|preset| preset.id == preset_id) {
+                    return Err("Installed program is missing from the plugin catalog".into());
+                }
+                self.restore_audio_program(
+                    draft.instance_id.as_str(),
+                    previous_sound_id.as_deref(),
+                )?;
+                self.restore_control_program(index, previous_sound_id.as_deref())?;
 
-        let (banks, sound_summaries, sounds) = desktop_catalog_views(&catalog);
-        let saved_sound = sound_summaries
-            .iter()
-            .find(|sound| sound.id == preset_id)
-            .cloned()
-            .ok_or_else(|| "Installed program has no Desktop catalog entry".to_owned())?;
-        let events = self.apply_program_events(
-            vec![
-                SessionEvent::ProgramSaved {
-                    draft_id,
-                    instance_id: draft.instance_id.clone(),
-                    sound: saved_sound,
-                },
-                SessionEvent::AuditionEnded {
-                    lease_id,
-                    instance_id: draft.instance_id.clone(),
-                    restored_sound_id: previous_sound_id.clone(),
-                    reason: AuditionEndReason::Released,
-                },
-            ],
-            command,
-        )?;
-        self.plugins[index].banks = banks.clone();
-        self.plugins[index].sound_summaries = sound_summaries.clone();
+                let (banks, sound_summaries, sounds) = desktop_catalog_views(&catalog);
+                let saved_sound = sound_summaries
+                    .iter()
+                    .find(|sound| sound.id == preset_id)
+                    .cloned()
+                    .ok_or_else(|| "Installed program has no Desktop catalog entry".to_owned())?;
+                let events = Self::apply_events_to(
+                    candidate,
+                    vec![
+                        SessionEvent::ProgramSaved {
+                            draft_id,
+                            instance_id: draft.instance_id.clone(),
+                            sound: saved_sound,
+                        },
+                        SessionEvent::AuditionEnded {
+                            lease_id,
+                            instance_id: draft.instance_id.clone(),
+                            restored_sound_id: previous_sound_id.clone(),
+                            reason: AuditionEndReason::Released,
+                        },
+                    ],
+                    command,
+                )?;
+                if let Some(instance) = candidate
+                    .instances
+                    .iter_mut()
+                    .find(|instance| instance.instance_id == draft.instance_id)
+                {
+                    instance.banks = banks.clone();
+                    instance.sounds = sound_summaries.clone();
+                }
+                Ok((banks, sound_summaries, sounds, events))
+            })
+            .map_err(|e| format!("Could not commit program: {e:#}"))?;
+        drop(current);
+        self.plugins[index].banks = banks;
+        self.plugins[index].sound_summaries = sound_summaries;
         self.plugins[index].sounds = sounds.clone();
-        if let Some(instance) = self
-            .session
-            .write()
-            .expect("session lock poisoned")
-            .instances
-            .iter_mut()
-            .find(|instance| instance.instance_id == draft.instance_id)
-        {
-            instance.banks = banks;
-            instance.sounds = sound_summaries;
-        }
         self.menu.sync_active_plugin(
             &self.plugins[index].instance_id,
             &self.plugins[index].plugin_id,
@@ -7229,7 +7205,6 @@ impl DesktopApp {
             previous_sound_id.as_deref(),
         );
         self.menu.sync_program_edit(None, None);
-        self.persist_session_checkpoint();
         Ok(events)
     }
 

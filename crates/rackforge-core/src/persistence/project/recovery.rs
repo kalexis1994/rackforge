@@ -53,6 +53,7 @@ impl History {
         lease
             .try_lock()
             .context("another Desktop instance owns this project")?;
+        crate::persistence::edit::recover(&root)?;
         Ok(Self {
             changes,
             root,
@@ -129,6 +130,7 @@ impl History {
         automatic: bool,
         check: impl FnOnce() -> Result<()>,
     ) -> Result<Option<String>> {
+        crate::persistence::edit::ensure_clean(&self.root)?;
         let generation = self.changes.begin()?;
         let check = || {
             self.changes.check(generation)?;

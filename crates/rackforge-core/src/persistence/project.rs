@@ -46,7 +46,7 @@ pub fn command(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn check_entry(path: &Path) -> Result<fs::Metadata> {
+pub(crate) fn check_entry(path: &Path) -> Result<fs::Metadata> {
     let metadata = fs::symlink_metadata(path)?;
     ensure!(
         metadata.is_file() || metadata.is_dir(),
@@ -156,6 +156,7 @@ pub fn backup(source: &Path, destination: &Path) -> Result<()> {
 }
 
 fn capture(source: &Path, destination: &Path, check: impl FnOnce() -> Result<()>) -> Result<()> {
+    super::edit::ensure_clean(source)?;
     let files = inventory(source)?;
     validation::validate(source, &files)?;
     stage(source, destination, |work| {
@@ -167,6 +168,7 @@ fn capture(source: &Path, destination: &Path, check: impl FnOnce() -> Result<()>
         serde_json::to_writer_pretty(&mut manifest, &Manifest { schema: 1, files })?;
         manifest.sync_all()?;
         verify(work)?;
+        super::edit::ensure_clean(source)?;
         check()
     })
 }

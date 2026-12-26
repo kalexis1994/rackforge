@@ -12,6 +12,7 @@ use std::{
 };
 
 pub mod changes;
+pub(crate) mod edit;
 pub mod instrument;
 pub mod project;
 mod validation;
@@ -108,6 +109,24 @@ impl SessionWriter {
             Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
             Err(TrySendError::Disconnected(_)) => bail!("session writer stopped"),
         }
+    }
+
+    /// Serialize a synchronous multi-document decision against delayed checkpoint producers.
+    pub(crate) fn commit_revision(
+        &self,
+        revision: Revision,
+        commit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        self.flush()?;
+        let mut pending = self.pending.lock().unwrap();
+        anyhow::ensure!(
+            pending.session.is_none() && revision >= pending.revision,
+            "session changed before the project edit"
+        );
+        commit()?;
+        pending.revision = revision;
+        pending.generation += 1;
+        Ok(())
     }
 
     pub fn save(&self, state: &SessionState) -> Result<()> {

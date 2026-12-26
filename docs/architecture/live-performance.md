@@ -133,14 +133,15 @@ LITTLE surface they support:
 Editing happens in a surface-local draft. `SAVE` sends one complete typed
 document together with the library revision that was used to create the draft.
 Core clones and validates the complete candidate graph before changing disk.
-It rejects stale revisions, dangling references, invalid collection sizes and
-deletion of objects used by the active LIVE location.
+It rejects stale revisions, dangling references and invalid collection sizes.
+When deletion removes the current target, the host reconciles Live navigation
+against the resulting library before publishing the edit.
 
 The revision is the SHA-256 digest of the canonical serialized library, so it
-survives restart without a separately synchronized counter. Publication uses a
-temporary file, file `fsync`, atomic rename and directory `fsync`; the in-memory
-library changes only after persistence succeeds. A failed or conflicting save
-leaves the surface draft available.
+survives restart without a separately synchronized counter. Native publication
+uses an [edit journal](session-recovery.md#individual-edits) across affected
+files, including dependent sequencer tabs and any reconciled Live checkpoint
+on Desktop and Linux. A failed or conflicting save leaves the surface draft available.
 
 LITTLE and WEB are views over this one authoritative transaction contract;
 neither owns an alternate format or may silently overwrite the other.

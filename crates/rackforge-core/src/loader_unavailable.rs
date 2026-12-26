@@ -61,6 +61,17 @@ impl NativeLoadedPlugin {
         match self.0 {}
     }
 
+    pub fn create_with_resources(
+        &self,
+        _overrides: &BTreeMap<String, PathBuf>,
+    ) -> Result<NativePluginInstance<'_>> {
+        match self.0 {}
+    }
+
+    pub fn validate_resource_file(&self, _id: &str, _path: &Path) -> Result<()> {
+        match self.0 {}
+    }
+
     pub fn create_instance(&self) -> Result<NativePluginInstance<'_>> {
         match self.0 {}
     }

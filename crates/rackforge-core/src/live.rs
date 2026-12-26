@@ -854,6 +854,9 @@ pub fn run(mut config: LiveConfig) -> Result<()> {
             .with_file_name("realtime-budget.txt"),
     );
     let startup = crate::startup::StartupTimeline::new("core");
+    if let Some(root) = config.data_root.as_deref() {
+        crate::persistence::edit::recover(root)?;
+    }
     ensure_supported_engine_profile(&config.audio_output)?;
     if let Some(input) = &config.audio_input {
         ensure_supported_input_profile(input, &config.audio_output)?;

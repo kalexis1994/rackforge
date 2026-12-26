@@ -20,7 +20,10 @@ use rackforge_core::parallel_render::{
     process_slots_sequential, spawn_telemetry_publisher,
 };
 use rackforge_core::play_output::PlayOutputTrim;
-use rackforge_core::rack_voice::{RackCapture, RackEngine};
+use rackforge_core::rack_voice::{
+    RackCapture, RackEngine,
+    continuity::{Layer, RackStage},
+};
 use rackforge_core::{
     CompiledParameterLink, LiveParameterStateStore, LiveParameterTarget, LiveParameterWriter,
     LiveParameterWriterHandle, LoadedPlugin, PluginInstance,
@@ -1724,7 +1727,7 @@ impl DesktopAudio {
         part: rackforge_core::sequencer::PartActivation,
     ) -> Result<u64> {
         let change = RackChange {
-            rack: rack.map(|rack| Box::new(DesktopRack(rack))),
+            rack: rack.map(|rack| Box::new(DesktopRack(RackStage::new(rack, self.sample_rate)))),
             part,
         };
         let confirmation =
@@ -2490,7 +2493,7 @@ struct AudioProcessor {
     /// True while LIVE is the surface on stage. Key-follow lanes listen only
     /// then: off the stage the same keyboard is an instrument being played.
     conducting: bool,
-    retired_voice_sender: SyncSender<AudioVoice>,
+    retired_voice_sender: SyncSender<RetiredAudio>,
     deferred_retire: Vec<AudioVoice>,
     live_parameter_writer: LiveParameterWriterHandle,
     sample_rate: u32,
@@ -2523,7 +2526,17 @@ struct AudioProcessor {
 }
 
 /// A LIVE Rack on the Desktop's audio thread.
-pub struct DesktopRack(pub RackEngine<'static>);
+pub struct DesktopRack(pub RackStage<'static>);
+
+struct RetiredRack(Box<Layer<'static>>);
+// SAFETY: as for DesktopRack below. The render pool has completed its
+// epoch and exclusively transfers the whole layer to the reclaimer.
+unsafe impl Send for RetiredRack {}
+
+enum RetiredAudio {
+    Voice(AudioVoice),
+    Rack(RetiredRack),
+}
 
 // SAFETY: the Rack's instances are made on the application thread and then
 // owned by the audio thread alone, as every PLAY voice already is; the render
@@ -2649,13 +2662,18 @@ impl AudioProcessor {
                 // links to their parameters; conducting still comes first.
                 rack_taken += 1;
                 if held {
-                    rack.0.route_held(ingress, &mut self.control_layers);
+                    rack.0.release_previous(ingress);
+                    rack.0
+                        .engine_mut()
+                        .route_held(ingress, &mut self.control_layers);
                     continue;
                 }
                 let conducted = self.conducting
                     && feed_sequencer_input(&mut self.sequencer, packet.data, packet.length);
-                if !conducted {
-                    rack.0.route(ingress, None, &mut self.control_layers);
+                if conducted {
+                    rack.0.release_previous(ingress);
+                } else {
+                    rack.0.route(ingress, &mut self.control_layers);
                 }
                 continue;
             }
@@ -2735,7 +2753,6 @@ impl AudioProcessor {
                                 wide: None,
                             },
                         },
-                        None,
                         &mut self.control_layers,
                     );
                     continue;
@@ -2986,6 +3003,10 @@ impl AudioProcessor {
             match command {
                 AudioCommand::SetRack(request) => {
                     self.rack_handoff.process(request, |change| {
+                        if let (Some(previous), Some(incoming)) = (&mut self.rack, &mut change.rack)
+                        {
+                            incoming.0.inherit(&mut previous.0);
+                        }
                         std::mem::swap(&mut self.rack, &mut change.rack);
                         change.part.arm(&mut self.sequencer);
                     });
@@ -3310,7 +3331,7 @@ impl AudioProcessor {
                     );
                     self.parameter_links = links;
                     if let Some(rack) = self.rack.as_mut() {
-                        rack.0.set_parameter_links(rack_links);
+                        rack.0.engine_mut().set_parameter_links(rack_links);
                     }
                     self.control_layers.replace(table.modifiers);
                     self.host_buttons = table.host_buttons;
@@ -3339,6 +3360,9 @@ impl AudioProcessor {
                 AudioCommand::SetRunning(running) => {
                     self.stopped = !running;
                     if !running {
+                        if let Some(rack) = &mut self.rack {
+                            rack.0.reset();
+                        }
                         self.master_effects.reset();
                     }
                 }
@@ -3351,6 +3375,9 @@ impl AudioProcessor {
                     self.velocity_curves = per_source;
                 }
                 AudioCommand::EmergencyStop => {
+                    if let Some(rack) = &mut self.rack {
+                        rack.0.reset();
+                    }
                     self.master_effects.reset();
                     for voice in self.voices.iter_mut().chain(self.chain.iter_mut()) {
                         voice.mirror_control(|instance| instance.reset())?;
@@ -3381,17 +3408,33 @@ impl AudioProcessor {
 
     fn flush_retired_voices(&mut self) {
         while let Some(voice) = self.deferred_retire.pop() {
-            match self.retired_voice_sender.try_send(voice) {
-                Ok(()) => {}
-                Err(TrySendError::Full(voice)) => {
-                    self.deferred_retire.push(voice);
-                    break;
-                }
-                Err(TrySendError::Disconnected(voice)) => {
-                    self.deferred_retire.push(voice);
-                    break;
-                }
+            if let Err(error) = self
+                .retired_voice_sender
+                .try_send(RetiredAudio::Voice(voice))
+            {
+                let (TrySendError::Full(RetiredAudio::Voice(voice))
+                | TrySendError::Disconnected(RetiredAudio::Voice(voice))) = error
+                else {
+                    unreachable!()
+                };
+                self.deferred_retire.push(voice);
+                break;
             }
+        }
+        if let Some(rack) = &mut self.rack {
+            rack.0.reclaim(|layer| {
+                match self
+                    .retired_voice_sender
+                    .try_send(RetiredAudio::Rack(RetiredRack(layer)))
+                {
+                    Ok(()) => Ok(()),
+                    Err(
+                        TrySendError::Full(RetiredAudio::Rack(layer))
+                        | TrySendError::Disconnected(RetiredAudio::Rack(layer)),
+                    ) => Err(layer.0),
+                    _ => unreachable!(),
+                }
+            });
         }
     }
 }
@@ -4363,11 +4406,11 @@ fn reconcile_ump_inputs(
         if let Some((_, names)) = ump.connections.remove(&endpoint) {
             for name in names {
                 eprintln!("DESKTOP_MIDI_SOURCE_LOST name={name:?}");
+                release_held_notes(sender, telemetry, stable_midi_source_key(&name));
                 if is_display_port(crate::ump_input::endpoint_name(&name).unwrap_or(&name)) {
                     let _ = controller_sender.try_send(DesktopControllerEvent::Disconnected);
                 }
             }
-            release_held_notes(sender, telemetry);
         }
     }
     let wanted: Vec<(crate::ump_input::Endpoint, GroupRoutes, BTreeSet<String>)> = ump
@@ -4478,8 +4521,8 @@ fn reconcile_midi_inputs(
         if is_display_port(&name) {
             let _ = controller_sender.try_send(DesktopControllerEvent::Disconnected);
         }
+        release_held_notes(sender, telemetry, stable_midi_source_key(&name));
         let _ = controller_sender.try_send(DesktopControllerEvent::MidiInputLost { name });
-        release_held_notes(sender, telemetry);
     }
     for name in &desired {
         if !present.contains(name) || connections.contains_key(name) {
@@ -5145,7 +5188,11 @@ pub fn send_to_setup_output(
         });
 }
 
-fn release_held_notes(sender: &SyncSender<MidiPacket>, telemetry: &AudioTelemetry) {
+fn release_held_notes(
+    sender: &SyncSender<MidiPacket>,
+    telemetry: &AudioTelemetry,
+    source: MidiSourceKey,
+) {
     let packets = panic_packets(PanicScope::AllChannels);
     let count = packets.len();
     for packet in packets {
@@ -5153,7 +5200,7 @@ fn release_held_notes(sender: &SyncSender<MidiPacket>, telemetry: &AudioTelemetr
             .send(MidiPacket {
                 link_only: false,
                 received_at: 0,
-                source: VIRTUAL_MIDI_SOURCE_KEY,
+                source,
                 length: packet.length,
                 data: packet.data,
                 wide: None,
@@ -5941,9 +5988,11 @@ midi_inputs = []
     fn midi_disconnect_releases_sustain_before_all_notes() {
         let (sender, receiver) = mpsc::sync_channel(64);
         let telemetry = AudioTelemetry::default();
-        release_held_notes(&sender, &telemetry);
+        let source = stable_midi_source_key("Lost keyboard");
+        release_held_notes(&sender, &telemetry, source);
         let packets = receiver.try_iter().collect::<Vec<_>>();
         assert_eq!(packets.len(), 32);
+        assert!(packets.iter().all(|packet| packet.source == source));
         for (channel, pair) in packets.as_chunks::<2>().0.iter().enumerate() {
             assert_eq!(pair[0].data, [0xb0 | channel as u8, 64, 0]);
             assert_eq!(pair[1].data, [0xb0 | channel as u8, 123, 0]);

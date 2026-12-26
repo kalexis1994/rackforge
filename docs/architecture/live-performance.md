@@ -125,6 +125,18 @@ The [Part plan](../../crates/rackforge-core/src/sequencer/part_activation.rs) co
 
 Run `cargo test --locked -p rackforge-core handoff`, `cargo test --locked -p rackforge-core --test rack_engine cancelled_activation` and `cargo test --locked -p rackforge-core a_part_activation`. The tests exercise a lost acknowledgement, rejection, stale delivery during a retry, disposal on the control thread, note release and mixed output from distinct Wasm instruments. Live library edits have a separate durable commit point. A reload failure after editing an active rack still requires operator attention. Device loss, sustained pedal changes and effect tails need hardware qualification.
 
+### Held notes, sustain and effect tails
+
+During a confirmed Desktop Live rack change, [RackStage](../../crates/rackforge-core/src/rack_voice/continuity.rs) keeps the outgoing instruments and their internal effect state running. Only the new rack receives new attacks, hardware audio and control mappings. The outgoing mix joins the active mix before master processing. Leaving Live or issuing panic stops this overlap immediately.
+
+The stage tracks up to 128 concurrent MIDI source and channel pairs per rack before input transforms. A note release, including a zero-velocity note-on, goes to the oldest matching rack first. The incoming rack receives the current CC64 value at frame zero without replaying held notes. A release under sustain stays latched at values of 64 or above. Matching older racks continue to receive pedal changes, all sound off, reset controllers and all notes off through their original slot routing.
+
+The stage reserves space for two outgoing racks. Rapid changes keep racks with held or sustained notes first, then the newest racks. An extra rack can be cut off at the change. The control thread receives excess instances with the old stage. Finished instances go to the reclaimer, with a retry next block if its queue fills.
+
+Held notes have no time limit within that capacity. After release, a rack retires after two consecutive seconds below a stereo peak of 0.00001 or eight seconds of tail playback. The last 40 ms before the hard limit fade to zero. This bounds continuous output but can truncate very long reverbs or delays with gaps of two seconds or more.
+
+Run `cargo test --locked -p rackforge-core --test rack_engine continuity` for deterministic transitions. Run `cargo test --locked --release -p rackforge-core --test rack_engine measure_overlapping_racks -- --ignored --nocapture` for 10,000 blocks per overlap level at 48 kHz and 64 frames. Each rack contains a single synthetic Wasm instrument. Hardware qualification still needs real instrument and effect chains under load.
+
 ## Bootstrap and evolution
 
 An installation without performance documents imports the plugin's current

@@ -12,6 +12,7 @@
 //! hardware capture and telemetry between them. A host without that loop
 //! uses [`RackEngine`], which is the same pieces in the same order.
 
+pub mod continuity;
 pub mod handoff;
 mod main_send;
 pub use main_send::MainSendControl;
@@ -1025,6 +1026,19 @@ impl<'plugin> RackEngine<'plugin> {
         self.deliver(event, None, layers, false);
     }
 
+    /// Deliver performance data without applying the inactive control map.
+    fn route_performance(&mut self, event: IngressMidiEvent) {
+        for voice in &mut self.voices {
+            if let Some(packet) = route_through_stages(event, &voice.midi_stages, None) {
+                if voice.events.len() < MAX_EVENTS_PER_BLOCK {
+                    voice.events.push(packet);
+                } else {
+                    self.dropped_events += 1;
+                }
+            }
+        }
+    }
+
     fn deliver(
         &mut self,
         event: IngressMidiEvent,
@@ -1157,12 +1171,24 @@ impl<'plugin> RackEngine<'plugin> {
         Ok(())
     }
 
-    /// Every Slot's notes let go and its voices silenced: a panic, or the
-    /// Rack about to be left.
+    /// Reset every slot and its parallel units for an explicit stop or panic.
+    /// A Live transition keeps sounding instances intact until retirement.
     pub fn reset(&mut self) {
         for voice in &mut self.voices {
             voice.events.clear();
             voice.parameter_events.clear();
+            if let Some(units) = &mut voice.parallel {
+                // Continue through all units even if a single reset fails.
+                let _: Result<(), std::convert::Infallible> = units.mirror(|unit| {
+                    if let Err(error) = unit.reset() {
+                        eprintln!(
+                            "LIVE_RACK_UNIT_RESET_FAILED slot={} error={error:#}",
+                            voice.slot_id
+                        );
+                    }
+                    Ok(())
+                });
+            }
             if let Err(error) = voice.instance.reset() {
                 eprintln!(
                     "LIVE_RACK_RESET_FAILED slot={} error={error:#}",

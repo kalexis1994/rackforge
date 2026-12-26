@@ -43,6 +43,25 @@ archive_tool="$toolchain/llvm-ar"
   printf 'Gradle wrapper is missing at %s.\n' "$android_project/gradlew" >&2
   exit 2
 }
+export ANDROID_HOME="$sdk_root"
+export ANDROID_SDK_ROOT="$sdk_root"
+export ANDROID_NDK_ROOT="$ndk_root"
+export PATH="$toolchain:$PATH"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$archive_tool"
+export CC_aarch64_linux_android="$clang"
+export CXX_aarch64_linux_android="$clangxx"
+export AR_aarch64_linux_android="$archive_tool"
+
+if [[ "${1:-}" == --check ]]; then
+  cd "$repository"
+  rustup target add aarch64-linux-android
+  cargo check --locked --target aarch64-linux-android -p rackforge-android-native
+  cd "$android_project"
+  bash ./gradlew testDebugUnitTest --no-daemon
+  exit 0
+fi
+
 command -v pnpm >/dev/null 2>&1 || {
   printf 'pnpm is required to build the shared RackForge UI.\n' >&2
   exit 2
@@ -57,16 +76,6 @@ if [[ "$edition" == standard ]]; then
   python3 "$repository/tools/fetch-official-plugins.py" \
     --output-directory "$official_plugins"
 fi
-
-export ANDROID_HOME="$sdk_root"
-export ANDROID_SDK_ROOT="$sdk_root"
-export ANDROID_NDK_ROOT="$ndk_root"
-export PATH="$toolchain:$PATH"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$clang"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="$archive_tool"
-export CC_aarch64_linux_android="$clang"
-export CXX_aarch64_linux_android="$clangxx"
-export AR_aarch64_linux_android="$archive_tool"
 
 cd "$android_project"
 bash ./gradlew clean --no-daemon

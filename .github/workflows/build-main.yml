@@ -245,6 +245,7 @@ jobs:
         run: cargo clippy --locked -p rackforge-desktop -p rackforge-vst3 --all-targets --all-features -- -D warnings
 
       - name: Build RackForge Desktop Standard
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: >-
           ./tools/build-windows-desktop.ps1
@@ -253,6 +254,7 @@ jobs:
           -RunTests
 
       - name: Build RackForge VST3 Standard
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: >-
           ./tools/build-windows-vst3.ps1
@@ -261,6 +263,7 @@ jobs:
           -RunTests
 
       - name: Verify Windows edition contents
+        if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
           python tools/verify-release-edition.py --edition standard `
@@ -325,25 +328,38 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Enable pnpm
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           corepack enable
           corepack prepare pnpm@11.9.0 --activate
 
       - name: Set up Node.js
+        if: github.event_name != 'pull_request'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
 
+      - name: Check Linux service binaries
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: >-
+          cargo check --locked --all-targets
+          -p rackforge-core -p rackforge-web -p rackforge-store
+          -p rackforge-platform-host -p rackforge-updater
+          -p rackforge-controller-host -p rackforge-controller-arturia-keylab-essential-mk3
+
       - name: Build Linux x86-64 Standard bundle
+        if: github.event_name != 'pull_request'
         shell: bash
         run: >-
           env RACKFORGE_EDITION=standard
           bash tools/build-linux-x86_64.sh dist/linux-x86_64/standard
 
       - name: Verify Linux edition contents
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           python3 tools/verify-release-edition.py \
@@ -352,6 +368,7 @@ jobs:
             --expect-official
 
       - name: Exercise signed updates and recovery through Web and LITTLE
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           bash tools/test-managed-updates.sh \
@@ -359,7 +376,7 @@ jobs:
             "${{ runner.temp }}/managed-update-receipts"
 
       - name: Upload managed update test receipts
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Managed-update-tests-${{ github.sha }}
@@ -377,6 +394,7 @@ jobs:
           retention-days: 14
 
   flatpak:
+    if: github.event_name != 'pull_request'
     name: Linux Flatpak
     runs-on: ubuntu-24.04
     # The GNOME SDK and the Rust extension are downloaded on every run, and
@@ -471,12 +489,14 @@ jobs:
             apps/rackforge-android/gradle/wrapper/gradle-wrapper.properties
 
       - name: Enable pnpm
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           corepack enable
           corepack prepare pnpm@11.9.0 --activate
 
       - name: Set up Node.js
+        if: github.event_name != 'pull_request'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -519,13 +539,20 @@ jobs:
             "ndk;27.0.12077973"
           test -x "$sdk_root/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
 
+      - name: Check Android native code and run JVM tests
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: bash tools/build-android.sh --check
+
       - name: Build Android Standard APK
+        if: github.event_name != 'pull_request'
         shell: bash
         run: >-
           env RACKFORGE_EDITION=standard
           bash tools/build-android.sh dist/android/standard
 
       - name: Verify Android edition contents
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           python3 tools/verify-release-edition.py \
@@ -534,6 +561,7 @@ jobs:
             --expect-official
 
       - name: Verify Android application ID
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           expected="org.rackforge.android"
@@ -549,6 +577,7 @@ jobs:
           fi
 
       - name: Upload Android Standard APK
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: RackForge-Android-arm64-${{ github.sha }}
@@ -595,12 +624,14 @@ jobs:
             -p rackforge-controller-arturia-keylab-essential-mk3
 
       - name: Enable pnpm
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           corepack enable
           corepack prepare pnpm@11.9.0 --activate
 
       - name: Set up Node.js
+        if: github.event_name != 'pull_request'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
@@ -608,12 +639,14 @@ jobs:
           cache-dependency-path: web/pnpm-lock.yaml
 
       - name: Build Raspberry Pi Standard bundle
+        if: github.event_name != 'pull_request'
         shell: bash
         run: >-
           env RACKFORGE_EDITION=standard
           bash tools/build-raspberry-pi.sh dist/raspberry-pi/standard
 
       - name: Verify Raspberry Pi edition contents
+        if: github.event_name != 'pull_request'
         shell: bash
         run: |
           python3 tools/verify-release-edition.py \

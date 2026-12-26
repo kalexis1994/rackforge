@@ -18,10 +18,10 @@ impl ProgramTicket {
     /// them; reporting the edit as rejected would invite a duplicate save.
     pub(crate) fn commit(self) {
         self.decision.store(COMMITTED, Ordering::Release);
-        if self.applied.recv_timeout(CONTROL_RESPONSE_TIMEOUT).is_err() {
-            if let Ok(mut error) = self.errors.lock() {
-                error.get_or_insert_with(|| "Saved program needs an audio restart".into());
-            }
+        if self.applied.recv_timeout(CONTROL_RESPONSE_TIMEOUT).is_err()
+            && let Ok(mut error) = self.errors.lock()
+        {
+            error.get_or_insert_with(|| "Saved program needs an audio restart".into());
         }
     }
 }

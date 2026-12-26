@@ -95,7 +95,7 @@ impl ControllerMapStore {
         fs::write(&temporary, serde_json::to_vec_pretty(&settings)?)
             .with_context(|| format!("writing {}", temporary.display()))?;
         #[cfg(not(target_arch = "wasm32"))]
-        let _write = crate::persistence::changes::writing(&path);
+        let _write = crate::persistence::changes::writing(path);
         fs::rename(&temporary, path).with_context(|| {
             let _ = fs::remove_file(&temporary);
             format!("replacing {}", path.display())
@@ -343,7 +343,7 @@ fn write_map(path: &Path, map: &ControllerMap) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(map)?;
     fs::write(&temporary, bytes).with_context(|| format!("writing {}", temporary.display()))?;
     #[cfg(not(target_arch = "wasm32"))]
-    let _write = crate::persistence::changes::writing(&path);
+    let _write = crate::persistence::changes::writing(path);
     fs::rename(&temporary, path).with_context(|| {
         let _ = fs::remove_file(&temporary);
         format!("replacing {}", path.display())

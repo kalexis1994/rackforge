@@ -2869,7 +2869,7 @@ fn discover_web_packages(state: &WebState) -> anyhow::Result<BTreeMap<String, Pl
                 resources: manifest.resources.clone(),
             },
         };
-        packages.insert(manifest.id.clone(),candidate);
+        packages.insert(manifest.id.clone(), candidate);
     }
     *state.web_packages_cache.lock().expect("web package cache") =
         Some((revision, packages.clone()));

@@ -650,7 +650,9 @@ fn bellows_bind_direction_and_travel_to_the_drawing() {
         let screen = menu.render_small_with_interface(Viewport::KEYLAB, |_| Some(&ui));
         let bytes = screen.artwork().encode(PixelFormat::MonoPages);
         bytes
-            .chunks_exact(128)
+            .as_chunks::<128>()
+            .0
+            .iter()
             .flat_map(|row| row[..40].iter().copied())
             .collect::<Vec<_>>()
     };
@@ -764,7 +766,9 @@ fn preview_instrument_sections() {
                         80
                     };
                     let drawing: Vec<_> = frame
-                        .chunks_exact(128)
+                        .as_chunks::<128>()
+                        .0
+                        .iter()
                         .skip(2)
                         .take(4)
                         .flat_map(|page| &page[..width])
@@ -839,7 +843,9 @@ fn preview_instrument_sections() {
                 fs::write(dir.join(format!("fm-{number}.raw")), &frame).unwrap();
                 // Exclude the algorithm label: the wiring alone must distinguish routes.
                 let wiring: Vec<_> = frame
-                    .chunks_exact(128)
+                    .as_chunks::<128>()
+                    .0
+                    .iter()
                     .flat_map(|page| &page[..78])
                     .copied()
                     .collect();

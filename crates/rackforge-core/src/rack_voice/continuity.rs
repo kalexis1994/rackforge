@@ -223,7 +223,12 @@ fn mix_release(layer: &mut Layer<'_>, rate: u64, source: &[f32], output: &mut [f
     let held = layer.keys.sounding();
     let limit = rate * 8;
     let fade = (rate / 25).max(1);
-    for (input, mix) in source.chunks_exact(2).zip(output.chunks_exact_mut(2)) {
+    for (input, mix) in source
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .zip(output.as_chunks_mut::<2>().0)
+    {
         let left = limit.saturating_sub(layer.released_frames);
         let gain = if held {
             1.

@@ -34,7 +34,7 @@ impl Layout {
         if epoch > 1 {
             store.clear_plugin(&self.plugin);
         }
-        for (id, pair) in self.ids.iter().zip(words[1..].chunks_exact(2)) {
+        for (id, pair) in self.ids.iter().zip(words[1..].as_chunks::<2>().0) {
             if pair[1].load(Acquire) != epoch {
                 continue;
             }
@@ -192,8 +192,10 @@ fn replay(path: &Path, file: &mut File, store: &mut LiveParameterStateStore) -> 
     let mut bytes = vec![0u8; len];
     file.read_exact(&mut bytes)?;
     let words: Vec<_> = bytes
-        .chunks_exact(8)
-        .map(|word| AtomicU64::new(u64::from_ne_bytes(word.try_into().unwrap())))
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .map(|word| AtomicU64::new(u64::from_ne_bytes(*word)))
         .collect();
     ensure!(words[0].load(Relaxed) > 0, "invalid baseline generation");
     layout.apply(store, &words);

@@ -357,7 +357,8 @@ fn program_light_tracks_the_session_and_the_visible_section() {
     screen.section = Section::ProgramBrowser;
     assert_eq!(program_light(&screen, true), ProgramLight::Browsing);
     assert_eq!(program_light(&screen, false), ProgramLight::Off);
-    screen.stage = Some(StageHeader::Live { name: None }.sample(screen.viewport, Default::default()));
+    screen.stage =
+        Some(StageHeader::Live { name: None }.sample(screen.viewport, Default::default()));
     assert_eq!(program_light(&screen, true), ProgramLight::Off);
 }
 

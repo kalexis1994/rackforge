@@ -65,8 +65,10 @@ fn a_setlist_stops_at_both_ends_on_buttons_and_encoder() {
 #[test]
 fn empty_collections_only_light_back() {
     for page in [Page::LiveRacks, Page::LiveSongs, Page::LiveSetlists] {
-        let mut menu = Menu::default();
-        menu.page = page;
+        let menu = Menu {
+            page,
+            ..Menu::default()
+        };
         assert_eq!(
             menu.render_small().keys.map(SoftKey::enabled),
             [false, false, false, true]

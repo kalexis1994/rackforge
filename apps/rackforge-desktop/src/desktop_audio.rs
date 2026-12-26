@@ -2533,6 +2533,10 @@ struct RetiredRack(Box<Layer<'static>>);
 // epoch and exclusively transfers the whole layer to the reclaimer.
 unsafe impl Send for RetiredRack {}
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The bounded channel reserves space up front. Boxing a retiring voice would allocate in the audio callback."
+)]
 enum RetiredAudio {
     Voice(AudioVoice),
     Rack(RetiredRack),

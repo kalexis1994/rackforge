@@ -154,6 +154,7 @@ jobs:
             -p rackforge-gain \
             -p rackforge-gain-portable \
             -p rackforge-vst3
+          cargo test --locked -p rackforge-surface-runtime --example check_distribution_metadata
 
       # The two equivalence tests that hold a REAL packaged instrument to
       # its sequential fallback need their component built for wasm32, so
@@ -251,6 +252,7 @@ jobs:
           ./tools/build-windows-desktop.ps1
           -Edition Standard
           -OutputDirectory dist/windows-x86_64/standard
+          -AuditDistribution
           -RunTests
 
       - name: Build RackForge VST3 Standard
@@ -280,6 +282,7 @@ jobs:
           name: RackForge-Windows-x86_64-${{ github.sha }}
           path: |
             dist/windows-x86_64/standard/rackforge.exe
+            dist/windows-x86_64/standard/distribution.json
             dist/windows-x86_64/standard/build-info.txt
             dist/windows-x86_64/standard/bundled-plugins.txt
             dist/windows-x86_64/standard/THIRD_PARTY_NOTICES.md

@@ -5,10 +5,14 @@ param(
     [ValidateSet("Standard", "Minimal")]
     [string]$Edition = "Standard",
     [string]$OutputDirectory = "dist/windows-x86_64",
-    [switch]$RunTests
+    [switch]$RunTests,
+    [switch]$AuditDistribution
 )
 
 $ErrorActionPreference = "Stop"
+if ($AuditDistribution -and $Edition -ne "Standard") {
+    throw "Distribution auditing currently supports the Standard edition only."
+}
 $repository = Split-Path -Parent $PSScriptRoot
 $runtime = $repository
 $output = if ([System.IO.Path]::IsPathRooted($OutputDirectory)) {
@@ -156,6 +160,15 @@ if (-not (Test-Path -LiteralPath $source)) {
     throw "RackForge Desktop was not produced at $source"
 }
 Copy-Item -LiteralPath $source -Destination $outputExecutable -Force
+if ($AuditDistribution) {
+    python (Join-Path $repository "tools/audit/distribution.py") `
+        --exe $outputExecutable --driver $controllerSource `
+        --controller-manifest (Join-Path $repository "hardware/controllers/arturia-keylab-essential-mk3/package/rackforge-controller.toml") `
+        --output (Join-Path $output "distribution.json")
+    if ($LASTEXITCODE -ne 0) {
+        throw "The Windows Standard distribution audit failed."
+    }
+}
 Copy-Item -LiteralPath (Join-Path $repository "THIRD_PARTY_NOTICES.md") `
     -Destination (Join-Path $output "THIRD_PARTY_NOTICES.md") -Force
 $bundledPluginNames = @()

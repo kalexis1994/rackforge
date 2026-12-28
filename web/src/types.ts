@@ -37,6 +37,7 @@ export interface HostAudioRuntimeStatus {
     isolated: boolean;
     workers: number;
     missed_blocks: number;
+    deferred_blocks?: number;
     reason?: string;
   };
 }

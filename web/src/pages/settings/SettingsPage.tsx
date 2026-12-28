@@ -656,7 +656,10 @@ export function SettingsPage({
                       ]
                     : null,
                   runtime.render_pool && runtime.render_pool.workers > 0
-                    ? ["Late blocks", String(runtime.render_pool.missed_blocks)]
+                    ? ["Worker timeouts", String(runtime.render_pool.missed_blocks)]
+                    : null,
+                  runtime.render_pool && runtime.render_pool.workers > 0 && runtime.render_pool.deferred_blocks !== undefined
+                    ? ["Deferred blocks", String(runtime.render_pool.deferred_blocks)]
                     : null,
                 ].filter((metric): metric is [string, string] => metric !== null);
                 return (

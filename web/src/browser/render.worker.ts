@@ -6,10 +6,10 @@
  * whenever the worklet publishes a block. The worker sleeps in Atomics.wait
  * between blocks, so an idle pool costs nothing.
  *
- * Everything here is bounded and allocation-free once running: instances,
- * scratch views and the shared buffer all exist before the first block.
+ * Stable transfer ranges reuse their views across blocks.
  */
 
+import { ByteView } from "./byteView";
 import {
   HEADER,
   poolLayout,
@@ -20,6 +20,11 @@ import {
 } from "./renderPool";
 
 interface UnitInstance {
+  shared: ByteView;
+  payload: ByteView;
+  mix: ByteView;
+  report: ByteView;
+  heap: Uint8Array;
   exports: Record<string, unknown>;
   memory: WebAssembly.Memory;
   inputPtr: number;
@@ -107,6 +112,11 @@ function buildUnit(
     throw new Error("unit output width exceeds its declared mix slot");
   }
   return {
+    shared: new ByteView(),
+    payload: new ByteView(),
+    mix: new ByteView(),
+    report: new ByteView(),
+    heap: new Uint8Array(memory.buffer),
     exports,
     memory,
     inputPtr: callable(exports, "rackforge_input_ptr")(),
@@ -134,17 +144,18 @@ function renderBlock(seq: number): void {
     // A rebuilt or superseded block: contribute nothing rather than racing.
     if (Atomics.load(control, HEADER.SEQ) !== seq) return;
 
-    const memory = new Uint8Array(unit.memory.buffer);
+    if (unit.heap.buffer !== unit.memory.buffer) unit.heap = new Uint8Array(unit.memory.buffer);
+    const memory = unit.heap;
     if (sharedLen > 0) {
       memory.set(
-        bytes.subarray(layout.sharedOffset, layout.sharedOffset + sharedLen),
+        unit.shared.get(bytes.buffer, layout.sharedOffset, sharedLen),
         unit.sharedPtr,
       );
     }
     if (entry.payloadBytes > 0) {
       const payloadBase = layout.dispatchOffset + entry.unit * dispatchStride;
       memory.set(
-        bytes.subarray(payloadBase, payloadBase + entry.payloadBytes),
+        unit.payload.get(bytes.buffer, payloadBase, entry.payloadBytes),
         unit.dispatchPtr + entry.unit * dispatchStride,
       );
     }
@@ -167,7 +178,7 @@ function renderBlock(seq: number): void {
     }
     if (status >= 0) {
       const samples = frames * unit.unitChannels;
-      const mix = new Uint8Array(
+      const mix = unit.mix.get(
         unit.memory.buffer,
         unit.outputPtr,
         samples * 4,
@@ -175,7 +186,7 @@ function renderBlock(seq: number): void {
       if (Atomics.load(control, HEADER.SEQ) !== seq) return;
       bytes.set(mix, layout.mixOffset + entry.unit * mixSlotBytes);
       if (reportStride > 0) {
-        bytes.set(new Uint8Array(unit.memory.buffer, unit.reportPtr + entry.unit * reportStride, reportStride),
+        bytes.set(unit.report.get(unit.memory.buffer, unit.reportPtr + entry.unit * reportStride, reportStride),
           layout.reportOffset + entry.unit * reportStride);
       }
     }
@@ -183,8 +194,8 @@ function renderBlock(seq: number): void {
     // the block completes rather than waiting out the whole budget.
     if (Atomics.load(control, HEADER.SEQ) !== seq) return;
     if (status >= 0) Atomics.or(control, HEADER.UNIT_MASK, 1 << entry.unit);
+    // The worklet polls DONE. Only SEQ has sleeping waiters.
     Atomics.add(control, HEADER.DONE, 1);
-    Atomics.notify(control, HEADER.DONE);
   }
   if (Atomics.load(control, HEADER.SEQ) === seq) {
     Atomics.or(control, HEADER.ACK_MASK, 1 << workerIndex);

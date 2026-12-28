@@ -2978,11 +2978,11 @@ impl BrowserHost {
             self.audio.push_parameter(event);
         }
         self.sequencer_events = sequenced;
-        let active = self.store.state().active_instance_id.clone();
+        let active = self.store.state().active_instance_id.as_ref();
         let Some(index) = active.and_then(|id| {
             self.plugins
                 .iter()
-                .position(|plugin| plugin.instance_id == id)
+                .position(|plugin| &plugin.instance_id == id)
         }) else {
             return self.audio.render_silence(RenderRequest {
                 frames,
@@ -3000,14 +3000,13 @@ impl BrowserHost {
         } else {
             rackforge_core::play_output::PlayOutputTrim::UNITY
         };
-        let mut chain: Vec<&mut PluginInstance<'static>> = self
+        let chain = self
             .chain
             .iter_mut()
             .filter(|effect| effect.enabled)
-            .map(|effect| &mut effect.instance)
-            .collect();
+            .map(|effect| &mut effect.instance);
         self.audio
-            .render_through(request, &mut plugin.instance, &mut chain, trim)
+            .render_through(request, &mut plugin.instance, chain, trim)
     }
 
     fn flush_live_parameters(&mut self, force: bool) {

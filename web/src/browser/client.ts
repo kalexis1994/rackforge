@@ -357,6 +357,7 @@ interface RenderPoolReport {
   isolated: boolean;
   workers: number;
   missedBlocks: number;
+  deferredBlocks: number;
   reason?: string;
 }
 
@@ -373,6 +374,7 @@ export function renderPoolReport(): RenderPoolReport {
     isolated,
     workers: poolWorkers.length,
     missedBlocks: [...instancePools.values()].reduce((sum, pool) => sum + Atomics.load(pool.control, HEADER.MISSES), 0),
+    deferredBlocks: [...instancePools.values()].reduce((sum, pool) => sum + Atomics.load(pool.control, HEADER.DEFERRED), 0),
     reason,
   };
 }
@@ -1410,6 +1412,7 @@ export async function browserHostJson<T>(path: string, init: RequestInit = {}): 
             isolated: report.isolated,
             workers: report.workers,
             missed_blocks: report.missedBlocks,
+            deferred_blocks: report.deferredBlocks,
             ...(report.reason ? { reason: report.reason } : {}),
           };
         })(),

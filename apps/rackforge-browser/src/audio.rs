@@ -158,16 +158,16 @@ impl AudioEngine {
     /// previous block's contents: a repeated buffer is far more unpleasant
     /// than a gap.
     pub fn render(&mut self, request: RenderRequest, instance: &mut PluginInstance<'_>) -> &[f32] {
-        self.render_through(request, instance, &mut [], PlayOutputTrim::UNITY)
+        self.render_through(request, instance, std::iter::empty(), PlayOutputTrim::UNITY)
     }
 
     /// Renders the instrument through its effects, output trim and master controls.
     /// An effect that fails is bypassed so the note keeps playing.
-    pub fn render_through(
+    pub fn render_through<'effect, 'plugin: 'effect>(
         &mut self,
         request: RenderRequest,
         instance: &mut PluginInstance<'_>,
-        chain: &mut [&mut PluginInstance<'_>],
+        chain: impl Iterator<Item = &'effect mut PluginInstance<'plugin>>,
         trim: PlayOutputTrim,
     ) -> &[f32] {
         let frames = request.frames.min(self.maximum_frames);
@@ -196,8 +196,7 @@ impl AudioEngine {
 
         // Each effect reads what the stage before it wrote. Effects take no
         // MIDI: they are not played, they are passed through.
-        for effect in chain.iter_mut() {
-            self.chain_scratch.resize(samples, 0.0);
+        for effect in chain {
             self.chain_scratch[..samples].copy_from_slice(&self.output[..samples]);
             let processed = effect.process_interleaved(
                 &self.chain_scratch[..samples],

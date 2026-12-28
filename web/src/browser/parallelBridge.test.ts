@@ -29,6 +29,25 @@ function fixture() {
 }
 
 describe("instance-owned parallel workers", () => {
+  it("refreshes shared data, dispatch and mix after host memory growth", () => {
+    const f = fixture();
+    const { buffer, layout } = f.attach(f.prepare(1));
+    expect(f.api.rf_par_ready(1)).toBe(2);
+    for (const value of [1, 2, 3]) {
+      if (value === 3) f.memory.grow(1);
+      const heap = new Uint8Array(f.memory.buffer);
+      heap.set([value, value + 1], 512);
+      expect(f.api.rf_par_begin(1, 2, 1, 1, 512)).toBe(0);
+      expect(f.api.rf_par_entry(1, 0, 0, 1, 513)).toBe(0);
+      const bytes = new Uint8Array(buffer);
+      expect(bytes[layout.sharedOffset]).toBe(value);
+      expect(bytes[layout.dispatchOffset]).toBe(value + 1);
+      bytes[layout.mixOffset] = value;
+      expect(f.api.rf_par_mix_read(1, 0, 1024, 1)).toBe(0);
+      expect(heap[1024]).toBe(value);
+    }
+  });
+
   it("keeps pools and restored control state distinct even for the same module", () => {
     const f = fixture();
     const first = f.prepare(1), second = f.prepare(2);

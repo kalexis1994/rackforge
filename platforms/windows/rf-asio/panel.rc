@@ -1,0 +1,14 @@
+#include <windows.h>
+101 DIALOGEX 0, 0, 286, 139
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "RackForge  /  RF-ASIO"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Audio output", -1, 12, 10, 255, 10
+    COMBOBOX 102, 12, 23, 262, 112, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Backend", -1, 12, 46, 250, 10
+    COMBOBOX 103, 12, 59, 262, 76, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Exclusive modes need a free device. Set the sample rate and buffer size in your host.", -1, 12, 82, 259, 25
+    DEFPUSHBUTTON "Apply", IDOK, 161, 112, 54, 17
+    PUSHBUTTON "Cancel", IDCANCEL, 220, 112, 54, 17
+END

@@ -87,6 +87,8 @@ Record an anonymized event trace containing source, connection generation, comma
 
 ### R8 · Validate the installed product
 
+The [Stage 4 distribution rehearsal](distribution-audit.md) records the first package checks and remaining installation gates.
+
 The [updater](../../crates/rackforge-updater/src/lib.rs) verifies signed metadata and archive size and digest. [Store installation](../../crates/rackforge-store/src/main.rs#L99), resource provisioning and startup selection are separate steps. [Legacy SMALL assets](../../apps/rackforge-desktop/build/plugin_symbols.rs#L13) depend on `RACKFORGE_BUNDLED_PLUGIN_SYMBOLS`. With no entries, the generated lookup returns `None`. [Desktop lookup](../../apps/rackforge-desktop/src/small_symbols.rs#L11) supports installed assets and fallbacks. A build with local sibling packages can mask omissions in distributed editions.
 
 Produce a manifest per edition with host version, toolchain, feature flags, controller package and driver digest, instrument versions, runtime choice, required resources, map revision, SMALL interface and three optical tiers where declared. Exercise release archives on a clean machine without sibling checkouts and with a migrated data directory. Compare all nine instrument Homes, action bindings and program lists with installed metadata, older supported packages and intentional generic fallback. Verify custom maps survive a factory update. Interrupt staging, activation and first startup, then retry offline and roll back. Include a missing resource, unknown parameter ID and incompatible ABI. Treat rollback as unverified until this passes.

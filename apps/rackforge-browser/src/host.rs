@@ -42,7 +42,7 @@ use rackforge_core::{
 use rackforge_midi_api::controller_map::ControllerMap;
 use rackforge_midi_api::{
     IngressMidiEvent, MapLayer, MidiPacket, MidiSourceDescriptor, MidiSourceId, MidiSourceKey,
-    ParameterLinkPassThrough,
+    ParameterLinkMessage, ParameterLinkPassThrough, RelativeEncoding,
 };
 use rackforge_performance_api::{
     LibraryRevision, PERFORMANCE_SNAPSHOT_SCHEMA_VERSION, PerformanceEdit, PerformanceLibrary,
@@ -2574,17 +2574,52 @@ impl BrowserHost {
         }
     }
 
+    pub fn small_input(&mut self, code: u8) {
+        if code == 0 {
+            self.sync_controller();
+        }
+        let connecting = !self.controller.is_small();
+        let action = self.controller.small_input(code);
+        if connecting {
+            let _ = self.rebuild_parameter_links();
+        }
+        if let Some(action) = action {
+            self.apply_controller_actions(vec![action]);
+        }
+    }
+
+    pub fn small_frame(&self, frame: &mut [u8; 1036]) {
+        self.controller.small_frame(frame);
+    }
+
     pub fn controller_connect(&mut self) {
         self.sync_controller();
         self.controller.connect();
     }
 
     pub fn controller_disconnect(&mut self) {
+        let small = self.controller.is_small();
         self.controller.disconnect();
+        if small {
+            let _ = self.rebuild_parameter_links();
+        }
         self.flush_live_parameters(true);
     }
 
     pub fn push_controller_midi(&mut self, data: [u8; 3], length: u8) {
+        let small = self.controller.is_small();
+        if small && let [0xb0, 104, value] = data {
+            // The custom firmware reports signed turns, including the first one.
+            let turn = RelativeEncoding::TwosComplement.delta(value);
+            let limit = i32::from(MasterLevel::MAX);
+            let current = i32::from(self.store.state().master_level.get());
+            let next = (current + turn * limit / 127).clamp(0, limit);
+            if let Ok(level) = MasterLevel::new(next as u16) {
+                self.apply_controller_session_command(SessionCommand::SetMasterLevel { level });
+                self.sync_controller();
+            }
+            return;
+        }
         let outcome = self.controller.handle_midi(&data[..usize::from(length)]);
         let mut consumed = outcome.consumed;
         if let Ok(packet) = MidiPacket::new(0, &data[..usize::from(length)]) {
@@ -2757,6 +2792,19 @@ impl BrowserHost {
                     BROWSER_KEYLAB_SOURCE_KEY,
                     plugin.runtime.parameters(),
                 )?);
+            }
+        }
+        if self.controller.is_small() {
+            for link in compiled.iter_mut().chain(&mut map_links) {
+                if matches!(
+                    link.link.message,
+                    ParameterLinkMessage::ControlChange {
+                        controller: 96..=104
+                    }
+                ) && !link.link.mode.is_button()
+                {
+                    link.link.transform.relative = Some(RelativeEncoding::TwosComplement);
+                }
             }
         }
         self.parameter_links = compiled;
@@ -2978,11 +3026,11 @@ impl BrowserHost {
             self.audio.push_parameter(event);
         }
         self.sequencer_events = sequenced;
-        let active = self.store.state().active_instance_id.clone();
+        let active = self.store.state().active_instance_id.as_ref();
         let Some(index) = active.and_then(|id| {
             self.plugins
                 .iter()
-                .position(|plugin| plugin.instance_id == id)
+                .position(|plugin| &plugin.instance_id == id)
         }) else {
             return self.audio.render_silence(RenderRequest {
                 frames,
@@ -3000,14 +3048,13 @@ impl BrowserHost {
         } else {
             rackforge_core::play_output::PlayOutputTrim::UNITY
         };
-        let mut chain: Vec<&mut PluginInstance<'static>> = self
+        let chain = self
             .chain
             .iter_mut()
             .filter(|effect| effect.enabled)
-            .map(|effect| &mut effect.instance)
-            .collect();
+            .map(|effect| &mut effect.instance);
         self.audio
-            .render_through(request, &mut plugin.instance, &mut chain, trim)
+            .render_through(request, &mut plugin.instance, chain, trim)
     }
 
     fn flush_live_parameters(&mut self, force: bool) {

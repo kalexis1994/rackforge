@@ -7,6 +7,7 @@
  * endpoints that describe real hardware answer for a page instead.
  */
 
+import { resolveSmallPair, SmallMidi } from "./smallMidi";
 import type { SessionChannelCallbacks } from "../host";
 import { HostRequestError } from "../host";
 import engineWorkletUrl from "./engine.worklet.ts?worker&url";
@@ -53,6 +54,10 @@ import type {
 import {
   DEFAULT_WEB_BUFFER_FRAMES,
   WEB_BUFFER_STORAGE_KEY,
+  openWebAudio,
+  webAudioTiming,
+  webRenderMode,
+  webStreamHealth,
   requestedWebBufferFrames,
   validWebBufferFrames,
   webBufferChoices,
@@ -61,6 +66,8 @@ import {
 const OUTPUT_CHANNELS = 2;
 /** Where the built site keeps the storage image the host boots against. */
 const STORAGE_MANIFEST = "demo/storage.json";
+let small: SmallMidi | undefined;
+let smallIssue: string | undefined;
 const HOST_MODULE = "demo/rackforge-browser.wasm";
 
 /**
@@ -96,6 +103,22 @@ let readyRenderFrames = DEFAULT_WEB_BUFFER_FRAMES;
 function variableRenderQuantaSupported(): boolean {
   return typeof AudioContext !== "undefined" && "renderQuantumSize" in AudioContext.prototype;
 }
+
+const WEB_RENDER_MODE = "rackforge.web.audio.render_mode";
+
+function savedRenderMode(): "serial" | "auto" {
+  try {
+    return localStorage.getItem(WEB_RENDER_MODE) === "serial" ? "serial" : "auto";
+  } catch {
+    return "auto";
+  }
+}
+
+// Keep every instrument in a session on the same scheduling policy.
+const renderMode = webRenderMode(
+  typeof location === "undefined" ? "" : location.search,
+  savedRenderMode(),
+);
 
 function savedRenderFrames(): number {
   try {
@@ -355,6 +378,7 @@ interface RenderPoolReport {
   isolated: boolean;
   workers: number;
   missedBlocks: number;
+  deferredBlocks: number;
   reason?: string;
 }
 
@@ -371,6 +395,7 @@ export function renderPoolReport(): RenderPoolReport {
     isolated,
     workers: poolWorkers.length,
     missedBlocks: [...instancePools.values()].reduce((sum, pool) => sum + Atomics.load(pool.control, HEADER.MISSES), 0),
+    deferredBlocks: [...instancePools.values()].reduce((sum, pool) => sum + Atomics.load(pool.control, HEADER.DEFERRED), 0),
     reason,
   };
 }
@@ -396,6 +421,11 @@ function buildRenderPool(request: PoolRequestEvent) {
       "rackforge render pool: the page is not cross-origin isolated, so a"
         + " parallel instrument will render on the audio thread alone",
     );
+    unavailable();
+    return;
+  }
+  if (renderMode === "serial") {
+    poolReason = "Single audio thread active. Web Workers are disabled for this session.";
     unavailable();
     return;
   }
@@ -544,7 +574,11 @@ function handleEngineEvent(event: EngineEvent) {
       releaseRenderPool(event.instance, event.epoch);
       break;
     case "revision":
+      small?.invalidate();
       void publishSnapshot();
+      break;
+    case "small_frame":
+      small?.acceptFrame(event.id, event.bytes);
       break;
     case "controller_output": {
       const output = keyLabOutput;
@@ -598,10 +632,7 @@ export async function startBrowserHost(): Promise<void> {
   booting = (async () => {
     const startup = new StartupTimeline("browser");
     const requestedFrames = savedRenderFrames();
-    const audio = new AudioContext({
-      latencyHint: "interactive",
-      ...(variableRenderQuantaSupported() ? { renderSizeHint: requestedFrames } : {}),
-    } as AudioContextOptions & { renderSizeHint?: number });
+    const audio = openWebAudio(requestedFrames, variableRenderQuantaSupported());
     bootAudioContext = audio;
     // A first tap can happen while the packaged filesystem is still being
     // downloaded. Listen before the first await so that gesture is not lost.
@@ -860,6 +891,8 @@ export function sendControllerRestorePlan(
 }
 
 function releaseKeyLabForPageExit() {
+  small?.stop();
+  small = undefined;
   if (!keyLabConnected || keyLabReleaseSent) return;
   keyLabReleaseSent = true;
   // Keep the worklet coherent when it receives a final timeslice, but do not
@@ -927,11 +960,18 @@ function attachWebMidi(node: AudioWorkletNode): Promise<void> {
       midiInputNames = [...access.inputs.values()]
         .filter((input) => input.state === "connected")
         .map((input) => input.name?.trim() || "MIDI input");
-      const { input: controllerInput, output: controllerOutput } = resolveKeyLabTransport(
-        access.inputs.values(),
-        access.outputs.values(),
-        sysex,
-      );
+      const pair = resolveSmallPair(access.inputs.values(), access.outputs.values());
+      smallIssue = typeof pair === "string"
+        ? pair
+        : pair && !sysex ? "SysEx permission required for SMALL" : undefined;
+      const active = pair && typeof pair !== "string" && sysex ? pair : null;
+      if (small && (small.input !== active?.input || small.output !== active.output)) {
+        small.stop();
+        small = undefined;
+      }
+      const { input: controllerInput, output: controllerOutput } = active
+        ? { input: null, output: null }
+        : resolveKeyLabTransport(access.inputs.values(), access.outputs.values(), sysex);
       // The semantic controller profile uses ordinary channel messages and
       // remains useful without SysEx. Only LITTLE's OLED and LEDs require the
       // output plus the stronger browser permission.
@@ -942,6 +982,7 @@ function attachWebMidi(node: AudioWorkletNode): Promise<void> {
         keyLabConnected !== nextController;
 
       for (const input of access.inputs.values()) {
+        if (input === active?.input) continue;
         // Assignment makes hotplug reconciliation idempotent.
         input.onmidimessage = (event) => {
           const data = event.data;
@@ -959,6 +1000,18 @@ function attachWebMidi(node: AudioWorkletNode): Promise<void> {
 
       if (pairChanged && keyLabConnected) {
         node.port.postMessage({ kind: "controller_connection", connected: false });
+      }
+      if (active && !small) {
+        const session = new SmallMidi(active.input, active.output, (msg) => node.port.postMessage(msg));
+        small = session;
+        void fetchBytes(versionedBrowserAsset("demo/rackforge-small-midi.wasm"))
+          .then((bytes) => session.run(bytes))
+          .catch((error) => {
+            if (small !== session) return;
+            session.status = String(error);
+            session.stop();
+            console.warn(error);
+          });
       }
       keyLabInputId = controllerInput?.id ?? null;
       keyLabOutput = controllerOutput ?? null;
@@ -1372,6 +1425,7 @@ export async function browserHostJson<T>(path: string, init: RequestInit = {}): 
   if (path === "/api/v1/host/audio" && method === "GET") {
     const rate = context?.sampleRate ?? 48_000;
     const requestedFrames = savedRenderFrames();
+    const report = renderPoolReport();
     return {
       status: "ok",
       host: "browser",
@@ -1396,23 +1450,24 @@ export async function browserHostJson<T>(path: string, init: RequestInit = {}): 
         output_device: "Browser audio output",
         sample_rate_hz: rate,
         buffer_frames: requestedFrames,
+        web_render_mode: savedRenderMode(),
         output_gain_db: 0,
         midi_inputs: [...midiInputNames],
       },
       runtime: {
         running: Boolean(engine),
-        stream_health: engine ? "healthy" : "lost",
+        stream_health: webStreamHealth(Boolean(engine), report.missedBlocks, report.deferredBlocks),
+        web_render_mode: renderMode,
         sample_rate: rate,
         buffer_size_frames: engine ? activeRenderFrames : undefined,
-        render_pool: (() => {
-          const report = renderPoolReport();
-          return {
-            isolated: report.isolated,
-            workers: report.workers,
-            missed_blocks: report.missedBlocks,
-            ...(report.reason ? { reason: report.reason } : {}),
-          };
-        })(),
+        ...(engine && context ? webAudioTiming(context, activeRenderFrames) : {}),
+        render_pool: {
+          isolated: report.isolated,
+          workers: report.workers,
+          missed_blocks: report.missedBlocks,
+          deferred_blocks: report.deferredBlocks,
+          ...(report.reason ? { reason: report.reason } : {}),
+        },
       },
       runtime_status: engine ? "running" : "stopped",
     } satisfies HostAudioSettings as T;
@@ -1436,6 +1491,9 @@ export async function browserHostJson<T>(path: string, init: RequestInit = {}): 
     }
     try {
       localStorage.setItem(WEB_BUFFER_STORAGE_KEY, String(preferences.buffer_frames));
+      if (preferences.web_render_mode !== undefined) {
+        localStorage.setItem(WEB_RENDER_MODE, preferences.web_render_mode === "serial" ? "serial" : "auto");
+      }
     } catch {
       throw new HostRequestError("The browser could not save this audio setting.", 507);
     }
@@ -1446,6 +1504,8 @@ export async function browserHostJson<T>(path: string, init: RequestInit = {}): 
     if (answer.error) throw new HostRequestError(answer.error, 503);
     const runtime = !webMidiSupported
       ? "Browser · Web MIDI unavailable"
+      : small || smallIssue
+        ? `Browser · ${small?.status ?? smallIssue}`
       : keyLabDisplayConnected
         ? "Browser · connected · LITTLE active"
         : keyLabConnected

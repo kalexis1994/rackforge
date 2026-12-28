@@ -11,6 +11,7 @@
  */
 
 import { installTextCoding } from "./textCoding";
+import { RenderOutput } from "./renderOutput";
 import {
   ConsoleStdout,
   Directory,
@@ -56,6 +57,8 @@ interface HostExports {
     data2: number,
     length: number,
   ) => void;
+  rf_small_input: (gesture: number) => void;
+  rf_small_frame: () => number;
   rf_controller_connect: () => void;
   rf_controller_disconnect: () => void;
   rf_push_controller_midi: (
@@ -180,6 +183,7 @@ class RackForgeEngine extends AudioWorkletProcessor {
   #encoder = new TextEncoder();
   #channels = 2;
   #frames = 128;
+  readonly #output = new RenderOutput();
   #ready = false;
   #bootStatus: { ok: boolean; error?: string; warnings: string[] } | null = null;
   #failed = false;
@@ -278,6 +282,22 @@ class RackForgeEngine extends AudioWorkletProcessor {
         this.#parallel.flushRequests();
         this.#publishControllerOutput();
         this.#publishRevisionIfChanged();
+        break;
+      }
+      case "small_frame": {
+        const host = this.#host;
+        if (!host) break;
+        for (const code of command.gestures) host.rf_small_input(code);
+        const ptr = host.rf_small_frame();
+        this.#post({
+          kind: "small_frame",
+          id: command.id,
+          bytes: new Uint8Array(host.memory.buffer, ptr, 1036).slice(),
+        });
+        if (command.gestures.length) {
+          this.#parallel.flushRequests();
+          this.#publishRevisionIfChanged();
+        }
         break;
       }
       case "controller_connection":
@@ -540,16 +560,7 @@ class RackForgeEngine extends AudioWorkletProcessor {
       }
       return true;
     }
-    // Deinterleave: RackForge renders interleaved frames, Web Audio wants one
-    // planar buffer per channel.
-    const rendered = new Float32Array(host.memory.buffer, pointer, frames * this.#channels);
-    for (let channel = 0; channel < output.length; channel += 1) {
-      const source = Math.min(channel, this.#channels - 1);
-      const destination = output[channel];
-      for (let frame = 0; frame < frames; frame += 1) {
-        destination[frame] = rendered[frame * this.#channels + source];
-      }
-    }
+    this.#output.copy(host.memory.buffer, pointer, frames, this.#channels, output);
     return true;
   }
 }

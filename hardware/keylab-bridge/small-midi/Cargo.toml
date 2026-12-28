@@ -6,6 +6,11 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-midir = "0.11"
 serde_json = "1"
 rackforge-controller-api = { path = "../../../crates/rackforge-controller-api" }
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+midir = "0.11"

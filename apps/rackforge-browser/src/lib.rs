@@ -385,6 +385,28 @@ pub extern "C" fn rf_controller_connect() {
     });
 }
 
+#[unsafe(no_mangle)]
+pub extern "C" fn rf_small_input(code: u8) {
+    HOST.with(|host| {
+        if let Some(host) = host.borrow_mut().as_mut() {
+            host.small_input(code);
+        }
+    });
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn rf_small_frame() -> *const u8 {
+    thread_local! { static FRAME: std::cell::RefCell<[u8;1036]> = const {std::cell::RefCell::new([0;1036])}; }
+    HOST.with(|host| {
+        FRAME.with(|frame| {
+            if let Some(host) = host.borrow().as_ref() {
+                host.small_frame(&mut frame.borrow_mut());
+            }
+            frame.as_ptr().cast()
+        })
+    })
+}
+
 /// Restores the keyboard before the browser releases its MIDI output.
 #[unsafe(no_mangle)]
 pub extern "C" fn rf_controller_disconnect() {

@@ -2,7 +2,28 @@
  * a late worker never replaces a sequential instance that already has voices. */
 import { HEADER, poolLayout, writePlanEntry, type PoolGeometry, type PoolLayout, type PoolPrepare, type PoolRequest } from "./renderPool";
 
+import { ByteView } from "./byteView";
+
+// Keep the spin loop small. The worklet cannot block on Atomics.wait.
+export function collectWorkerResults(control: Int32Array, budgetMicros: number): number {
+  const active = Atomics.load(control, HEADER.ACTIVE);
+  const deadline = Date.now() + Math.max(1, budgetMicros / 1000);
+  let done = Atomics.load(control, HEADER.DONE), lap = 0;
+  while (done < active) {
+    if ((++lap & 1023) === 0 && Date.now() > deadline) {
+      // A completion can race the clock read. Recheck before recording a miss.
+      done = Atomics.load(control, HEADER.DONE);
+      if (done < active) Atomics.add(control, HEADER.MISSES, 1);
+      return done;
+    }
+    done = Atomics.load(control, HEADER.DONE);
+  }
+  return done;
+}
+
 interface Pool {
+  shared: ByteView;
+  transfers: { dispatch: ByteView; mix: ByteView; report: ByteView }[];
   instance: number;
   module: number;
   epoch: number;
@@ -20,6 +41,7 @@ interface Pool {
 }
 
 export class ParallelBridge {
+  #heap?: Uint8Array;
   #pools = new Map<number, Pool>();
   #epoch = 0;
   #memory: WebAssembly.Memory | null = null;
@@ -110,6 +132,10 @@ export class ParallelBridge {
         const geometry = { maxUnits, dispatchStride, mixSlotSamples, sharedCapacity, reportStride };
         const prepare = { sampleRate, maximumFrames, inputChannels, outputChannels };
         this.#pools.set(instance, { instance, module, epoch: ++this.#epoch, geometry, prepare,
+          shared: new ByteView(),
+          transfers: Array.from({ length: maxUnits }, () => ({
+            dispatch: new ByteView(), mix: new ByteView(), report: new ByteView(),
+          })),
           layout: poolLayout(geometry), mode: "pending", sent: false, deadline: 0,
           control: null, bytes: null, view: null, workers: 0, inFlight: false });
       },
@@ -139,7 +165,7 @@ export class ParallelBridge {
         Atomics.store(pool.control, HEADER.DONE, 0);
         Atomics.store(pool.control, HEADER.UNIT_MASK, 0);
         Atomics.store(pool.control, HEADER.ACK_MASK, 0);
-        if (sharedLen > 0) pool.bytes.set(new Uint8Array(this.#memory.buffer, sharedPtr, sharedLen), pool.layout.sharedOffset);
+        if (sharedLen > 0) pool.bytes.set(pool.shared.get(this.#memory.buffer, sharedPtr, sharedLen), pool.layout.sharedOffset);
         return 0;
       },
       rf_par_entry: (instance: number, slot: number, unit: number, length: number, pointer: number): number => {
@@ -148,12 +174,19 @@ export class ParallelBridge {
         if (slot < 0 || slot >= pool.geometry.maxUnits || unit < 0 || unit >= pool.geometry.maxUnits
           || length < 0 || length > pool.geometry.dispatchStride) return -1;
         writePlanEntry(pool.view, pool.layout, slot, unit, length);
-        if (length > 0) pool.bytes.set(new Uint8Array(this.#memory.buffer, pointer, length), pool.layout.dispatchOffset + unit * pool.geometry.dispatchStride);
+        if (length > 0) pool.bytes.set(pool.transfers[unit].dispatch.get(this.#memory.buffer, pointer, length),
+          pool.layout.dispatchOffset + unit * pool.geometry.dispatchStride);
         return 0;
       },
       rf_par_commit: (instance: number): number => {
         const pool = this.#pools.get(instance);
         if (!pool?.control) return -1;
+        // No worker owns any data for an empty plan. Keep the sequence
+        // unchanged so parked workers need not wake or acknowledge it.
+        if (Atomics.load(pool.control, HEADER.ACTIVE) === 0) {
+          pool.inFlight = false;
+          return 0;
+        }
         pool.inFlight = true;
         Atomics.add(pool.control, HEADER.BLOCKS, 1);
         Atomics.add(pool.control, HEADER.SEQ, 1);
@@ -163,14 +196,7 @@ export class ParallelBridge {
       rf_par_collect: (instance: number, budgetMicros: number): number => {
         const control = this.#pools.get(instance)?.control;
         if (!control) return 0;
-        const active = Atomics.load(control, HEADER.ACTIVE);
-        const deadline = Date.now() + Math.max(1, budgetMicros / 1000);
-        let done = Atomics.load(control, HEADER.DONE), lap = 0;
-        while (done < active) {
-          if ((++lap & 1023) === 0 && Date.now() > deadline) { Atomics.add(control, HEADER.MISSES, 1); break; }
-          done = Atomics.load(control, HEADER.DONE);
-        }
-        return done;
+        return collectWorkerResults(control, budgetMicros);
       },
       rf_par_mix_read: (instance: number, unit: number, destination: number, samples: number): number =>
         this.#read(instance, unit, destination, samples * 4, false),
@@ -193,7 +219,11 @@ export class ParallelBridge {
     const stride = report ? (pool.geometry.reportStride ?? 0) : pool.geometry.mixSlotSamples * 4;
     if (length < 0 || length > stride) return -1;
     const offset = (report ? pool.layout.reportOffset : pool.layout.mixOffset) + unit * stride;
-    new Uint8Array(this.#memory.buffer, destination, length).set(pool.bytes.subarray(offset, offset + length));
+    const buffer = this.#memory.buffer;
+    if (this.#heap?.buffer !== buffer) this.#heap = new Uint8Array(buffer);
+    const transfer = pool.transfers[unit];
+    const source = report ? transfer.report : transfer.mix;
+    this.#heap.set(source.get(pool.bytes.buffer, offset, length), destination);
     return 0;
   }
 }

@@ -1,8 +1,9 @@
 // The typing keyboard: play notes from the computer keys, laid out like a
 // piano -- the Z row is one octave (Z = C3), the Q row the next
-// (Q = middle C), sharps on the row above each. Disabled by default and
-// enabled from Settings > Input; text fields always win.
+// (Q = middle C), sharps on the row above each. Enabled by default;
+// Settings > Input can turn it off. Text fields always win.
 export const TYPING_KEYBOARD_STORAGE = "rackforge.typing-keyboard.enabled";
+let sessionOverride: boolean | undefined;
 
 export const TYPING_KEY_NOTES: Record<string, number> = {
   KeyZ: 48, KeyS: 49, KeyX: 50, KeyD: 51, KeyC: 52, KeyV: 53, KeyG: 54,
@@ -15,18 +16,20 @@ export const TYPING_KEY_NOTES: Record<string, number> = {
 };
 
 export function typingKeyboardEnabled(): boolean {
+  if (sessionOverride !== undefined) return sessionOverride;
   try {
-    return localStorage.getItem(TYPING_KEYBOARD_STORAGE) === "1";
+    return localStorage.getItem(TYPING_KEYBOARD_STORAGE) !== "0";
   } catch {
-    return false;
+    return true;
   }
 }
 
 export function setTypingKeyboardEnabled(enabled: boolean) {
   try {
     localStorage.setItem(TYPING_KEYBOARD_STORAGE, enabled ? "1" : "0");
+    sessionOverride = undefined;
   } catch {
-    /* volatile hosts still toggle for the session */
+    sessionOverride = enabled;
   }
   window.dispatchEvent(new Event("rackforge:typing-keyboard"));
 }

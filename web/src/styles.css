@@ -5512,10 +5512,12 @@ body {
   box-shadow: 0 0 12px rgba(98, 220, 145, 0.56);
 }
 
+.host-runtime-health.warning > header strong,
 .host-runtime-health.recovering > header strong {
   color: #ffd477;
 }
 
+.host-runtime-health.warning > header i,
 .host-runtime-health.recovering > header i {
   background: #ffc85c;
   box-shadow: 0 0 12px rgba(255, 200, 92, 0.5);

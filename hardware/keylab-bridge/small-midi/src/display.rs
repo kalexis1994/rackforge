@@ -1,8 +1,8 @@
 //! process-v1 SMALL adapter. Only this driver knows the physical RF packets.
-use super::{HELLO, NAME, POLL, parameters, session::Session};
+use super::{HELLO, NAME, parameters, session::Session};
 use anyhow::{Context, Result, ensure};
 use rackforge_controller_api::small::{
-    DisplayFormat, DisplayReady, FrameHeader, FrameReply, Gesture, SMALL_V1, SmallDisplay,
+    DisplayFormat, DisplayReady, FrameReply, Gesture, SMALL_V1, SmallDisplay,
 };
 use std::io::Write;
 mod stream;
@@ -22,47 +22,7 @@ const GESTURES: [Gesture; 11] = [
     Gesture::Right,
 ];
 
-#[derive(Default)]
-struct Panel {
-    sequence: u32,
-    previous: Option<[u8; 1024]>,
-    lights: [u8; 12],
-}
-
-impl Panel {
-    fn present(&mut self, header: &FrameHeader, pixels: [u8; 1024]) -> Result<Vec<u8>> {
-        let lights = header.lights.map(|rgb| rgb.map(|channel| channel >> 2));
-        let lights: [u8; 12] = lights.as_flattened().try_into()?;
-        let mut packet = vec![0; 23];
-        for (page, bytes) in pixels.as_chunks::<128>().0.iter().enumerate() {
-            let start = page * 128;
-            if self
-                .previous
-                .as_ref()
-                .is_none_or(|old| old[start..start + 128] != *bytes)
-            {
-                packet[10] |= 1 << page;
-                packet.extend(bytes);
-            }
-        }
-        if packet[10] == 0 && self.lights == lights {
-            return Ok(POLL.to_vec());
-        }
-        self.sequence = self
-            .sequence
-            .checked_add(1)
-            .context("LCD sequence exhausted")?;
-        let size = (packet.len() - 6) as u16;
-        packet[..4].copy_from_slice(b"RF\x01\x03");
-        packet[4..6].copy_from_slice(&size.to_le_bytes());
-        packet[6..10].copy_from_slice(&self.sequence.to_le_bytes());
-        packet[11..23].copy_from_slice(&lights);
-        // A rejected request terminates this session and discards the base.
-        self.previous = Some(pixels);
-        self.lights = lights;
-        Ok(packet)
-    }
-}
+use crate::panel::Panel;
 
 pub fn serve(driver: &str, display: &SmallDisplay) -> Result<()> {
     ensure!(
@@ -198,7 +158,7 @@ fn run(endpoint: &mut impl DisplayEndpoint, driver: &str, display: &SmallDisplay
 #[test]
 fn polls_do_not_advance_the_device_sequence_and_leds_are_independent() {
     let mut panel = Panel::default();
-    let mut header = FrameHeader {
+    let mut header = rackforge_controller_api::small::FrameHeader {
         sequence: 1,
         poll_controls: false,
         program_light: Default::default(),
@@ -206,7 +166,7 @@ fn polls_do_not_advance_the_device_sequence_and_leds_are_independent() {
     };
     let mut pixels = [0; 1024];
     assert_eq!(panel.present(&header, pixels).unwrap().len(), 1047);
-    assert_eq!(panel.present(&header, pixels).unwrap(), POLL);
+    assert_eq!(panel.present(&header, pixels).unwrap(), crate::POLL);
     pixels[384] = 1;
     let delta = panel.present(&header, pixels).unwrap();
     assert_eq!(delta.len(), 151);

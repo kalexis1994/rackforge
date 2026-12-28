@@ -1,6 +1,7 @@
 use super::*;
 use crate::settling_protocol::*;
 use anyhow::Context;
+#[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
 #[derive(Debug, PartialEq, Eq)]
 struct Timing {
@@ -48,7 +49,10 @@ pub(super) fn set_delay(device: &mut Device, delay: u8) -> Result<bool> {
         if timing.active == delay {
             return Ok(true);
         }
+        #[cfg(not(target_family = "wasm"))]
         std::thread::sleep(Duration::from_millis(wait_ms));
+        #[cfg(target_family = "wasm")]
+        crate::browser::delay(wait_ms);
         timing = Timing::decode(&device.exchange_raw(READ_TIMING)?)?;
     }
     ensure!(timing.requested == delay, "Unconfirmed row timing");

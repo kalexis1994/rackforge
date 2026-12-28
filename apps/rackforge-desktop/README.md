@@ -24,6 +24,13 @@ plugins or programs fall back safely without discarding the remaining session.
 
 ## Windows audio and MIDI
 
+The Windows desktop build also produces an optional RF-ASIO directory.
+Close Desktop, run its `register.ps1` from elevated x64 PowerShell, then use
+`rf-asio-settings.exe` to select an output and backend. Select **ASIO**
+and **RF-ASIO** in Desktop. The ASIO settings button opens the same panel.
+See [the driver guide](../../platforms/windows/rf-asio/README.md) for
+timing tests and troubleshooting. Linux continues to use ALSA.
+
 Desktop opens the saved Windows output through WASAPI, or the system default
 on first start, and connects the selected MIDI inputs. MIDI is delivered
 directly to the active plugin on the audio callback; plugin and preset changes

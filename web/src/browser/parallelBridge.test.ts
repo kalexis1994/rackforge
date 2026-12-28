@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ParallelBridge } from "./parallelBridge";
+import { collectWorkerResults, ParallelBridge } from "./parallelBridge";
 import { HEADER, poolLayout, type PoolRequest } from "./renderPool";
 
 function fixture() {
@@ -28,7 +28,70 @@ function fixture() {
   return { bridge, api, memory, requests, prepare, attach, retire };
 }
 
+describe("worker completion", () => {
+  it("accepts a completion during the deadline check without a false miss", () => {
+    const control = new Int32Array(new SharedArrayBuffer(HEADER.WORDS * 4));
+    control[HEADER.ACTIVE] = 1;
+    const time = vi.spyOn(Date, "now").mockReturnValueOnce(0).mockImplementation(() => {
+      Atomics.store(control, HEADER.DONE, 1);
+      return 2;
+    });
+    try {
+      expect(collectWorkerResults(control, 1000)).toBe(1);
+      expect(control[HEADER.MISSES]).toBe(0);
+    } finally {
+      time.mockRestore();
+    }
+  });
+
+  it("counts a partial block once, preserving finished units", () => {
+    const control = new Int32Array(new SharedArrayBuffer(HEADER.WORDS * 4));
+    control[HEADER.ACTIVE] = 4;
+    control[HEADER.DONE] = 3;
+    const time = vi.spyOn(Date, "now").mockReturnValueOnce(0).mockReturnValue(2);
+    try {
+      expect(collectWorkerResults(control, 1000)).toBe(3);
+      expect(control[HEADER.MISSES]).toBe(1);
+    } finally {
+      time.mockRestore();
+    }
+  });
+});
+
 describe("instance-owned parallel workers", () => {
+  it("skips empty dispatches without delaying the next active block", () => {
+    const f = fixture();
+    const { control } = f.attach(f.prepare(1));
+    expect(f.api.rf_par_ready(1)).toBe(2);
+    expect(f.api.rf_par_begin(1, 2, 0, 0, 0)).toBe(0);
+    expect(f.api.rf_par_commit(1)).toBe(0);
+    expect(control[HEADER.SEQ]).toBe(0);
+    expect(f.api.rf_par_collect(1, 1000)).toBe(0);
+    expect(f.api.rf_par_ready(1)).toBe(2);
+    expect(f.api.rf_par_begin(1, 2, 1, 0, 0)).toBe(0);
+    expect(f.api.rf_par_commit(1)).toBe(0);
+    expect(control[HEADER.SEQ]).toBe(1);
+  });
+
+  it("refreshes shared data, dispatch and mix after host memory growth", () => {
+    const f = fixture();
+    const { buffer, layout } = f.attach(f.prepare(1));
+    expect(f.api.rf_par_ready(1)).toBe(2);
+    for (const value of [1, 2, 3]) {
+      if (value === 3) f.memory.grow(1);
+      const heap = new Uint8Array(f.memory.buffer);
+      heap.set([value, value + 1], 512);
+      expect(f.api.rf_par_begin(1, 2, 1, 1, 512)).toBe(0);
+      expect(f.api.rf_par_entry(1, 0, 0, 1, 513)).toBe(0);
+      const bytes = new Uint8Array(buffer);
+      expect(bytes[layout.sharedOffset]).toBe(value);
+      expect(bytes[layout.dispatchOffset]).toBe(value + 1);
+      bytes[layout.mixOffset] = value;
+      expect(f.api.rf_par_mix_read(1, 0, 1024, 1)).toBe(0);
+      expect(heap[1024]).toBe(value);
+    }
+  });
+
   it("keeps pools and restored control state distinct even for the same module", () => {
     const f = fixture();
     const first = f.prepare(1), second = f.prepare(2);
@@ -37,6 +100,7 @@ describe("instance-owned parallel workers", () => {
     expect([...new Uint8Array(second.state)]).toEqual([2]);
     expect(f.bridge.initialized).toBe(true);
     expect(f.api.rf_par_ready(1)).toBe(2);
+    expect(f.api.rf_par_begin(1, 2, 1, 0, 0)).toBe(0);
     f.api.rf_par_commit(1);
     expect(a.control[HEADER.SEQ]).toBe(1);
     expect(b.control[HEADER.SEQ]).toBe(0);
@@ -74,6 +138,7 @@ describe("instance-owned parallel workers", () => {
     const f = fixture();
     const { control } = f.attach(f.prepare(1));
     expect(f.api.rf_par_ready(1)).toBe(2);
+    expect(f.api.rf_par_begin(1, 2, 1, 0, 0)).toBe(0);
     f.api.rf_par_commit(1);
     control[HEADER.DONE] = 1;
     control[HEADER.ACK_MASK] = 1;

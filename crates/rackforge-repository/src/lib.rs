@@ -23,6 +23,9 @@ use thiserror::Error;
 use url::Url;
 use zip::ZipArchive;
 
+mod bundled;
+pub use bundled::install_bundled_plugin;
+
 pub const REPOSITORY_SCHEMA_VERSION: u32 = 1;
 pub const REPOSITORY_CONFIG_SCHEMA_VERSION: u32 = 1;
 pub const MAX_INDEX_BYTES: usize = 4 * 1024 * 1024;
@@ -640,6 +643,12 @@ pub fn install_archive(
         artifact_sha256: selected.artifact.sha256.clone(),
     };
 
+    #[cfg(not(target_arch = "wasm32"))]
+    let _guard = bundled::lock_version(&plugin_records, &record.version)?;
+    let previous = plugin_records.join(format!("{}.previous", record.version));
+    if previous.try_exists()? && !destination.try_exists()? {
+        return Err(RepositoryError::ImmutableConflict);
+    }
     if destination.exists() {
         let existing = read_installation_record(&record_path)?;
         if existing == record {
@@ -667,14 +676,7 @@ pub fn install_archive(
     let result = (|| {
         extract_archive(bytes, &stage)?;
         validate_extracted_package(&stage, selected)?;
-        fs::rename(&stage, &destination)?;
-        if let Err(error) = write_json_atomic(&record_path, &record) {
-            // The destination was created by this transaction and has already
-            // passed archive safety checks. Without its record it is not a
-            // valid immutable installation, so roll it back completely.
-            let _ = fs::remove_dir_all(&destination);
-            return Err(error);
-        }
+        bundled::publish(&stage, &destination, &record_path, &previous, &record, None)?;
         Ok(InstalledPackage {
             path: destination,
             record,
@@ -798,26 +800,33 @@ fn install_local_archive_with(
             artifact_sha256: hex_digest(Sha256::digest(bytes).as_slice()),
         };
 
-        if destination.exists() {
-            let existing = read_installation_record(&record_path)?;
-            if existing == record {
-                return Ok(InstalledPackage {
-                    path: destination,
-                    record,
-                    already_installed: true,
-                });
+        let previous = plugin_records.join(format!("{}.previous", record.version));
+        #[cfg(not(target_arch = "wasm32"))]
+        let _guard = bundled::lock_version(&plugin_records, &record.version)?;
+        if source == LocalSource::User && previous.try_exists()? && !destination.try_exists()? {
+            return Err(RepositoryError::ImmutableConflict);
+        }
+        let existing = if destination.try_exists()? {
+            ensure_real_child(&plugin_root, &record.version)?;
+            if source == LocalSource::Official && !record_path.try_exists()? {
+                // Older hosts could stop between publishing the directory and
+                // its record. Reinstall verified bytes before granting trust.
+                None
+            } else {
+                Some(read_installation_record(&record_path)?)
             }
-            // The same bytes from another source: the package stays, and the
-            // record keeps the more trusted of the two. The official set
-            // vouches for a copy a user installed earlier; a user installing
-            // an official package again takes nothing from it.
+        } else {
+            None
+        };
+        if let Some(existing) = &existing {
             if existing.same_payload(&record) {
-                let record = if source == LocalSource::Official {
+                let record = if source == LocalSource::Official && existing != &record {
                     write_json_atomic(&record_path, &record)?;
                     record
                 } else {
-                    existing
+                    existing.clone()
                 };
+                bundled::discard_backup(&previous);
                 return Ok(InstalledPackage {
                     path: destination,
                     record,
@@ -827,21 +836,17 @@ fn install_local_archive_with(
             if source == LocalSource::User {
                 return Err(RepositoryError::ImmutableConflict);
             }
-            // The replacement is already staged and validated, so the old
-            // copy goes only once there is something to put in its place.
-            ensure_installation_not_cancelled(cancelled)?;
-            fs::remove_dir_all(&destination)?;
         }
 
-        // Rename is the transaction commit. Cancellation is deliberately
-        // checked immediately before it; after this point the record must be
-        // written so discovery can never observe a half-installed package.
         ensure_installation_not_cancelled(cancelled)?;
-        fs::rename(&stage, &destination)?;
-        if let Err(error) = write_json_atomic(&record_path, &record) {
-            let _ = fs::remove_dir_all(&destination);
-            return Err(error);
-        }
+        bundled::publish(
+            &stage,
+            &destination,
+            &record_path,
+            &previous,
+            &record,
+            existing.as_ref(),
+        )?;
         Ok(InstalledPackage {
             path: destination,
             record,
@@ -1762,18 +1767,22 @@ fn write_json_atomic(path: &Path, value: &impl Serialize) -> Result<(), Reposito
         .create_new(true)
         .write(true)
         .open(&temporary)?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    if path.exists() {
-        fs::remove_file(path)?;
+    let result = (|| {
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        // Replacing in one rename keeps the previous document visible until commit.
+        fs::rename(&temporary, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary);
     }
-    fs::rename(&temporary, path)?;
-    Ok(())
+    result.map_err(Into::into)
 }
 
 #[cfg(test)]
 mod tests {
+    mod interrupted_install;
     use super::*;
     use ed25519_dalek::{Signer, SigningKey};
     use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};

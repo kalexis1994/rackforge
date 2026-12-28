@@ -33,6 +33,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Test portable audio packet conversion on Linux
+        run: |
+          cmake -S platforms/audio -B target/audio-tests
+          cmake --build target/audio-tests
+          ctest --test-dir target/audio-tests --output-on-failure
+
       - name: Lint GitHub Actions workflows
         uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
@@ -154,6 +160,7 @@ jobs:
             -p rackforge-gain \
             -p rackforge-gain-portable \
             -p rackforge-vst3
+          cargo test --locked -p rackforge-surface-runtime --example check_distribution_metadata
 
       # The two equivalence tests that hold a REAL packaged instrument to
       # its sequential fallback need their component built for wasm32, so
@@ -240,6 +247,11 @@ jobs:
           }
           "CPAL_ASIO_DIR=$sdk" >> $env:GITHUB_ENV
 
+      - name: Test RF-ASIO on Windows
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: ./tools/build-rf-asio.ps1
+
       - name: Lint Windows Rust applications
         shell: pwsh
         run: cargo clippy --locked -p rackforge-desktop -p rackforge-vst3 --all-targets --all-features -- -D warnings
@@ -251,6 +263,7 @@ jobs:
           ./tools/build-windows-desktop.ps1
           -Edition Standard
           -OutputDirectory dist/windows-x86_64/standard
+          -AuditDistribution
           -RunTests
 
       - name: Build RackForge VST3 Standard
@@ -280,6 +293,8 @@ jobs:
           name: RackForge-Windows-x86_64-${{ github.sha }}
           path: |
             dist/windows-x86_64/standard/rackforge.exe
+            dist/windows-x86_64/standard/RF-ASIO/
+            dist/windows-x86_64/standard/distribution.json
             dist/windows-x86_64/standard/build-info.txt
             dist/windows-x86_64/standard/bundled-plugins.txt
             dist/windows-x86_64/standard/THIRD_PARTY_NOTICES.md

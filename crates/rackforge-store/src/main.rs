@@ -13,6 +13,8 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
+mod bundle;
+
 fn main() {
     if let Err(error) = run(env::args().skip(1).collect()) {
         eprintln!("RACKFORGE_STORE_ERROR {error}");
@@ -22,6 +24,9 @@ fn main() {
 
 fn run(arguments: Vec<String>) -> Result<(), String> {
     match arguments.as_slice() {
+        [command, directory, root] if command == "install-bundle" => {
+            bundle::install(Path::new(directory), Path::new(root)).map_err(|e| e.to_string())
+        }
         [command, secret, public] if command == "keygen" => keygen(secret, public),
         [command, index, secret, signature] if command == "sign" => {
             sign_index(index, secret, signature)
@@ -556,7 +561,7 @@ fn hex_digest(bytes: &[u8]) -> String {
 }
 
 fn usage() -> &'static str {
-    "usage:\n  rackforge-store keygen SECRET_KEY PUBLIC_KEY\n  rackforge-store sign INDEX_JSON SECRET_KEY INDEX_SIG\n  rackforge-store verify INDEX_JSON INDEX_SIG REPOSITORIES_TOML REPOSITORY_ID\n  rackforge-store list REPOSITORIES_TOML\n  rackforge-store install REPOSITORIES_TOML REPOSITORY_ID PLUGIN_ID STORE_ROOT [VERSION]\n  rackforge-store install-local PACKAGE.rfplugin STORE_ROOT [--official]\n  rackforge-store enable PLUGIN_ID STORE_ROOT\n  rackforge-store disable PLUGIN_ID STORE_ROOT\n  rackforge-store uninstall PLUGIN_ID STORE_ROOT\n  rackforge-store pack PACKAGE_DIRECTORY OUTPUT.rfplugin\n  rackforge-store pack-wasm PACKAGE_DIRECTORY COMPONENT_WASM OUTPUT.rfplugin [--native PLATFORM=LIBRARY]..."
+    "usage:\n  rackforge-store keygen SECRET_KEY PUBLIC_KEY\n  rackforge-store sign INDEX_JSON SECRET_KEY INDEX_SIG\n  rackforge-store verify INDEX_JSON INDEX_SIG REPOSITORIES_TOML REPOSITORY_ID\n  rackforge-store list REPOSITORIES_TOML\n  rackforge-store install REPOSITORIES_TOML REPOSITORY_ID PLUGIN_ID STORE_ROOT [VERSION]\n  rackforge-store install-bundle TRUSTED_RELEASE_DIRECTORY RACKFORGE_ROOT\n  rackforge-store install-local PACKAGE.rfplugin STORE_ROOT [--official]\n  rackforge-store enable PLUGIN_ID STORE_ROOT\n  rackforge-store disable PLUGIN_ID STORE_ROOT\n  rackforge-store uninstall PLUGIN_ID STORE_ROOT\n  rackforge-store pack PACKAGE_DIRECTORY OUTPUT.rfplugin\n  rackforge-store pack-wasm PACKAGE_DIRECTORY COMPONENT_WASM OUTPUT.rfplugin [--native PLATFORM=LIBRARY]..."
 }
 
 #[cfg(test)]

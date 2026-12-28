@@ -11,6 +11,7 @@
  */
 
 import { installTextCoding } from "./textCoding";
+import { RenderOutput } from "./renderOutput";
 import {
   ConsoleStdout,
   Directory,
@@ -180,6 +181,7 @@ class RackForgeEngine extends AudioWorkletProcessor {
   #encoder = new TextEncoder();
   #channels = 2;
   #frames = 128;
+  readonly #output = new RenderOutput();
   #ready = false;
   #bootStatus: { ok: boolean; error?: string; warnings: string[] } | null = null;
   #failed = false;
@@ -540,16 +542,7 @@ class RackForgeEngine extends AudioWorkletProcessor {
       }
       return true;
     }
-    // Deinterleave: RackForge renders interleaved frames, Web Audio wants one
-    // planar buffer per channel.
-    const rendered = new Float32Array(host.memory.buffer, pointer, frames * this.#channels);
-    for (let channel = 0; channel < output.length; channel += 1) {
-      const source = Math.min(channel, this.#channels - 1);
-      const destination = output[channel];
-      for (let frame = 0; frame < frames; frame += 1) {
-        destination[frame] = rendered[frame * this.#channels + source];
-      }
-    }
+    this.#output.copy(host.memory.buffer, pointer, frames, this.#channels, output);
     return true;
   }
 }

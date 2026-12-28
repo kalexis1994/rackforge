@@ -53,6 +53,8 @@ import type {
 import {
   DEFAULT_WEB_BUFFER_FRAMES,
   WEB_BUFFER_STORAGE_KEY,
+  openWebAudio,
+  webAudioTiming,
   requestedWebBufferFrames,
   validWebBufferFrames,
   webBufferChoices,
@@ -598,10 +600,7 @@ export async function startBrowserHost(): Promise<void> {
   booting = (async () => {
     const startup = new StartupTimeline("browser");
     const requestedFrames = savedRenderFrames();
-    const audio = new AudioContext({
-      latencyHint: "interactive",
-      ...(variableRenderQuantaSupported() ? { renderSizeHint: requestedFrames } : {}),
-    } as AudioContextOptions & { renderSizeHint?: number });
+    const audio = openWebAudio(requestedFrames, variableRenderQuantaSupported());
     bootAudioContext = audio;
     // A first tap can happen while the packaged filesystem is still being
     // downloaded. Listen before the first await so that gesture is not lost.
@@ -1404,6 +1403,7 @@ export async function browserHostJson<T>(path: string, init: RequestInit = {}): 
         stream_health: engine ? "healthy" : "lost",
         sample_rate: rate,
         buffer_size_frames: engine ? activeRenderFrames : undefined,
+        ...(engine && context ? webAudioTiming(context, activeRenderFrames) : {}),
         render_pool: (() => {
           const report = renderPoolReport();
           return {

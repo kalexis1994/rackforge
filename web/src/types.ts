@@ -25,6 +25,9 @@ export interface HostAudioRuntimeStatus {
   stream_health?: "healthy" | "recovering" | "lost" | string;
   sample_rate?: number;
   buffer_size_frames?: number;
+  block_budget_ms?: number;
+  base_latency_ms?: number;
+  output_latency_ms?: number;
   frames_per_burst?: number;
   xruns?: number;
   callback_load_percent?: number;

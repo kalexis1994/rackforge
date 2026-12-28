@@ -555,7 +555,7 @@ export function SettingsPage({
                           : audioSettings.runtime?.running &&
                               audioSettings.runtime.buffer_size_frames !== audioSettings.preferences.buffer_frames
                             ? "The active size differs from the saved choice. Reload to try it; if it still differs, this browser ignored the request."
-                            : "Available render sizes. The browser may choose a different size; check Active buffer below. Changing it requires a reload."}
+                            : "Reload to apply. Smaller blocks leave less time for DSP. The duration shown is per block. Check Active buffer below."}
                       </small> : null}
                     </label>
                   </>
@@ -621,6 +621,15 @@ export function SettingsPage({
                     : null,
                   runtime.buffer_size_frames
                     ? ["Active buffer", `${runtime.buffer_size_frames} frames`]
+                    : null,
+                  runtime.block_budget_ms !== undefined
+                    ? ["DSP block budget", `${runtime.block_budget_ms.toFixed(2)} ms`]
+                    : null,
+                  runtime.base_latency_ms !== undefined
+                    ? ["Web Audio base latency", `${runtime.base_latency_ms.toFixed(2)} ms`]
+                    : null,
+                  runtime.output_latency_ms !== undefined
+                    ? ["Estimated output latency", `${runtime.output_latency_ms.toFixed(2)} ms`]
                     : null,
                   typeof runtime.callback_load_percent === "number"
                     ? ["Audio load", `${runtime.callback_load_percent.toFixed(1)}%`]

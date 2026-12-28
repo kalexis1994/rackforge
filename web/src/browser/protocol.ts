@@ -124,6 +124,7 @@ export interface PoolAttachCommand {
 }
 
 export type EngineCommand =
+  | { kind: "small_frame"; id: number; gestures: number[] }
   | BootMessage
   | RequestMessage
   | PackageMessage
@@ -220,6 +221,7 @@ export interface PoolRequestEvent {
 }
 
 export type EngineEvent =
+  | { kind: "small_frame"; id: number; bytes: Uint8Array }
   | ReadyMessage
   | BootedMessage
   | ResponseMessage

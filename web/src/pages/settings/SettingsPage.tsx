@@ -50,6 +50,7 @@ export function SettingsPage({
   const [audioDraft, setAudioDraft] = useState<HostAudioPreferences | null>(initial.audioSettings?.preferences ?? null);
   const [audioOperation, setAudioOperation] = useState<"refresh" | "test" | "save" | "panel" | null>(null);
   const audioBusy = audioOperation !== null;
+  const [underrunBaseline, setUnderrunBaseline] = useState<number>();
   const [audioMessage, setAudioMessage] = useState<string | null>(null);
   // The tab lives in the URL so a section stays linkable. `replace` keeps
   // tab-hopping out of the back button.
@@ -295,8 +296,10 @@ export function SettingsPage({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      const webBufferChanged = IS_BROWSER_HOST &&
-        settings.preferences.buffer_frames !== audioSettings.preferences.buffer_frames;
+      const webAudioChanged = IS_BROWSER_HOST && (
+        settings.preferences.buffer_frames !== audioSettings.preferences.buffer_frames ||
+        settings.preferences.web_render_mode !== audioSettings.preferences.web_render_mode
+      );
       setAudioSettings(settings);
       // What this tab committed comes back from the host; what the other tab
       // has pending is left where the player put it.
@@ -315,8 +318,8 @@ export function SettingsPage({
       onAudioChange(settings);
       setAudioMessage(settingsTab === "midi"
         ? "MIDI settings applied."
-        : webBufferChanged && settings.runtime?.running
-          ? "Buffer preference saved. Reload RackForge to activate it; the current audio stays unchanged until then."
+        : webAudioChanged && settings.runtime?.running
+          ? "Audio preferences saved. Reload RackForge to apply them."
           : "Audio settings applied.");
     } catch (error) {
       setAudioMessage(error instanceof Error ? error.message : "Audio settings failed.");
@@ -561,6 +564,25 @@ export function SettingsPage({
                   </>
                 ) : null;
               })()}
+              {IS_BROWSER_HOST ? (
+                <label>
+                  <span>DSP processing on next start</span>
+                  <select value={audioDraft.web_render_mode ?? "auto"} onChange={(event) => setAudioDraft({
+                    ...audioDraft,
+                    web_render_mode: event.target.value === "serial" ? "serial" : "auto",
+                  })}>
+                    <option value="auto">Automatic</option>
+                    <option value="serial">Single audio thread</option>
+                  </select>
+                  <small>
+                    {audioSettings.runtime?.web_render_mode === "serial"
+                      ? "Single audio thread active. The ?dsp=serial link overrides saved settings for this launch."
+                      : audioSettings.preferences.web_render_mode === "serial"
+                        ? "Single audio thread saved. Reload to turn off the current workers."
+                        : "If workers miss blocks, try a single audio thread. Apply and reload."}
+                  </small>
+                </label>
+              ) : null}
               <label>
                 <span>Output gain</span>
                 <select value={audioDraft.output_gain_db} onChange={(event) => setAudioDraft({ ...audioDraft, output_gain_db: Number(event.target.value) })}>
@@ -614,7 +636,11 @@ export function SettingsPage({
               ) : null}
               {settingsTab === "audio" && audioSettings.runtime ? (() => {
                 const runtime = audioSettings.runtime;
-                const health = runtime.stream_health ?? (runtime.running ? "healthy" : "stopped");
+                const measured = IS_BROWSER_HOST && runtime.xruns !== undefined && underrunBaseline !== undefined
+                  ? Math.max(0, runtime.xruns - underrunBaseline) : undefined;
+                const health = measured && runtime.running
+                  ? "warning"
+                  : runtime.stream_health ?? (runtime.running ? "healthy" : "stopped");
                 const metrics = [
                   runtime.sample_rate
                     ? ["Actual rate", `${runtime.sample_rate} Hz`]
@@ -635,8 +661,9 @@ export function SettingsPage({
                     ? ["Audio load", `${runtime.callback_load_percent.toFixed(1)}%`]
                     : null,
                   typeof runtime.xruns === "number"
-                    ? ["Buffer underruns", String(runtime.xruns)]
+                    ? [IS_BROWSER_HOST ? "Underruns since start" : "Buffer underruns", String(runtime.xruns)]
                     : null,
+                  measured !== undefined ? ["New underruns", String(measured)] : null,
                   typeof runtime.midi_dropped_events === "number"
                     ? ["Dropped MIDI", String(runtime.midi_dropped_events)]
                     : null,
@@ -680,6 +707,21 @@ export function SettingsPage({
                           </div>
                         ))}
                       </dl>
+                    ) : null}
+                    {IS_BROWSER_HOST && runtime.xruns !== undefined ? (
+                      <div className="host-runtime-note">
+                        Output underruns include instrument loading. Start a new count before playing.
+                        {" "}
+                        <button className="secondary-button" type="button" onClick={() => setUnderrunBaseline(runtime.xruns)}>
+                          Measure from now
+                        </button>
+                      </div>
+                    ) : null}
+                    {IS_BROWSER_HOST && runtime.stream_health === "warning" ? (
+                      <p className="host-runtime-note">
+                        Workers missed deadlines. Counts are cumulative for the active pools.
+                        If they keep rising, select Single audio thread, apply and reload.
+                      </p>
                     ) : null}
                     {runtime.render_pool?.reason ? (
                       <p className="host-runtime-note">{runtime.render_pool.reason}</p>

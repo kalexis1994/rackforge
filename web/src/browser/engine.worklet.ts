@@ -57,6 +57,8 @@ interface HostExports {
     data2: number,
     length: number,
   ) => void;
+  rf_small_input: (gesture: number) => void;
+  rf_small_frame: () => number;
   rf_controller_connect: () => void;
   rf_controller_disconnect: () => void;
   rf_push_controller_midi: (
@@ -280,6 +282,22 @@ class RackForgeEngine extends AudioWorkletProcessor {
         this.#parallel.flushRequests();
         this.#publishControllerOutput();
         this.#publishRevisionIfChanged();
+        break;
+      }
+      case "small_frame": {
+        const host = this.#host;
+        if (!host) break;
+        for (const code of command.gestures) host.rf_small_input(code);
+        const ptr = host.rf_small_frame();
+        this.#post({
+          kind: "small_frame",
+          id: command.id,
+          bytes: new Uint8Array(host.memory.buffer, ptr, 1036).slice(),
+        });
+        if (command.gestures.length) {
+          this.#parallel.flushRequests();
+          this.#publishRevisionIfChanged();
+        }
         break;
       }
       case "controller_connection":

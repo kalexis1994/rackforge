@@ -9,11 +9,38 @@ identity, and layout support are validated before SysEx is sent, including when
 a user supplies a port selector manually. Unknown endpoints never receive
 display commands.
 
-The driver uses only the official DAW MIDI/SysEx protocol. It does not update
+The stock firmware driver uses the official DAW MIDI/SysEx protocol. It does not update
 firmware or write templates and user memories. It enters DAW Program only for
 the acquired session and restores the previous Arturia surface on exit.
 
 Protocol evidence and exact messages live in [`PROTOCOL.md`](PROTOCOL.md).
+
+## Custom firmware on the web
+
+Build the demo with `tools/build-web-demo.sh` and the browser host flag printed
+by the script. Serve it over HTTPS or loopback. Use a browser with Web MIDI,
+SysEx and WebAssembly JSPI. Close any desktop host using the controller, start
+RackForge and allow MIDI with SysEx. The controller runtime should read
+`Browser · connected · SMALL active`. Reconnect USB to retry a failed handshake.
+
+The browser selects exactly one connected input and output named
+`RackForge SMALL MIDI`. Only that pair receives RF packets. The bundled
+`rackforge-small-midi.wasm` validates firmware capabilities, sends the initial
+LCD frame and arms the scanner. It polls notes between display updates.
+The page handles USB requests and forwards channel events to the worklet.
+The host renders the 128×64 menu and four soft-key colors. Disconnecting
+releases held notes and attempts to restore the idle display.
+
+This is a bundled WebAssembly driver. A native `process-v1` executable inside
+a downloaded `.rfcontroller` cannot run in the browser. Web uses the built-in
+surface profile and base mappings. Desktop profile files, pedal calibration,
+plugin action layers and their feedback are not imported.
+
+For a smoke test, play a key and a pad, turn the ninth encoder one step each
+way and navigate the LCD. Check that the master level follows both turns.
+Unplug while holding a note, verify silence, then reconnect and close the
+page. The display should return to idle. Repeat with the stock firmware to
+check LITTLE separately.
 
 ## Development commands
 

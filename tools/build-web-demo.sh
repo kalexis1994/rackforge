@@ -19,12 +19,13 @@ done
 [ -n "$python" ] || { echo "no working python interpreter on PATH" >&2; exit 1; }
 
 echo "Building the browser host"
-cargo build --release --target wasm32-wasip1 -p rackforge-browser --manifest-path "$root/Cargo.toml"
+cargo build --release --target wasm32-wasip1 -p rackforge-browser -p rackforge-small-midi --lib --manifest-path "$root/Cargo.toml"
 
 rm -rf "$public"
 mkdir -p "$storage/plugins"
 
 cp "$root/target/wasm32-wasip1/release/rackforge_browser.wasm" "$public/rackforge-browser.wasm"
+cp "$root/target/wasm32-wasip1/release/rackforge_small_midi.wasm" "$public/rackforge-small-midi.wasm"
 
 "$python" "$root/tools/fetch-official-plugins.py" \
   --browser-demo \

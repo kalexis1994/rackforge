@@ -157,6 +157,7 @@ fn gesture_index(input: Input) -> Option<usize> {
 pub struct BrowserKeyLabController {
     menu: Menu,
     connected: bool,
+    small: bool,
     last_screen: Option<Screen>,
     output: Vec<BrowserControllerOutput>,
     gestures: GestureTracker,
@@ -272,7 +273,60 @@ impl BrowserKeyLabController {
         self.queue_current_screen(false);
     }
 
+    pub fn is_small(&self) -> bool {
+        self.small
+    }
+
+    pub fn small_input(&mut self, code: u8) -> Option<BrowserControllerAction> {
+        use Input::*;
+        if !self.small {
+            self.small = true;
+            self.menu.show_small_active_mode();
+        }
+        let inputs = [
+            Button1,
+            Button2,
+            Button3,
+            Button4,
+            Button1Long,
+            Button2Long,
+            Button3Long,
+            Button4Long,
+            EncoderPress,
+            EncoderLeft,
+            EncoderRight,
+        ];
+        if code == 12 {
+            self.menu.open_small_programs();
+        } else if let Some(&input) = inputs.get(usize::from(code).wrapping_sub(1)) {
+            self.menu.apply_small_input(input, |_| None);
+        }
+        self.menu.take_command().map(BrowserControllerAction::Menu)
+    }
+
+    pub fn small_frame(&self, frame: &mut [u8; 1036]) {
+        use rackforge_surface_runtime::small::{PixelFormat, RetainedSurface, SoftKey};
+        let screen = self.menu.render_small();
+        let lights = screen.keys.map(SoftKey::light);
+        frame[1024..].copy_from_slice(lights.as_flattened());
+        // The worklet has one surface. Rasterize only when its contents change.
+        thread_local! {
+            static LCD: std::cell::RefCell<Option<RetainedSurface>> = const { std::cell::RefCell::new(None) };
+        }
+        LCD.with(|lcd| {
+            let mut lcd = lcd.borrow_mut();
+            let surface = if let Some(surface) = lcd.as_mut() {
+                surface.update(screen, PixelFormat::MonoPages);
+                surface
+            } else {
+                lcd.insert(RetainedSurface::new(screen, PixelFormat::MonoPages))
+            };
+            frame[..1024].copy_from_slice(surface.pixels());
+        });
+    }
+
     pub fn connect(&mut self) {
+        self.small = false;
         if self.connected {
             return;
         }
@@ -283,6 +337,10 @@ impl BrowserKeyLabController {
     }
 
     pub fn disconnect(&mut self) {
+        if self.small {
+            self.parameter_mapper.reset_physical_anchors();
+        }
+        self.small = false;
         if !self.connected {
             return;
         }
@@ -428,6 +486,9 @@ impl BrowserKeyLabController {
     }
 
     fn queue_messages(&mut self, messages: Result<Vec<keylab_protocol::OutboundMessage>, String>) {
+        if self.small {
+            return;
+        }
         let Ok(messages) = messages else { return };
         self.output
             .extend(messages.into_iter().map(|message| BrowserControllerOutput {
@@ -488,6 +549,20 @@ mod tests {
         let outcome = controller.handle_midi(&[0xb0, 113, 127]);
         assert!(!outcome.consumed);
         assert!(outcome.actions.is_empty());
+    }
+
+    #[test]
+    fn small_surface_renders_without_little_messages() {
+        let mut controller = BrowserKeyLabController::default();
+        controller.small_input(0);
+        let mut frame = [0; 1036];
+        controller.small_frame(&mut frame);
+        assert!(frame[..1024].iter().any(|&pixel| pixel != 0));
+        controller.small_input(11);
+        controller.small_frame(&mut frame);
+        assert!(!controller.has_output());
+        controller.disconnect();
+        assert!(!controller.is_small());
     }
 
     #[test]

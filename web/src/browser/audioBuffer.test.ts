@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_WEB_BUFFER_FRAMES,
   openWebAudio,
+  webRenderMode,
+  webStreamHealth,
   webAudioTiming,
   requestedWebBufferFrames,
   webBufferChoices,
@@ -46,5 +48,29 @@ describe("web audio timing", () => {
     });
     expect(webAudioTiming({ ...audio, outputLatency: NaN }, 128).output_latency_ms).toBeUndefined();
     expect(webAudioTiming({ ...audio, outputLatency: 0 }, 128).output_latency_ms).toBeUndefined();
+  });
+});
+
+describe("browser DSP diagnostics", () => {
+  it("can force a sequential start without overriding a saved serial preference", () => {
+    expect(webRenderMode("?dsp=serial", "auto")).toBe("serial");
+    expect(webRenderMode("", "auto")).toBe("auto");
+    expect(webRenderMode("?dsp=unrecognized", "serial")).toBe("serial");
+  });
+
+  it("reports actual output underruns only when the browser measures them", () => {
+    const clock = { sampleRate: 48000, baseLatency: 0.01, outputLatency: 0.04 };
+    expect(webAudioTiming(clock, 256)).not.toHaveProperty("xruns");
+    for (const count of [0, 14]) {
+      expect(webAudioTiming({ ...clock, playbackStats: { underrunEvents: count } }, 256).xruns).toBe(count);
+    }
+  });
+
+  it("reports both types of pool failures and distinguishes a stopped engine", () => {
+    expect(webStreamHealth(true, 16, 14)).toBe("warning");
+    expect(webStreamHealth(true, 0, 1)).toBe("warning");
+    expect(webStreamHealth(true, 1, 0)).toBe("warning");
+    expect(webStreamHealth(true, 0, 0)).toBe("running");
+    expect(webStreamHealth(false, 16, 14)).toBe("lost");
   });
 });

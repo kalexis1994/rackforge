@@ -13,6 +13,13 @@ pub(super) struct Session {
 
 impl Session {
     pub fn open() -> Result<Self> {
+        #[cfg(target_family = "wasm")]
+        let device = Device {
+            sequence: 0,
+            refresh: false,
+            base: Default::default(),
+        };
+        #[cfg(not(target_family = "wasm"))]
         let device = Device::open(
             MidiInput::new("SMALL input")?,
             MidiOutput::new("SMALL output")?,

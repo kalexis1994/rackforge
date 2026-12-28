@@ -21,6 +21,7 @@ export interface HostAudioOutput {
 export type HostAudioInput = HostAudioOutput;
 
 export interface HostAudioRuntimeStatus {
+  web_render_mode?: "auto" | "serial";
   running?: boolean;
   stream_health?: "healthy" | "recovering" | "lost" | string;
   sample_rate?: number;
@@ -48,6 +49,7 @@ export interface HostAudioPreferences {
   output_device: string;
   sample_rate_hz: number;
   buffer_frames?: number;
+  web_render_mode?: "auto" | "serial";
   output_gain_db: number;
   input_device?: string;
   input_channels?: number[];

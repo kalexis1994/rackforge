@@ -1,15 +1,23 @@
 //! PC-side adapter for the dedicated SMALL display, never the vendor MIDI ports.
 use anyhow::{Context, Result, bail, ensure};
+#[cfg(not(target_family = "wasm"))]
 use midir::{Ignore, MidiInput, MidiOutput};
-use std::{sync::mpsc, time::Duration};
+#[cfg(not(target_family = "wasm"))]
+use std::sync::mpsc;
+use std::time::Duration;
 
+#[cfg(target_family = "wasm")]
+mod browser;
 mod control_protocol;
+#[cfg(not(target_family = "wasm"))]
 mod display;
 mod display_transfer;
+#[cfg(not(target_family = "wasm"))]
 mod emulator;
 mod frame_patch;
 mod frame_route;
 mod mapping;
+mod panel;
 mod panel_protocol;
 mod panel_settings;
 mod parameters;
@@ -22,6 +30,7 @@ mod surface;
 mod wire;
 pub use parameters::decode_changes;
 
+#[cfg(not(target_family = "wasm"))]
 pub use display::{serve, serve_emulator};
 use panel_settings::PanelSettings;
 
@@ -35,14 +44,18 @@ const PANEL_CAPS: &[u8] = b"RF\x01\x02\x06\0\x80\x40\x01\x04\x01\x0f";
 const POLL: &[u8] = b"RF\x01\x04\0\0";
 
 struct Device {
+    #[cfg(not(target_family = "wasm"))]
     _input: midir::MidiInputConnection<()>,
+    #[cfg(not(target_family = "wasm"))]
     output: midir::MidiOutputConnection,
+    #[cfg(not(target_family = "wasm"))]
     responses: mpsc::Receiver<Vec<u8>>,
     sequence: u32,
     refresh: bool,
     base: frame_patch::CommittedFrame,
 }
 impl Device {
+    #[cfg(not(target_family = "wasm"))]
     fn open(mut input: MidiInput, output: MidiOutput) -> Result<Self> {
         let sources: Vec<_> = input
             .ports()
@@ -92,6 +105,7 @@ impl Device {
             base: Default::default(),
         })
     }
+    #[cfg(not(target_family = "wasm"))]
     fn exchange_raw(&mut self, packet: &[u8]) -> Result<Vec<u8>> {
         let mut data = [0; wire::MAX_SYSEX];
         let n = wire::encode(packet, &mut data).context("Invalid SMALL packet")?;

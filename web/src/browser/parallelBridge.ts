@@ -4,6 +4,23 @@ import { HEADER, poolLayout, writePlanEntry, type PoolGeometry, type PoolLayout,
 
 import { ByteView } from "./byteView";
 
+// Keep the spin loop small. The worklet cannot block on Atomics.wait.
+export function collectWorkerResults(control: Int32Array, budgetMicros: number): number {
+  const active = Atomics.load(control, HEADER.ACTIVE);
+  const deadline = Date.now() + Math.max(1, budgetMicros / 1000);
+  let done = Atomics.load(control, HEADER.DONE), lap = 0;
+  while (done < active) {
+    if ((++lap & 1023) === 0 && Date.now() > deadline) {
+      // A completion can race the clock read. Recheck before recording a miss.
+      done = Atomics.load(control, HEADER.DONE);
+      if (done < active) Atomics.add(control, HEADER.MISSES, 1);
+      return done;
+    }
+    done = Atomics.load(control, HEADER.DONE);
+  }
+  return done;
+}
+
 interface Pool {
   shared: ByteView;
   transfers: { dispatch: ByteView; mix: ByteView; report: ByteView }[];
@@ -164,6 +181,12 @@ export class ParallelBridge {
       rf_par_commit: (instance: number): number => {
         const pool = this.#pools.get(instance);
         if (!pool?.control) return -1;
+        // No worker owns any data for an empty plan. Keep the sequence
+        // unchanged so parked workers need not wake or acknowledge it.
+        if (Atomics.load(pool.control, HEADER.ACTIVE) === 0) {
+          pool.inFlight = false;
+          return 0;
+        }
         pool.inFlight = true;
         Atomics.add(pool.control, HEADER.BLOCKS, 1);
         Atomics.add(pool.control, HEADER.SEQ, 1);
@@ -173,14 +196,7 @@ export class ParallelBridge {
       rf_par_collect: (instance: number, budgetMicros: number): number => {
         const control = this.#pools.get(instance)?.control;
         if (!control) return 0;
-        const active = Atomics.load(control, HEADER.ACTIVE);
-        const deadline = Date.now() + Math.max(1, budgetMicros / 1000);
-        let done = Atomics.load(control, HEADER.DONE), lap = 0;
-        while (done < active) {
-          if ((++lap & 1023) === 0 && Date.now() > deadline) { Atomics.add(control, HEADER.MISSES, 1); break; }
-          done = Atomics.load(control, HEADER.DONE);
-        }
-        return done;
+        return collectWorkerResults(control, budgetMicros);
       },
       rf_par_mix_read: (instance: number, unit: number, destination: number, samples: number): number =>
         this.#read(instance, unit, destination, samples * 4, false),

@@ -21,8 +21,9 @@ const files = await Promise.all(
 const wasm = await bytes("host");
 await audio.audioWorklet.addModule("engine.js");
 const clock = new SharedArrayBuffer(16);
-const samples = new SharedArrayBuffer(16 + 12 * 750 * (config.runs * 50 + 40));
+const samples = new SharedArrayBuffer(16 + 16 * 750 * (config.runs * 50 + 40));
 const stats = new Int32Array(samples);
+const policy = new Int32Array(new SharedArrayBuffer(4));
 // AudioWorklet's currentTime advances by whole blocks. Provide a separate
 // wall clock for this test only. Word 1 flags discontinuities over 100 us.
 const timer = new Worker(
@@ -48,7 +49,12 @@ const node = new AudioWorkletNode(audio, "rackforge-engine", {
   numberOfInputs: 0,
   numberOfOutputs: 1,
   outputChannelCount: [2],
-  processorOptions: { clock, samples },
+  processorOptions: {
+    clock,
+    samples,
+    policy: config.mode === "paired" ? policy.buffer : null,
+    header: HEADER,
+  },
 });
 const post = (m) => node.port.postMessage(m);
 const workers = [],
@@ -164,9 +170,15 @@ async function play() {
       ["sustain", 8, 24],
       ["dense", 12, 24],
     ]) {
-      const a = mark(),
-        start = performance.now();
+      const paired = config.mode === "paired";
+      const ranges = [];
+      const start = performance.now();
       for (let i = 0; i < steps; i++) {
+        if (paired || i === 0) {
+          const poll = paired ? (run + i) % 2 : 1;
+          Atomics.store(policy, 0, poll);
+          ranges.push({ poll, a: mark() });
+        }
         const root = [36, 41, 38, 43, 40, 45, 39, 42][i % 8];
         const keys = [0, 7, 12, 16, 19, 23, 26, 28, 31, 35, 38, 40]
           .slice(0, voices)
@@ -186,40 +198,61 @@ async function play() {
         await sleep(start + (i + 1) * 500 - performance.now());
       }
       if (voices) midi(176, 64, 0);
-      const b = mark();
-      const times = [];
-      let peak = 0,
-        stale = 0;
-      for (let i = a[0]; i < b[0]; i++) {
-        const t = stats[5 + i * 3] - stats[4 + i * 3],
-          p = stats[6 + i * 3];
-        if (p < 0 || !Number.isFinite(t))
-          throw Error("invalid audio or timing");
-        peak = Math.max(peak, p);
-        if (t <= 0) stale++;
-        else times.push(t);
+      const last = mark();
+      for (const poll of paired ? [0, 1] : [1]) {
+        const counts = [0, 0, 0, 0];
+        const times = [];
+        const poolTimes = [];
+        let peak = 0,
+          stale = 0;
+        for (let j = 0; j < ranges.length; j++) {
+          if (ranges[j].poll !== poll) continue;
+          const a = ranges[j].a;
+          const b = ranges[j + 1]?.a ?? last;
+          for (let k = 0; k < 4; k++) counts[k] += b[k] - a[k];
+          for (let i = a[0]; i < b[0]; i++) {
+            const t = stats[5 + i * 4] - stats[4 + i * 4],
+              p = stats[6 + i * 4];
+            if (p < 0 || !Number.isFinite(t))
+              throw Error("invalid audio or timing");
+            peak = Math.max(peak, p);
+            if (t <= 0) stale++;
+            else {
+              times.push(t);
+              const elapsed = stats[7 + i * 4];
+              if (elapsed > 0) poolTimes.push(elapsed);
+            }
+          }
+        }
+        times.sort((x, y) => x - y);
+        poolTimes.sort((x, y) => x - y);
+        if (config.mode !== "serial" && times.length && !poolTimes.length)
+          throw Error("no timed worker dispatches");
+        const n = times.length;
+        await log({
+          run,
+          phase,
+          ...(paired ? { policy: poll ? "adaptive" : "original" } : {}),
+          notes: (voices * steps) / (paired ? 2 : 1),
+          blocks: n + stale,
+          pool: counts[1],
+          misses: counts[2],
+          deferred: counts[3],
+          peak: peak / 1e8,
+          stale,
+          poolTimed: poolTimes.length,
+          poolP99: poolTimes[Math.floor(0.99 * poolTimes.length)] ?? 0,
+          poolMax: poolTimes.at(-1) ?? 0,
+          avg: Math.round(times.reduce((x, y) => x + y, 0) / n),
+          p99: times[Math.floor(0.99 * n)],
+          max: times.at(-1),
+          over: times.filter((t) => t > 1333).length,
+        });
+        if (!n || (voices && !peak) || peak >= 1e8)
+          throw Error("missing timing, silent or clipped phase");
+        if (config.mode !== "serial" && !counts[1])
+          throw Error("worker pool inactive");
       }
-      times.sort((x, y) => x - y);
-      const n = times.length;
-      await log({
-        run,
-        phase,
-        notes: voices * steps,
-        blocks: n + stale,
-        pool: b[1] - a[1],
-        misses: b[2] - a[2],
-        deferred: b[3] - a[3],
-        peak: peak / 1e8,
-        stale,
-        avg: Math.round(times.reduce((x, y) => x + y, 0) / n),
-        p99: times[Math.floor(0.99 * n)],
-        max: times.at(-1),
-        over: times.filter((t) => t > 1333).length,
-      });
-      if (!n || (voices && !peak) || peak >= 1e8)
-        throw Error("missing timing, silent or clipped phase");
-      if (config.mode === "parallel" && b[1] === a[1])
-        throw Error("worker pool inactive");
     }
     await sleep(2500);
   }

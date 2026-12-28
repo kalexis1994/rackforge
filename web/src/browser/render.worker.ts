@@ -241,22 +241,22 @@ self.onmessage = (event: MessageEvent<WorkerMessage>) => {
     Atomics.or(control, HEADER.READY_MASK, 1 << workerIndex);
     Atomics.notify(control, HEADER.READY_MASK);
 
-    // The block loop. Sleeping on SEQ costs nothing while the instrument is
-    // sequential or idle; a notify wakes every worker for the new block. The
-    // local binding is what lets the closure keep the non-null narrowing.
+    // Avoid a futex call for a commit that already arrived during handoff.
     const seqControl = control;
     if (!seqControl) return;
     const run = () => {
       for (;;) {
         if (closed) return;
         if (Atomics.load(seqControl, HEADER.EPOCH) !== epoch) return;
-        const wait = Atomics.wait(seqControl, HEADER.SEQ, lastSeq, 250);
-        const seq = Atomics.load(seqControl, HEADER.SEQ);
+        let seq = Atomics.load(seqControl, HEADER.SEQ);
+        if (seq === lastSeq) {
+          Atomics.wait(seqControl, HEADER.SEQ, lastSeq, 250);
+          seq = Atomics.load(seqControl, HEADER.SEQ);
+        }
+        if (Atomics.load(seqControl, HEADER.EPOCH) !== epoch) return;
         if (seq !== lastSeq) {
           lastSeq = seq;
           renderBlock(seq);
-        } else if (wait === "timed-out") {
-          continue;
         }
       }
     };

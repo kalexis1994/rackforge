@@ -14,10 +14,12 @@ if (
   !Number.isInteger(Number(runs)) ||
   Number(runs) < 1 ||
   Number(runs) > 20 ||
-  !["parallel", "serial"].includes(mode)
+  !["parallel", "serial", "paired"].includes(mode)
 )
-  throw Error("Expected DESKTOP_ROOT CHROME_PATH [1-20] [parallel|serial]");
-const assets = "web/dist/assets";
+  throw Error(
+    "Expected DESKTOP_ROOT CHROME_PATH [1-20] [parallel|serial|paired]",
+  );
+const assets = process.env.RF_DSP_ASSETS ?? "web/dist/assets";
 const bundle = (name) =>
   readFileSync(
     join(
@@ -92,7 +94,8 @@ files.set(
   "host",
   readFileSync("target/wasm32-wasip1/release/rackforge_browser.wasm"),
 );
-files.set("worker.js", bundle("render.worker"));
+const worker = bundle("render.worker");
+files.set("worker.js", worker);
 files.set(
   "pool.js",
   stripTypeScriptTypes(readFileSync("web/src/browser/renderPool.ts", "utf8")),
@@ -104,7 +107,9 @@ files.set(
   "engine.js",
   readFileSync("tools/web-dsp-probe.js", "utf8") +
     "\n" +
-    engine.replace("registerProcessor(", "probeProcessor("),
+    engine
+      .replace("registerProcessor(", "probeProcessor(")
+      .replaceAll("new WebAssembly.Instance(", "new ProbeInstance("),
 );
 let index = 0;
 for (const bytes of seed.values()) files.set("asset" + index++, bytes);
@@ -128,6 +133,7 @@ function cpuSnapshot() {
   return { idle, total };
 }
 let previous = cpuSnapshot();
+let phaseBusy;
 function stop(code) {
   clearTimeout(timer);
   process.exitCode = code;
@@ -147,15 +153,20 @@ const server = createServer((req, res) => {
       res.end();
       const result = JSON.parse(body);
       const current = cpuSnapshot();
-      if (result.phase && current.total > previous.total) {
-        result.systemBusyPct = Math.round(
+      if (
+        result.phase &&
+        result.policy !== "adaptive" &&
+        current.total > previous.total
+      ) {
+        phaseBusy = Math.round(
           100 *
             (1 -
               (current.idle - previous.idle) /
                 (current.total - previous.total)),
         );
       }
-      previous = current;
+      if (result.phase) result.systemBusyPct = phaseBusy;
+      if (result.policy !== "original") previous = current;
       console.log(JSON.stringify(result));
       if (result.done) stop(0);
       else if (result.fatal) stop(1);

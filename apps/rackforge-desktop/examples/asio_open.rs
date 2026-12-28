@@ -1,11 +1,16 @@
 //! Reproduces the desktop engine's exact stream-opening path against the
-//! Focusrite ASIO driver: same config selection, same raw stream with the
-//! device's native format. Run with the app closed.
+//! selected ASIO driver. Run with the app closed. Optional arguments are
+//! a device name substring (default Focusrite) and a fixed buffer size.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{BufferSize, SampleFormat};
 
 fn main() {
+    let mut args = std::env::args().skip(1);
+    let target = args.next().unwrap_or_else(|| "Focusrite".to_owned());
+    let buffer = args.next().map_or(BufferSize::Default, |value| {
+        BufferSize::Fixed(value.parse().expect("expected a frame count"))
+    });
     let target_rates = [44_100u32, 48_000u32];
     let host_id = cpal::available_hosts()
         .into_iter()
@@ -18,10 +23,10 @@ fn main() {
         .find(|device| {
             device
                 .name()
-                .map(|name| name.contains("Focusrite"))
+                .map(|name| name.contains(&target))
                 .unwrap_or(false)
         })
-        .expect("no Focusrite ASIO device");
+        .unwrap_or_else(|| panic!("no matching ASIO device for {target}"));
     println!("device: {}", device.name().unwrap());
     for rate in target_rates {
         let supported = device
@@ -44,9 +49,9 @@ fn main() {
         let sample_format = supported.sample_format();
         let mut config: cpal::StreamConfig =
             supported.with_sample_rate(cpal::SampleRate(rate)).into();
-        config.buffer_size = BufferSize::Default;
+        config.buffer_size = buffer;
         println!(
-            "{rate} Hz: trying {} ch, {:?}, buffer Default",
+            "{rate} Hz: trying {} ch, {:?}, buffer {buffer:?}",
             config.channels, sample_format
         );
         match device.build_output_stream_raw(

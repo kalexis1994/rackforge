@@ -160,6 +160,7 @@ if (-not (Test-Path -LiteralPath $source)) {
     throw "RackForge Desktop was not produced at $source"
 }
 Copy-Item -LiteralPath $source -Destination $outputExecutable -Force
+& (Join-Path $PSScriptRoot 'build-rf-asio.ps1') -OutputDirectory (Join-Path $output 'RF-ASIO') -Configuration $Configuration
 if ($AuditDistribution) {
     python (Join-Path $repository "tools/audit/distribution.py") `
         --exe $outputExecutable --driver $controllerSource --strict-bindings `

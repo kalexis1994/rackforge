@@ -60,9 +60,16 @@ fn held_note_synth(value: f32, echo: bool) -> String {
       (func (export "rackforge_reset") (result i32) i32.const 0 global.set $on
         i32.const 0 global.set $pedal i32.const 0 global.set $down
         i32.const 0 global.set $repeat i32.const 0)
-      (func (export "rackforge_resource_begin") (param i32 i64) (result i32) i32.const -3)
-      (func (export "rackforge_resource_write") (param i64 i32) (result i32) i32.const -3)
-      (func (export "rackforge_resource_end") (result i32) i32.const -3)
+      ;; A small catalog delivered in a single resource chunk.
+      (global $catalog_size (mut i32) (i32.const 0))
+      (func (export "rackforge_resource_begin") (param i32 i64) (result i32) i32.const 0)
+      (func (export "rackforge_resource_write") (param i64 i32) (result i32)
+        local.get 1 global.set $catalog_size
+        i32.const 9216 i32.const 8192 local.get 1 memory.copy i32.const 0)
+      (func (export "rackforge_resource_end") (result i32) i32.const 0)
+      (func (export "rackforge_preset_catalog") (result i32)
+        i32.const 8192 i32.const 9216 global.get $catalog_size memory.copy
+        global.get $catalog_size)
       (func (export "rackforge_load_preset") (param i32) (result i32) i32.const 0)
       (func (export "rackforge_save_state") (result i32) i32.const 0)
       (func (export "rackforge_load_state") (param i32) (result i32) i32.const 0)
@@ -197,6 +204,26 @@ preset_catalog = "metadata/presets.json"
     // SAFETY: portable wasm-v1 packages execute inside the sandbox.
     let loaded = unsafe { LoadedPlugin::load(&package, None, &BTreeMap::new(), None) }.unwrap();
     Box::leak(Box::new(loaded))
+}
+
+#[test]
+fn resource_delivery_refreshes_the_catalog_used_for_preset_selection() {
+    let plugin = instrument("org.rackforge.catalog", 0.25);
+    let mut instance = plugin.create_instance().unwrap();
+    assert!(instance.load_preset("added").is_err());
+    let path = std::env::temp_dir().join(format!("rackforge-catalog-{}.json", std::process::id()));
+    fs::write(
+        &path,
+        r#"{"schema_version":1,"banks":[{"id":"user","name":"User","order":0}],
+        "presets":[{"id":"added","name":"Added","bank":"user","order":0}]}"#,
+    )
+    .unwrap();
+    let result = instance.load_resource_file("bank", &path);
+    fs::remove_file(path).unwrap();
+    result.unwrap();
+    assert_eq!(instance.preset_catalog().unwrap().presets[0].id, "added");
+    instance.load_preset("added").unwrap();
+    assert!(instance.load_preset("init").is_err());
 }
 
 fn slot(

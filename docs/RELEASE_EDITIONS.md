@@ -1,9 +1,10 @@
 # RackForge Release Contents
 
 Every Standard release includes Concert Grand and the pinned portable plugins.
-Windows Desktop x64 and Raspberry Pi ARM64 also include RF-FM1. Its native
-package includes both binaries and the Felucca firmware. The VST3, Android,
-Linux x86-64 and browser builds support only the portable set.
+RF-FM1 runs natively on Windows Desktop x64 and Raspberry Pi ARM64. VST3,
+Android, Linux x86-64 and the browser use its WebAssembly build. Both variants
+include Felucca 1.8.5. VST3 installs the portable variant in a separate store
+to preserve the native Desktop package at the same version.
 The host, shared Web interface, Plugin Manager, platform audio and MIDI support,
 performance documents, and bundled controller integration are included too.
 Players can install other portable plugins later.
@@ -29,7 +30,9 @@ the packages twice is how a check goes stale: the first version of this one
 named RF-106 alone, and by the time it ran the builds also carried RF-5, so it
 would have rejected a correct artifact. Adding an official instrument now
 means editing the pins. For a native package, `native_binaries` maps desktop
-targets to binary paths. Use the same `--target` when fetching and verifying
+targets to binary paths. A `portable_asset` and its own `portable_sha256`
+select the WebAssembly variant for the other targets. The updater checks
+both assets before changing the pin. Use the same `--target` when fetching and verifying
 the bundle. Each desktop target has a separate staging directory so a later
 portable build cannot pick up a native plugin from the cache.
 

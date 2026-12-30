@@ -97,6 +97,31 @@ class RewritePinTests(unittest.TestCase):
 
 
 class ReleaseAssetTests(unittest.TestCase):
+    def test_native_and_portable_checksums_move_together(self):
+        pin = next(p for p in MODULE.OFFICIAL_PLUGINS if p.get("portable_asset"))
+        repo = pin["url"].split("/releases/")[0]
+        base = repo + "/releases/download/v9.8.7/"
+        assets = [{"name": name, "browser_download_url": base + name}
+                  for name in (pin["filename"], pin["portable_asset"])]
+        release = {"tag_name": "v9.8.7", "assets": assets}
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(MODULE, "OFFICIAL_PLUGINS", (pin,)),
+            mock.patch.object(MODULE, "latest_release", return_value=release),
+            mock.patch.object(MODULE, "download"),
+            mock.patch.object(MODULE, "validate_contents") as validate,
+            mock.patch.object(MODULE, "sha256", side_effect=["native", "wasm"]),
+        ):
+            source = Path(folder) / "test.py"
+            source.write_bytes(SCRIPT.read_bytes())
+            MODULE.update_pins(source)
+            text = source.read_text(encoding="utf-8")
+            self.assertIn('"portable_sha256": "wasm"', text)
+            self.assertIn('"sha256": "native"', text)
+            self.assertIn("releases/download/v9.8.7/" + pin["filename"], text)
+            self.assertNotIn("native_binaries", validate.call_args.args[1])
+            self.assertIn("component.wasm", validate.call_args.args[1]["required"])
+
     def test_native_release_needs_both_declared_binaries(self):
         binaries = {"windows-x86_64": "lib/test.dll", "linux-aarch64": "lib/test.so"}
         plugin = {"plugin_id": "test", "native_binaries": binaries, "required": ()}
@@ -161,6 +186,7 @@ class DefaultPackageRoutingTests(unittest.TestCase):
                     MODULE.main()
                 names = [call.args[1]["filename"] for call in fetch.call_args_list]
                 self.assertEqual(names.count("RF-FM1.rfplugin"), int(expected))
+                self.assertEqual(names.count("RF-FM1-Portable.rfplugin"), int(not expected))
                 self.assertEqual(names.count("RF-8.rfplugin"), 1)
 
     def test_default_is_carried_once_outside_the_other_packages(self):

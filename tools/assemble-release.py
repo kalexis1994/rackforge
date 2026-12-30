@@ -100,9 +100,12 @@ def check_pins_against_artifact(pins: tuple, assets: str) -> None:
     Linux carries the portable set. The Pi archive also contains the native
     bundle shared with Windows Desktop. CI checks the names in each artifact.
     """
-    portable = tuple(p for p in pins if "native_binaries" not in p)
+    portable = tuple(
+        dict(p, filename=p["portable_asset"]) if "portable_asset" in p else p
+        for p in pins if "native_binaries" not in p or "portable_asset" in p
+    )
     check_archive_versions(portable, assets, "Linux-x86_64")
-    if len(portable) != len(pins):
+    if any("native_binaries" in p for p in pins):
         check_archive_versions(pins, assets, "RaspberryPi-arm64")
 
 
@@ -142,8 +145,8 @@ def notes_header(pins: tuple, tag: str, commit: str) -> str:
         return (f"[{str(plugin['filename']).removesuffix('.rfplugin')} {plugin['version']}]"
                 f"({upstream_repository(str(plugin['url']))})")
 
-    bundled = [link(p) for p in pins if "native_binaries" not in p]
-    native = [link(p) for p in pins if "native_binaries" in p]
+    bundled = [link(p) for p in pins if "native_binaries" not in p or "portable_asset" in p]
+    native = [link(p) for p in pins if "native_binaries" in p and "portable_asset" not in p]
     return "\n".join(
         [
             f"RackForge {tag} Preview, built and verified by GitHub Actions from commit `{commit}`.",

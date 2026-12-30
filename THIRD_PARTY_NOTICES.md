@@ -15,7 +15,7 @@ software component separate from RackForge. The pinned versions are listed in
 | `RF-5.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-5> | GPL-3.0-only |
 | `RF-7.rfplugin` | <https://github.com/kalexis1994/RF-7> | GPL-3.0-only |
 | `RF-8.rfplugin` | <https://github.com/kalexis1994/RF-8> | No license declared upstream |
-| `RF-FM1.rfplugin` | <https://github.com/kalexis1994/RF-FM1> | Windows Desktop and Raspberry Pi. See `LICENSE.fm1-emu` (MIT) and `firmware/LICENSING.md` for Felucca and its dependencies. |
+| `RF-FM1.rfplugin` and `RF-FM1-Portable.rfplugin` | <https://github.com/kalexis1994/RF-FM1> | See `LICENSE.fm1-emu` (MIT) and `firmware/LICENSING.md` for Felucca and its dependencies. |
 | `RF-D.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-d> | No license declared upstream |
 | `RF-Organ.rfplugin` | <https://github.com/kalexis1994/RF-Organ> | GPL-2.0-or-later |
 | `RF-Tines.rfplugin` | <https://github.com/kalexis1994/RF-Tines> | Proprietary, all rights reserved |

@@ -483,8 +483,16 @@ fn install_bundled_packages_at(root: &Path) -> Result<Vec<PathBuf>> {
             // it a store left holding an older build of the same version made
             // every install fail, and a plug-in with no instruments has no
             // model, no view and nothing to draw: the editor opened black.
+            // Desktop and VST3 share a root. A portable variant must never
+            // overwrite a native package with the same identity and version.
+            let variant_store = root.join("vst3-portable-store");
+            let destination = if name.ends_with("-Portable") {
+                &variant_store
+            } else {
+                &store
+            };
             installed.push(
-                install_official_archive(&store, bytes)
+                install_official_archive(destination, bytes)
                     .with_context(|| format!("installing bundled VST3 plugin {name}"))?
                     .path,
             );

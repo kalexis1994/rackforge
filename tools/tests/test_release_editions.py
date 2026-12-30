@@ -83,10 +83,12 @@ class PinnedOfficialSetTests(unittest.TestCase):
         portable = MODULE.pinned_official_filenames()
         self.assertIn("RF-8.rfplugin", portable)
         self.assertNotIn("RF-FM1.rfplugin", portable)
+        self.assertIn("RF-FM1-Portable.rfplugin", portable)
         for target in ("windows-x86_64", "linux-aarch64"):
             desktop = MODULE.pinned_official_filenames(target)
             self.assertIn("RF-8.rfplugin", desktop)
             self.assertIn("RF-FM1.rfplugin", desktop)
+            self.assertNotIn("RF-FM1-Portable.rfplugin", desktop)
             with self.assertRaisesRegex(ValueError, "missing: .*RF-FM1"):
                 MODULE.verify("standard", portable, desktop)
             with self.assertRaisesRegex(ValueError, "unexpected: .*RF-FM1"):

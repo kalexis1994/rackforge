@@ -164,12 +164,14 @@ OFFICIAL_PLUGINS = (
             "windows-x86_64": "lib/rf_fm1_plugin.dll",
             "linux-aarch64": "lib/librf_fm1_plugin.so",
         },
-        "version": "0.3.17",
+        "portable_asset": "RF-FM1-Portable.rfplugin",
+        "portable_sha256": "1b8eb684a0b3b01d94ecddb2a1799f66f8934959344f731ce9e755889e07a70b",
+        "version": "0.3.18",
         "url": (
             "https://github.com/kalexis1994/RF-FM1/"
-            "releases/download/v0.3.17/RF-FM1.rfplugin"
+            "releases/download/v0.3.18/RF-FM1.rfplugin"
         ),
-        "sha256": "c5b8c20040d4f1b460a7cf058c8a1ff13551681e4dc97becf3098c98321a2283",
+        "sha256": "6a2ac990c759a7a3a91e0fa856f49b12f3bb2e090ec0090d6a9c7f2bb2a7beed",
         "required": (
             "rackforge-plugin.toml",
             "metadata/runtime.json",
@@ -700,6 +702,7 @@ def rewrite_pin(
     version: str,
     url: str,
     digest: str,
+    portable_digest: str | None = None,
 ) -> None:
     """Moves one plugin's pin, and only that plugin's."""
     text = source.read_text(encoding="utf-8")
@@ -733,6 +736,11 @@ def rewrite_pin(
     if urls != 1:
         raise RuntimeError(f"could not find the URL in the pin for {plugin['plugin_id']}")
     updated = re.sub(r'"sha256": "[^"]+"', f'"sha256": "{digest}"', updated, count=1)
+    if portable_digest:
+        updated, count = re.subn(r'"portable_sha256": "[^"]+"',
+                                 f'"portable_sha256": "{portable_digest}"', updated, count=1)
+        if count != 1:
+            raise RuntimeError(f"missing portable checksum for {plugin['plugin_id']}")
     if updated == block:
         raise RuntimeError(f"could not rewrite the pin for {plugin['plugin_id']}")
     source.write_text(text[:start] + updated + text[end:], encoding="utf-8")
@@ -768,19 +776,41 @@ def update_pins(source: Path) -> None:
             # promise about bytes nobody has looked at yet.
             validate_contents(staged, plugin, newest)
             digest = sha256(staged)
-        rewrite_pin(source, plugin, newest, url, digest)
+            if "portable_asset" in plugin:
+                portable = portable_variant(dict(plugin, url=url))
+                if assets.get(portable["filename"]) != portable["url"]:
+                    raise RuntimeError(f"missing portable asset {portable['filename']} in {repository}")
+                staged = Path(temporary) / portable["filename"]
+                download(portable["url"], staged)
+                validate_contents(staged, portable, newest)
+                rewrite_pin(source, plugin, newest, url, digest, sha256(staged))
+            else:
+                rewrite_pin(source, plugin, newest, url, digest)
         print(
             f"OFFICIAL_PLUGIN_PINNED id={plugin['plugin_id']} "
             f"{plugin['version']} -> {newest} sha256={digest}"
         )
 
 
+def portable_variant(plugin: dict) -> dict:
+    variant = plugin.copy()
+    variant.pop("native_binaries")
+    variant["filename"] = plugin["portable_asset"]
+    variant["url"] = plugin["url"].rsplit("/", 1)[0] + "/" + variant["filename"]
+    variant["sha256"] = plugin["portable_sha256"]
+    variant["required"] = (*plugin["required"], "component.wasm")
+    return variant
+
+
 def plugins_for_target(target: str) -> tuple:
     """Portable packages run everywhere. Native packages require a matching desktop."""
-    return tuple(
-        plugin for plugin in OFFICIAL_PLUGINS
-        if "native_binaries" not in plugin or target in plugin["native_binaries"]
-    )
+    result = []
+    for plugin in OFFICIAL_PLUGINS:
+        if "native_binaries" not in plugin or target in plugin["native_binaries"]:
+            result.append(plugin)
+        elif "portable_asset" in plugin:
+            result.append(portable_variant(plugin))
+    return tuple(result)
 
 
 def main() -> None:

@@ -1003,7 +1003,7 @@ impl BrowserHost {
                 values.push(PluginParameterValue { index, value });
             }
             return Ok(ControlResponse::PluginParameters {
-                panel_base64: None,
+                panel_base64: panel_snapshot(instance)?,
                 instance_id: instance_id.clone(),
                 schema: Box::new(schema),
                 values,
@@ -1021,7 +1021,7 @@ impl BrowserHost {
             values.push(PluginParameterValue { index, value });
         }
         Ok(ControlResponse::PluginParameters {
-            panel_base64: None,
+            panel_base64: panel_snapshot(&mut plugin.instance)?,
             instance_id: instance_id.clone(),
             schema: Box::new(schema),
             values,
@@ -3174,6 +3174,19 @@ struct Failure {
     code: ControlErrorCode,
     message: String,
     current_revision: Option<Revision>,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn panel_snapshot(instance: &mut PluginInstance<'_>) -> Result<Option<String>, Failure> {
+    instance
+        .panel_snapshot()
+        .map(|packet| packet.map(|bytes| STANDARD.encode(bytes)))
+        .map_err(|error| Failure::new(ControlErrorCode::Internal, format!("{error:#}")))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn panel_snapshot(_: &mut PluginInstance<'_>) -> Result<Option<String>, Failure> {
+    Ok(None)
 }
 
 impl Failure {

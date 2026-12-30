@@ -347,12 +347,12 @@ OFFICIAL_PLUGINS = (
     {
         "filename": "RF-Soundfonts.rfplugin",
         "plugin_id": "org.rackforge.rf-soundfonts",
-        "version": "0.7.1",
+        "version": "0.9.0",
         "url": (
             "https://github.com/kalexis1994/rackforge-plugin-rf-soundfonts/"
-            "releases/download/v0.7.1/RF-Soundfonts.rfplugin"
+            "releases/download/v0.9.0/RF-Soundfonts.rfplugin"
         ),
-        "sha256": "75d3554f81e907b93a6e50e8e6e6b5704259e4932b19143d55dda8849e805332",
+        "sha256": "9aedc1ddf1d45a46464dfedd9b52a31399562dced12e27615ef1bd1a47d47050",
         # The demo downloads its extracted packages at startup. The factory
         # SoundFont expands to 118 MB and can be installed separately.
         "browser_demo": False,
@@ -375,6 +375,7 @@ OFFICIAL_PLUGINS = (
             "web/app.js",
             "web/styles.css",
             "web/Strait-Regular.ttf",
+            "web/bank-collections.js",
             "web/bank-presentations.json",
             "web/banks/ydp-grand-piano/presentation.json",
             "web/banks/ydp-grand-piano/artwork.png",

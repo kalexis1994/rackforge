@@ -60,6 +60,7 @@ const EXPORTS = [
   "rackforge_parallel_unit_channels",
   "rackforge_parallel_report_stride",
   "rackforge_parallel_report_ptr",
+  "rackforge_panel_snapshot",
 ] as const;
 
 interface PluginInstance {

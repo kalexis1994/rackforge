@@ -114,8 +114,9 @@ Standard builds include:
 - **RF-7**, a six-operator FM instrument with a voice editor and cartridge reader.
 - **RF-8**, an eight-voice synthesizer inspired by the Roland Jupiter-8, with
   two oscillators per voice, 96 programs and a clocked arpeggiator.
-- **RF-FM1** (Windows Desktop x64 and Raspberry Pi ARM64), an FM-1 emulator
-  with Felucca 1.8.5, a live LCD and support for local firmware.
+- **RF-FM1**, an FM-1 emulator with Felucca 1.8.5 and support for local firmware.
+  It uses native builds on Windows Desktop and Raspberry Pi and WebAssembly
+  on other targets, including the browser demo.
 - **RF-D**, a virtual-analog synthesizer inspired by the Minimoog Model D,
   with three oscillators, mono and poly modes, and 40 factory programs.
 - **RF-Organ**, a physically modelled tonewheel organ: two drawbar manuals and

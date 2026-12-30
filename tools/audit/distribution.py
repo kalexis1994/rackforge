@@ -32,8 +32,18 @@ def release_pins(source, target="windows-x86_64"):
     pins = {entry["sha256"]: entry for entry in entries}
     if not pins or len(pins) != len(entries) or len({p["plugin_id"] for p in entries}) != len(entries):
         raise ValueError("empty or duplicate release pins")
-    return {digest: pin for digest, pin in pins.items()
-            if "native_binaries" not in pin or target in pin["native_binaries"]}
+    selected = {}
+    for digest, pin in pins.items():
+        if "native_binaries" not in pin or target in pin["native_binaries"]:
+            selected[digest] = pin
+        elif "portable_asset" in pin:
+            variant = dict(pin, sha256=pin["portable_sha256"], filename=pin["portable_asset"],
+                           required=(*pin["required"], "component.wasm"))
+            del variant["native_binaries"]
+            if variant["sha256"] in pins or variant["sha256"] in selected:
+                raise ValueError("duplicate portable checksum")
+            selected[variant["sha256"]] = variant
+    return selected
 
 
 def embedded_packages(image):

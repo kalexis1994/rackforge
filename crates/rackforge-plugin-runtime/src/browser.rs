@@ -91,6 +91,7 @@ pub mod export {
     /// does not export either, and the host then copies nothing back.
     pub const PARALLEL_REPORT_STRIDE: i32 = 45;
     pub const PARALLEL_REPORT_PTR: i32 = 46;
+    pub const PANEL_SNAPSHOT: i32 = 47;
 }
 
 /// Raw imports the embedding page must supply.
@@ -897,6 +898,21 @@ impl PortableInstance {
             .raw
             .call_1(export::LOAD_PRESET, id.len() as i32, "load_preset")?;
         check_status(status, "load_preset")
+    }
+
+    /// Optional opaque display packet, copied between render calls on request.
+    pub fn panel_snapshot(&mut self, maximum: usize) -> Result<Option<Vec<u8>>> {
+        if !self.raw.export_present(export::PANEL_SNAPSHOT) {
+            return Ok(None);
+        }
+        let length = self.raw.call_0(export::PANEL_SNAPSHOT, "panel_snapshot")?;
+        if length == 0 {
+            return Ok(None);
+        }
+        if length < 0 || length as usize > self.capacity_transfer_bytes.min(maximum) {
+            bail!("portable plugin returned an invalid panel length {length}");
+        }
+        self.read_transfer(length as usize).map(Some)
     }
 
     pub fn save_state(&mut self) -> Result<Vec<u8>> {

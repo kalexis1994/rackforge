@@ -887,6 +887,16 @@ impl PluginInstance<'_> {
         None
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub fn panel_snapshot(&mut self) -> Result<Option<Vec<u8>>> {
+        match &mut self.backend {
+            PluginInstanceBackend::Native(_) => Ok(None),
+            PluginInstanceBackend::Portable(instance) => instance
+                .instance
+                .panel_snapshot(rackforge_plugin_api::abi::MAX_PANEL_BYTES),
+        }
+    }
+
     pub fn get_parameter(&mut self, index: u32) -> Result<f64> {
         match &mut self.backend {
             PluginInstanceBackend::Native(instance) => instance.get_parameter(index),

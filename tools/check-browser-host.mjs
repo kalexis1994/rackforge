@@ -70,6 +70,7 @@ const EXPORTS = [
   "rackforge_parallel_unit_channels",
   "rackforge_parallel_report_stride",
   "rackforge_parallel_report_ptr",
+  "rackforge_panel_snapshot",
 ];
 
 const [, , hostPath, storagePath, packagePath] = process.argv;
@@ -675,6 +676,32 @@ if (rfD) {
     selected.status === "command_applied" && note.status === "virtual_midi_accepted" && rfDPeak > 0.001,
     `peak ${rfDPeak}`,
   );
+  request({ op: "release_virtual_midi", client_id: "check.browser-host" });
+}
+
+const fm1 = sessionInstances.find((instance) => instance.plugin_id === "org.rackforge.rffm1");
+check("the bundle loads RF-FM1", Boolean(fm1));
+if (fm1) {
+  const selected = dispatch({ type: "select_plugin", instance_id: fm1.instance_id });
+  check("it selects RF-FM1", selected.status === "command_applied", selected.message);
+  // The firmware starts audio before it paints the LCD. A single-colour
+  // frame is a 49-byte header followed by one four-byte run.
+  let panel = Buffer.alloc(0);
+  for (let tick = 0; tick < 30 && panel.length <= 53; tick++) {
+    for (let block = 0; block < 38; block++) peak(128);
+    const parameters = request({ op: "plugin_parameters", instance_id: fm1.instance_id });
+    panel = Buffer.from(parameters.panel_base64 ?? "", "base64");
+  }
+  check("RF-FM1 publishes a live LCD", panel.length > 53 && panel[0] === 1);
+  const note = request({
+    op: "virtual_midi",
+    client_id: "check.browser-host",
+    message: { status: 0x90, data1: 60, data2: 100 },
+  });
+  let fmPeak = 0;
+  for (let block = 0; block < 48; block++) fmPeak = Math.max(fmPeak, peak(128));
+  check("RF-FM1 plays Felucca", note.status === "virtual_midi_accepted" && fmPeak > 0.001,
+    `peak ${fmPeak}`);
   request({ op: "release_virtual_midi", client_id: "check.browser-host" });
 }
 

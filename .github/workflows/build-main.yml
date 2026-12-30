@@ -279,7 +279,7 @@ jobs:
         if: github.event_name != 'pull_request'
         shell: pwsh
         run: |
-          python tools/verify-release-edition.py --edition standard `
+          python tools/verify-release-edition.py --edition standard --target windows-x86_64 `
             --manifest dist/windows-x86_64/standard/bundled-plugins.txt `
             --expect-official
           python tools/verify-release-edition.py --edition standard `
@@ -666,7 +666,7 @@ jobs:
         run: |
           python3 tools/verify-release-edition.py \
             --edition standard \
-            --archive dist/raspberry-pi/standard/RackForge-RaspberryPi-arm64.tar.gz \
+            --target linux-aarch64 --archive dist/raspberry-pi/standard/RackForge-RaspberryPi-arm64.tar.gz \
             --expect-official
 
       - name: Upload Raspberry Pi Standard bundle

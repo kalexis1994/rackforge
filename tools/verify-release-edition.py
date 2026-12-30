@@ -65,7 +65,7 @@ def verify(edition: str, actual: list[str], expected: list[str]) -> None:
         raise ValueError("Standard plugin set does not match (" + "; ".join(details) + ")")
 
 
-def pinned_official_filenames() -> list[str]:
+def pinned_official_filenames(target: str = "portable") -> list[str]:
     """The official packages the build pins, read from the pins themselves.
 
     Writing this list out by hand is what made the first version of this
@@ -79,7 +79,7 @@ def pinned_official_filenames() -> list[str]:
         raise ValueError(f"cannot read the official plugin pins at {pins}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return [str(plugin["filename"]) for plugin in module.OFFICIAL_PLUGINS]
+    return [str(plugin["filename"]) for plugin in module.plugins_for_target(target)]
 
 
 def parse_args() -> argparse.Namespace:
@@ -89,6 +89,8 @@ def parse_args() -> argparse.Namespace:
     source.add_argument("--archive", type=Path)
     source.add_argument("--manifest", type=Path)
     parser.add_argument("--expect-plugin", action="append", default=[])
+    parser.add_argument("--target", choices=("portable", "windows-x86_64", "linux-aarch64"),
+                        default="portable")
     parser.add_argument(
         "--expect-official",
         action="store_true",
@@ -111,7 +113,7 @@ def main() -> int:
         )
         expected = list(args.expect_plugin)
         if args.expect_official:
-            expected.extend(pinned_official_filenames())
+            expected.extend(pinned_official_filenames(args.target))
         verify(args.edition, actual, expected)
     except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
         print(f"release edition verification failed: {error}", file=sys.stderr)

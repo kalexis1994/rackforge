@@ -1,6 +1,9 @@
 # RackForge Release Contents
 
-Every native release includes Concert Grand and every officially pinned plugin.
+Every Standard release includes Concert Grand and the pinned portable plugins.
+Windows Desktop x64 and Raspberry Pi ARM64 also include RF-FM1. Its native
+package includes both binaries and the Felucca firmware. The VST3, Android,
+Linux x86-64 and browser builds support only the portable set.
 The host, shared Web interface, Plugin Manager, platform audio and MIDI support,
 performance documents, and bundled controller integration are included too.
 Players can install other portable plugins later.
@@ -25,7 +28,10 @@ What a Standard artifact is expected to carry is read from
 the packages twice is how a check goes stale: the first version of this one
 named RF-106 alone, and by the time it ran the builds also carried RF-5, so it
 would have rejected a correct artifact. Adding an official instrument now
-means editing the pins and nothing else.
+means editing the pins. For a native package, `native_binaries` maps desktop
+targets to binary paths. Use the same `--target` when fetching and verifying
+the bundle. Each desktop target has a separate staging directory so a later
+portable build cannot pick up a native plugin from the cache.
 
 Controller packages are host integration rather than instruments and remain in
 every release.

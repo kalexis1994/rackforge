@@ -31,7 +31,6 @@ fn verify_standard(options: &Options) -> Result<BTreeMap<String, String>> {
     let enabled = selected(options)?;
     let (packages, warnings) = PluginPackage::open_latest(all_versioned_package_roots(store)?);
     assert!(warnings.is_empty(), "{warnings:?}");
-    let mut interfaces = 0;
     let mut expected = BTreeMap::new();
     for bytes in BUNDLED_DEFAULT_PLUGIN
         .into_iter()
@@ -49,20 +48,20 @@ fn verify_standard(options: &Options) -> Result<BTreeMap<String, String>> {
         )?)?;
         assert!(record.is_official());
         assert_eq!(record.artifact_sha256, info.artifact_sha256);
-        if package.root().join("metadata/small.json").is_file() {
+        let requires_small = package.manifest().kind == PluginKind::Instrument
+            && id != "org.rackforge.rf-soundfonts";
+        if requires_small || package.root().join("metadata/small.json").is_file() {
             let symbol = small_symbols::load(package.root(), id);
             assert!(
                 small_symbols::load_interface(package.root(), id, &symbol).is_some(),
                 "{id}"
             );
-            interfaces += 1;
         }
         if plugin_is_enabled(store, id)? {
             expected.insert(id.clone(), info.version);
         }
     }
-    assert_eq!(packages.len(), 14);
-    assert_eq!(interfaces, 9);
+    assert_eq!(packages.len(), BUNDLED_OFFICIAL_PLUGINS.len() + 1);
     assert_eq!(enabled, expected);
     Ok(enabled)
 }
@@ -74,13 +73,14 @@ fn clean_install_and_offline_retry() -> Result<()> {
     let setup = options(root.path())?;
     install_bundled_official_plugins(&setup)?;
     let original = verify_standard(&setup)?;
-    assert_eq!(original.len(), 14);
+    assert_eq!(original.len(), BUNDLED_OFFICIAL_PLUGINS.len() + 1);
+    assert!(original.contains_key("org.rackforge.rf-8"));
     let store = setup.plugin_store_root.as_deref().unwrap();
     set_plugin_enabled(store, ORGAN, false)?;
     let restart = options(root.path())?;
     install_bundled_official_plugins(&restart)?;
     let active = verify_standard(&restart)?;
-    assert_eq!(active.len(), 13);
+    assert_eq!(active.len(), original.len() - 1);
     assert!(!active.contains_key(ORGAN));
     Ok(())
 }
@@ -94,6 +94,7 @@ fn migrate_previous_distribution_and_restore_previous_store() -> Result<()> {
     let setup = options(root.path())?;
     let store = setup.plugin_store_root.as_deref().unwrap();
     let snapshot = root.path().join("previous-store");
+    let mut previous_count = 0;
     // Recreate both stores from verified archives, keeping the rollback copy offline.
     for entry in fs::read_dir(previous)? {
         let file = entry?.path();
@@ -101,6 +102,7 @@ fn migrate_previous_distribution_and_restore_previous_store() -> Result<()> {
             continue;
         }
         let bytes = fs::read(file)?;
+        previous_count += 1;
         for target in [store, snapshot.as_path()] {
             let installed = install_official_archive(target, &bytes)?;
             let id = installed.record.plugin_id;
@@ -114,11 +116,17 @@ fn migrate_previous_distribution_and_restore_previous_store() -> Result<()> {
     fs::create_dir_all(&setup.data_root)?;
     fs::write(&user, b"{}")?;
     let old = selected(&setup)?;
-    assert_eq!(old.len(), 13);
+    assert_eq!(old.len() + 1, previous_count);
+    assert!(old.contains_key(GRAND));
+    assert!(!old.contains_key(ORGAN));
     install_bundled_official_plugins(&setup)?;
     let active = verify_standard(&setup)?;
-    assert_ne!(old[GRAND], active[GRAND]);
-    assert_eq!(active.len(), 13);
+    assert_ne!(
+        old, active,
+        "the migration fixture must change the selected packages"
+    );
+    assert!(active.contains_key(GRAND));
+    assert_eq!(active.len(), BUNDLED_OFFICIAL_PLUGINS.len());
     assert!(!active.contains_key(ORGAN));
     for (id, version) in &old {
         PluginPackage::open(store.join("packages").join(id).join(version))?;

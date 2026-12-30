@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 RackForge Standard builds include the officially pinned plugins as separately
-packaged portable instruments and effects. Each `.rfplugin` archive retains any
+packaged instruments and effects. Each `.rfplugin` archive retains any
 license and notice files provided by its publisher. Each plugin remains a
 software component separate from RackForge. The pinned versions are listed in
 `tools/fetch-official-plugins.py`, which is the one place they are recorded.
@@ -14,6 +14,8 @@ software component separate from RackForge. The pinned versions are listed in
 | `RF-106.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-106> | GPL-3.0-only |
 | `RF-5.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-5> | GPL-3.0-only |
 | `RF-7.rfplugin` | <https://github.com/kalexis1994/RF-7> | GPL-3.0-only |
+| `RF-8.rfplugin` | <https://github.com/kalexis1994/RF-8> | No license declared upstream |
+| `RF-FM1.rfplugin` | <https://github.com/kalexis1994/RF-FM1> | Windows Desktop and Raspberry Pi. See `LICENSE.fm1-emu` (MIT) and `firmware/LICENSING.md` for Felucca and its dependencies. |
 | `RF-D.rfplugin` | <https://github.com/kalexis1994/rackforge-plugin-rf-d> | No license declared upstream |
 | `RF-Organ.rfplugin` | <https://github.com/kalexis1994/RF-Organ> | GPL-2.0-or-later |
 | `RF-Tines.rfplugin` | <https://github.com/kalexis1994/RF-Tines> | Proprietary, all rights reserved |

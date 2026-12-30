@@ -36,7 +36,7 @@ command -v tar >/dev/null
 command -v python3 >/dev/null
 bash -n "$repository/platforms/raspberry-pi/install-release.sh"
 
-official_plugins="$repository/dist/bundled-plugins/official"
+official_plugins="$repository/dist/bundled-plugins/official-linux-aarch64"
 if [[ "$edition" == standard ]]; then
   official_plugin_override="${RACKFORGE_OFFICIAL_PLUGIN:-}"
   if [[ -n "$official_plugin_override" ]]; then
@@ -55,7 +55,7 @@ if [[ "$edition" == standard ]]; then
       "$official_plugins/$(basename "$official_plugin_override")"
   else
     python3 "$repository/tools/fetch-official-plugins.py" \
-      --output-directory "$official_plugins"
+      --target linux-aarch64 --output-directory "$official_plugins"
   fi
 fi
 

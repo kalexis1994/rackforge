@@ -21,7 +21,7 @@ TIERS = ("small", "medium", "large")
 MAX_PACKAGE_BYTES = 512 * 1024 * 1024
 
 
-def release_pins(source):
+def release_pins(source, target="windows-x86_64"):
     """Read even historical pin tables without executing the build script."""
     table = next((node.value for node in ast.parse(source).body
                   if isinstance(node, ast.Assign)
@@ -32,7 +32,8 @@ def release_pins(source):
     pins = {entry["sha256"]: entry for entry in entries}
     if not pins or len(pins) != len(entries) or len({p["plugin_id"] for p in entries}) != len(entries):
         raise ValueError("empty or duplicate release pins")
-    return pins
+    return {digest: pin for digest, pin in pins.items()
+            if "native_binaries" not in pin or target in pin["native_binaries"]}
 
 
 def embedded_packages(image):
@@ -99,7 +100,18 @@ def inspect_package(archive, pin):
     if missing:
         raise ValueError(f"missing files: {sorted(missing)}")
     manifest = tomllib.loads(read_text(archive, "rackforge-plugin.toml"))
-    component = manifest["component"]
+    if binaries := pin.get("native_binaries"):
+        if manifest.get("binaries") != binaries or not set(binaries.values()) <= names:
+            raise ValueError(f"{pin['plugin_id']}: unexpected native binaries")
+        # Native builds publish offline copies of the ABI metadata for inspection.
+        component = {
+            "abi": "native",
+            "runtime_descriptor": "metadata/runtime.json",
+            "parameter_schema": "metadata/parameters.json",
+            "preset_catalog": "metadata/presets.json",
+        }
+    else:
+        component = manifest["component"]
     runtime = json.loads(read_text(archive, component["runtime_descriptor"]))
     plugin_id = pin["plugin_id"]
     for identity in (manifest, runtime):
@@ -134,7 +146,8 @@ def inspect_package(archive, pin):
     record = {
         "id": plugin_id, "version": pin["version"], "sha256": pin["sha256"],
         "api": api, "kind": manifest["kind"], "component": component["abi"],
-        "native_files": sorted(n for n in names if n.startswith("native/") and not n.endswith("/")),
+        "native_files": sorted(binaries.values()) if binaries else sorted(
+            n for n in names if n.startswith("native/") and not n.endswith("/")),
         "required_resources": required,
         "programs": [item["id"] for item in programs.get("presets", [])],
         "home": home.get("layout"), "sections": [s["title"] for s in home.get("sections", [])],
@@ -210,6 +223,8 @@ def main():
     source.add_argument("--exe", type=Path)
     source.add_argument("--packages", type=Path)
     source.add_argument("--archive", type=Path, help="Standard APK or tar.gz bundle")
+    parser.add_argument("--target", choices=("portable", "windows-x86_64", "linux-aarch64"),
+                        help="override the target inferred from the distribution file")
     parser.add_argument("--driver", type=Path)
     parser.add_argument("--controller-manifest", type=Path)
     parser.add_argument("--strict-bindings", action="store_true")
@@ -220,7 +235,10 @@ def main():
         parser.error("controller verification needs --exe, --driver and --controller-manifest")
     if args.strict_bindings and not args.controller_manifest:
         parser.error("--strict-bindings needs --controller-manifest")
-    pins = release_pins(args.pins.read_bytes())
+    target = "windows-x86_64" if args.exe else "portable"
+    if args.archive and args.archive.name == "RackForge-RaspberryPi-arm64.tar.gz":
+        target = "linux-aarch64"
+    pins = release_pins(args.pins.read_bytes(), args.target or target)
     report = {"schema": 1, "edition": "standard", "pins_sha256": hashlib.sha256(args.pins.read_bytes()).hexdigest()}
     if args.exe:
         image = args.exe.read_bytes()

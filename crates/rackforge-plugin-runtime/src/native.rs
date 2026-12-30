@@ -5,6 +5,8 @@
 //! [`crate::library`]. The browser backend in [`crate::browser`] implements
 //! the same public surface on top of the engine already present in the page.
 
+mod sample_bank;
+mod sample_pages;
 use crate::portable::PortableModule;
 use crate::shared::{
     PARALLEL_PLAN_ENTRY_BYTES, PARALLEL_PLAN_HEADER_BYTES, PROGRAM_EDIT_BASIC,
@@ -679,7 +681,10 @@ impl WasmModule {
         let save_state = typed(&instance, &mut store, "rackforge_save_state")?;
         let load_state = typed(&instance, &mut store, "rackforge_load_state")?;
         let process = typed(&instance, &mut store, "rackforge_process")?;
+        let sample_decoder = sample_bank::Decoder::discover(&instance, &mut store)?;
         Ok(WasmInstance {
+            sample_decoder,
+            sample_pages: None,
             store,
             memory,
             input_offset,
@@ -756,6 +761,8 @@ type ProcessV2Fn = TypedFunc<(i32, i32, i32, i32, i32, i32), i32>;
 type ParallelBeginV2Fn = TypedFunc<(i32, i32, i32, i32, i32, i32), i32>;
 
 pub struct WasmInstance {
+    sample_decoder: Option<sample_bank::Decoder>,
+    sample_pages: Option<sample_pages::PageService>,
     /// Whether this plugin spends a real-time budget, and so is metered.
     metered: bool,
     store: Store<HostState>,
@@ -809,6 +816,15 @@ impl WasmInstance {
             .metadata()
             .with_context(|| format!("reading portable resource metadata {}", path.display()))?
             .len();
+        if id == "user-soundfont"
+            && let Some(decoder) = self.sample_decoder.clone()
+        {
+            self.sample_pages = None;
+            if let Some(pages) = decoder.prepare(self, &file, total_bytes)? {
+                self.sample_pages = Some(pages);
+                return Ok(());
+            }
+        }
         self.begin_resource(id, total_bytes)?;
         let mut reader = BufReader::new(file);
         let mut chunk = vec![0_u8; self.capacity_transfer_bytes.min(64 * 1024)];
@@ -1226,6 +1242,9 @@ impl WasmInstance {
             )?),
             _ => None,
         };
+        if let Some(service) = &mut self.sample_pages {
+            service.exchange(self.memory.data_mut(&mut self.store));
+        }
         write_f32(self.memory.data_mut(&mut self.store), input_range, input);
         write_midi(self.memory.data_mut(&mut self.store), midi_range, midi);
         if let Some(range) = midi2_range {

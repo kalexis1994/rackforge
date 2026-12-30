@@ -2078,6 +2078,15 @@ async fn load_granted_resource(
             Err(error) => return resource_error(ResourceError::Backend(error.to_string())),
         };
     let path = bundled.path().to_path_buf();
+    // Large banks have a control-thread decode pass before playback.
+    let load_timeout = if path
+        .metadata()
+        .is_ok_and(|info| info.len() > 96 * 1024 * 1024)
+    {
+        Duration::from_secs(300)
+    } else {
+        Duration::from_secs(30)
+    };
     // An uploaded collection remains the backing store for all its siblings.
     let archive_member = request
         .entry_id
@@ -2102,17 +2111,16 @@ async fn load_granted_resource(
             "Desktop runtime is shutting down".into(),
         ));
     }
-    let response = match tokio::task::spawn_blocking(move || {
-        response_receiver.recv_timeout(Duration::from_secs(30))
-    })
-    .await
-    {
-        Ok(Ok(Ok(()))) => Json(json!({"status":"ok"})).into_response(),
-        Ok(Ok(Err(message))) => resource_error(ResourceError::Backend(message)),
-        _ => resource_error(ResourceError::Backend(
-            "Desktop runtime did not finish loading the resource".into(),
-        )),
-    };
+    let response =
+        match tokio::task::spawn_blocking(move || response_receiver.recv_timeout(load_timeout))
+            .await
+        {
+            Ok(Ok(Ok(()))) => Json(json!({"status":"ok"})).into_response(),
+            Ok(Ok(Err(message))) => resource_error(ResourceError::Backend(message)),
+            _ => resource_error(ResourceError::Backend(
+                "Desktop runtime did not finish loading the resource".into(),
+            )),
+        };
     if let Some((plugin_id, grant_id)) = uploaded_grant {
         let _ = state
             .resource_browser

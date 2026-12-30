@@ -19,7 +19,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 const SELECTION_TTL_SECONDS: u64 = 30 * 60;
 const MAX_NKI_BUNDLE_ENTRIES: usize = 8_192;
-const MAX_NKI_BUNDLE_EXPANDED_BYTES: u64 = 256 * 1_048_576;
+const MAX_NKI_BUNDLE_EXPANDED_BYTES: u64 = bank_archive::MAX_ACTIVE_BYTES;
 const MAX_NKI_BUNDLE_BYTES: u64 = bank_archive::MAX_ACTIVE_BYTES;
 const MAX_INSTRUMENT_MAP_BYTES: u64 = 2 * 1_048_576;
 

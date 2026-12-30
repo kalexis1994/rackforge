@@ -16,7 +16,15 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const MAX_FILES: usize = 65_536;
 const MAX_BANKS: usize = 1024;
-pub(super) const MAX_ACTIVE_BYTES: u64 = 224 * 1_048_576;
+pub(super) const MAX_ACTIVE_BYTES: u64 = 16 * 1024 * 1_048_576;
+const MAX_SF2_BYTES: u64 = 224 * 1_048_576;
+fn bank_limit(name: &str) -> u64 {
+    if extension(name) == "sf2" {
+        MAX_SF2_BYTES
+    } else {
+        MAX_ACTIVE_BYTES
+    }
+}
 const MAX_MAP_BYTES: u64 = 2 * 1_048_576;
 type Result<T> = std::result::Result<T, ResourceError>;
 
@@ -110,7 +118,7 @@ pub(super) fn list(grant: &GrantRecord) -> Result<Vec<GrantedResourceEntry>> {
             size: Some(entry.size),
             modified_unix_ms: None,
             lazy: false,
-            can_read: entry.size > 0 && entry.size <= MAX_ACTIVE_BYTES,
+            can_read: entry.size > 0 && entry.size <= bank_limit(&entry.key),
         })
         .collect::<Vec<_>>();
     banks.sort_by_cached_key(|entry| entry.name.to_lowercase());
@@ -135,7 +143,7 @@ fn stage(grant: &GrantRecord, id: &str) -> Result<ConsumedResourceFile> {
         .iter()
         .find(|entry| entry.id == id && is_bank(&entry.key))
         .ok_or(ResourceError::UnknownHandle)?;
-    if member.size == 0 || member.size > MAX_ACTIVE_BYTES {
+    if member.size == 0 || member.size > bank_limit(&member.key) {
         return Err(invalid(
             "Selected bank exceeds the active resource budget or is empty",
         ));

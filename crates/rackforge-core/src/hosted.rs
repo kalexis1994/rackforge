@@ -676,10 +676,13 @@ enum PluginInstanceBackend<'plugin> {
 impl PluginInstance<'_> {
     pub fn load_resource_file(&mut self, id: &str, path: impl AsRef<Path>) -> Result<()> {
         match &mut self.backend {
-            PluginInstanceBackend::Portable(instance) => instance
-                .instance
-                .load_resource_file(id, path)
-                .with_context(|| format!("loading portable resource {id:?}")),
+            PluginInstanceBackend::Portable(instance) => {
+                instance
+                    .instance
+                    .load_resource_file(id, path)
+                    .with_context(|| format!("loading portable resource {id:?}"))?;
+                instance.refresh_presets()
+            }
             PluginInstanceBackend::Native(_) => {
                 bail!("native plugin resources are fixed when the plugin is loaded")
             }

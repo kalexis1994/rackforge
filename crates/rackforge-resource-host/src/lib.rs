@@ -1,3 +1,5 @@
+mod bank_archive;
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rackforge_resource_api::{
     BindResourceRequest, BindSelectionRequest, BrowseGrantRequest, GrantedResourceEntry,
@@ -18,7 +20,7 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 const SELECTION_TTL_SECONDS: u64 = 30 * 60;
 const MAX_NKI_BUNDLE_ENTRIES: usize = 8_192;
 const MAX_NKI_BUNDLE_EXPANDED_BYTES: u64 = 256 * 1_048_576;
-const MAX_NKI_BUNDLE_BYTES: u64 = 128 * 1_048_576;
+const MAX_NKI_BUNDLE_BYTES: u64 = bank_archive::MAX_ACTIVE_BYTES;
 const MAX_INSTRUMENT_MAP_BYTES: u64 = 2 * 1_048_576;
 
 #[derive(Clone, Copy)]
@@ -371,6 +373,12 @@ impl NativeResourceBrowser {
             .replace('\\', "/");
 
         let mut files = Vec::new();
+        // Kontakt's "patch + samples" export places each instrument's
+        // dependencies under a matching directory beside the NKI.
+        let sample_directory = selected
+            .file_stem()
+            .map(|stem| root.join(format!("{} Samples", stem.to_string_lossy())))
+            .filter(|path| matches!(format, InstrumentBundleFormat::Nki) && path.is_dir());
         let mut directories = vec![root.clone()];
         let mut expanded_bytes = 0_u64;
         while let Some(directory) = directories.pop() {
@@ -382,6 +390,12 @@ impl NativeResourceBrowser {
                     continue;
                 }
                 if metadata.is_dir() {
+                    if sample_directory.as_ref().is_some_and(|samples| {
+                        directory == root
+                            && !path.as_os_str().eq_ignore_ascii_case(samples.as_os_str())
+                    }) {
+                        continue;
+                    }
                     directories.push(path);
                     continue;
                 }
@@ -403,6 +417,7 @@ impl NativeResourceBrowser {
                     "txt" | "inc" | "sfzh" => {
                         matches!(format, InstrumentBundleFormat::Sfz)
                     }
+                    "ncw" => matches!(format, InstrumentBundleFormat::Nki),
                     "wav" | "wave" | "flac" | "tga" | "png" | "jpg" | "jpeg" => true,
                     "" => {
                         matches!(format, InstrumentBundleFormat::Sfz)
@@ -1095,6 +1110,10 @@ impl ResourceBrowser for NativeResourceBrowser {
             })
             .cloned()
             .ok_or(ResourceError::UnknownHandle)?;
+        if request.parent_id.as_deref() == Some("zip-banks") {
+            drop(state);
+            return bank_archive::list(&grant);
+        }
         if grant.kind != ResourceEntryKind::Directory {
             return Err(ResourceError::NotDirectory);
         }

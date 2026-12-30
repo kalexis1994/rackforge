@@ -94,7 +94,7 @@ impl PageService {
             // The two queues share a fixed pool of exactly IN_FLIGHT blocks.
             let _ = self.queues.free.push(block);
         }
-        for (slot, entry) in slots.chunks_exact(SLOT_BYTES).enumerate() {
+        for (slot, entry) in slots.as_chunks::<SLOT_BYTES>().0.iter().enumerate() {
             let page = u32::from_le_bytes(entry[..4].try_into().unwrap());
             if page == 0
                 || page > self.pages

@@ -79,6 +79,19 @@ class PinnedOfficialSetTests(unittest.TestCase):
         expected = MODULE.pinned_official_filenames()
         MODULE.verify("standard", list(expected), expected)
 
+    def test_native_plugin_is_required_only_by_compatible_desktops(self):
+        portable = MODULE.pinned_official_filenames()
+        self.assertIn("RF-8.rfplugin", portable)
+        self.assertNotIn("RF-FM1.rfplugin", portable)
+        for target in ("windows-x86_64", "linux-aarch64"):
+            desktop = MODULE.pinned_official_filenames(target)
+            self.assertIn("RF-8.rfplugin", desktop)
+            self.assertIn("RF-FM1.rfplugin", desktop)
+            with self.assertRaisesRegex(ValueError, "missing: .*RF-FM1"):
+                MODULE.verify("standard", portable, desktop)
+            with self.assertRaisesRegex(ValueError, "unexpected: .*RF-FM1"):
+                MODULE.verify("standard", desktop, portable)
+
     def test_a_missing_pinned_package_is_rejected(self):
         expected = MODULE.pinned_official_filenames()
         with self.assertRaises(ValueError) as raised:

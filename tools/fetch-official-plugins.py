@@ -126,6 +126,75 @@ OFFICIAL_PLUGINS = (
         ),
     },
     {
+        "filename": "RF-8.rfplugin",
+        "release_asset": "RF-8-{version}.rfplugin",
+        "plugin_id": "org.rackforge.rf-8",
+        "requires_instrument_home": True,
+        "version": "0.41.0",
+        "url": (
+            "https://github.com/kalexis1994/RF-8/"
+            "releases/download/v0.41.0/RF-8-0.41.0.rfplugin"
+        ),
+        "sha256": "70ea8efbc8d57b7268102e12813438d78ebfe5ef4db8f5474084749c0c3f1454",
+        "required": (
+            "rackforge-plugin.toml",
+            "component.wasm",
+            "metadata/control-layout.json",
+            "metadata/parameters.json",
+            "metadata/presets.json",
+            "metadata/runtime.json",
+            "metadata/small.json",
+            "branding/icon.png",
+            "branding/banner.png",
+            "branding/splash.png",
+            "branding/symbol-small.svg",
+            "branding/symbol-medium.svg",
+            "branding/symbol-large.svg",
+            "web/play.html",
+            "web/panel.js",
+            "web/app.js",
+            "web/app_bg.wasm",
+        ),
+    },
+    {
+        "filename": "RF-FM1.rfplugin",
+        "plugin_id": "org.rackforge.rffm1",
+        "requires_instrument_home": True,
+        "native_binaries": {
+            "windows-x86_64": "lib/rf_fm1_plugin.dll",
+            "linux-aarch64": "lib/librf_fm1_plugin.so",
+        },
+        "version": "0.3.17",
+        "url": (
+            "https://github.com/kalexis1994/RF-FM1/"
+            "releases/download/v0.3.17/RF-FM1.rfplugin"
+        ),
+        "sha256": "c5b8c20040d4f1b460a7cf058c8a1ff13551681e4dc97becf3098c98321a2283",
+        "required": (
+            "rackforge-plugin.toml",
+            "metadata/runtime.json",
+            "metadata/parameters.json",
+            "metadata/presets.json",
+            "metadata/small.json",
+            "branding/icon.png",
+            "branding/banner.png",
+            "branding/splash.png",
+            "branding/symbol-small.svg",
+            "branding/symbol-medium.svg",
+            "branding/symbol-large.svg",
+            "web/play.html",
+            "web/panel.js",
+            "web/panel.css",
+            "web/community.json",
+            "LICENSE.fm1-emu",
+            "firmware/felucca-1.8.5.fwsc",
+            "firmware/felucca-1.8.5-source.tar.gz",
+            "firmware/CREDITS.md",
+            "firmware/LICENSE",
+            "firmware/LICENSING.md",
+        ),
+    },
+    {
         "filename": "RF-Organ.rfplugin",
         "plugin_id": "org.rackforge.organ",
         "requires_instrument_home": True,
@@ -486,6 +555,14 @@ def validate_contents(path: Path, plugin: dict[str, object], version: str) -> No
                 raise RuntimeError(f"{path.name} is missing {required}")
 
         manifest = archive.read("rackforge-plugin.toml").decode("utf-8")
+        if binaries := plugin.get("native_binaries"):
+            import tomllib
+
+            if tomllib.loads(manifest).get("binaries") != binaries:
+                raise RuntimeError(f"{path.name} declares unexpected native binaries")
+            for binary in binaries.values():
+                if binary not in names or not archive.getinfo(binary).file_size:
+                    raise RuntimeError(f"{path.name} is missing {binary}")
         plugin_id = manifest_value(manifest, "id")
         declared = manifest_value(manifest, "version")
         if plugin_id != plugin["plugin_id"] or declared != version:
@@ -677,10 +754,12 @@ def update_pins(source: Path) -> None:
             str(asset.get("name")): str(asset.get("browser_download_url"))
             for asset in release.get("assets", [])
         }
-        url = assets.get(str(plugin["filename"]))
+        # A publisher can version the download while the bundled name stays stable.
+        asset_name = str(plugin.get("release_asset", plugin["filename"])).format(version=newest)
+        url = assets.get(asset_name)
         if not url:
             raise RuntimeError(
-                f"release v{newest} of {repository} carries no {plugin['filename']}"
+                f"release v{newest} of {repository} carries no {asset_name}"
             )
         with tempfile.TemporaryDirectory(prefix="rackforge-pin-") as temporary:
             staged = Path(temporary) / str(plugin["filename"])
@@ -696,6 +775,14 @@ def update_pins(source: Path) -> None:
         )
 
 
+def plugins_for_target(target: str) -> tuple:
+    """Portable packages run everywhere. Native packages require a matching desktop."""
+    return tuple(
+        plugin for plugin in OFFICIAL_PLUGINS
+        if "native_binaries" not in plugin or target in plugin["native_binaries"]
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -704,6 +791,8 @@ def main() -> None:
         default=Path("dist/bundled-plugins/official"),
     )
     parser.add_argument("--extract-directory", type=Path)
+    parser.add_argument("--target", choices=("portable", "windows-x86_64", "linux-aarch64"),
+                        default="portable", help="include native packages for this desktop target")
     parser.add_argument("--plugin-id", action="append", default=[],
                         help="fetch only these pinned plugin IDs (repeatable)")
     parser.add_argument(
@@ -732,7 +821,7 @@ def main() -> None:
         return
     output = arguments.output_directory.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    for plugin in OFFICIAL_PLUGINS:
+    for plugin in plugins_for_target("portable" if arguments.browser_demo else arguments.target):
         if arguments.plugin_id and plugin["plugin_id"] not in arguments.plugin_id:
             continue
         if arguments.browser_demo and not plugin.get("browser_demo", True):

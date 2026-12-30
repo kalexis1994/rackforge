@@ -3,6 +3,7 @@ import io
 import json
 import tempfile
 import unittest
+import zipfile
 from unittest import mock
 from pathlib import Path
 from urllib.error import HTTPError
@@ -95,7 +96,73 @@ class RewritePinTests(unittest.TestCase):
         self.assertIn('"sha256": "aaaa"', text)
 
 
+class ReleaseAssetTests(unittest.TestCase):
+    def test_native_release_needs_both_declared_binaries(self):
+        binaries = {"windows-x86_64": "lib/test.dll", "linux-aarch64": "lib/test.so"}
+        plugin = {"plugin_id": "test", "native_binaries": binaries, "required": ()}
+        with tempfile.TemporaryDirectory() as directory:
+            package = Path(directory) / "Test.rfplugin"
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("rackforge-plugin.toml", (
+                    'id = "test"\nversion = "1.0"\n[binaries]\n'
+                    'windows-x86_64 = "lib/test.dll"\nlinux-aarch64 = "lib/test.so"\n'
+                ))
+                archive.writestr("metadata/runtime.json", '{"id":"test","version":"1.0"}')
+                archive.writestr("lib/test.dll", b"Windows")
+            with self.assertRaisesRegex(RuntimeError, "missing lib/test.so"):
+                MODULE.validate_contents(package, plugin, "1.0")
+            with zipfile.ZipFile(package, "a") as archive:
+                archive.writestr("lib/test.so", b"Linux")
+            MODULE.validate_contents(package, plugin, "1.0")
+
+    def test_versioned_download_keeps_a_stable_bundle_name(self):
+        plugin = {
+            "plugin_id": "org.rackforge.example",
+            "filename": "Example.rfplugin",
+            "release_asset": "Example-{version}.rfplugin",
+            "version": "1.0.0",
+            "url": "https://github.com/example/synth/releases/download/v1.0.0/Example-1.0.0.rfplugin",
+        }
+        url = "https://github.com/example/synth/releases/download/v1.1.0/Example-1.1.0.rfplugin"
+        release = {
+            "tag_name": "v1.1.0",
+            "assets": [
+                {"name": "Example-1.0.0.rfplugin", "browser_download_url": plugin["url"]},
+                {"name": "Example-1.1.0.rfplugin", "browser_download_url": url},
+            ],
+        }
+        with (
+            mock.patch.object(MODULE, "OFFICIAL_PLUGINS", (plugin,)),
+            mock.patch.object(MODULE, "latest_release", return_value=release),
+            mock.patch.object(MODULE, "download") as download,
+            mock.patch.object(MODULE, "validate_contents") as validate,
+            mock.patch.object(MODULE, "sha256", return_value="digest"),
+            mock.patch.object(MODULE, "rewrite_pin") as rewrite,
+        ):
+            MODULE.update_pins(SCRIPT)
+        download.assert_called_once_with(url, mock.ANY)
+        staged = download.call_args.args[1]
+        self.assertEqual(staged.name, "Example.rfplugin")
+        validate.assert_called_once_with(staged, plugin, "1.1.0")
+        rewrite.assert_called_once_with(SCRIPT, plugin, "1.1.0", url, "digest")
+
+
 class DefaultPackageRoutingTests(unittest.TestCase):
+    def test_native_package_does_not_reach_portable_builds_or_the_browser(self):
+        for flags, expected in [
+            ([], False),
+            (["--target", "windows-x86_64"], True),
+            (["--target", "linux-aarch64"], True),
+            (["--browser-demo", "--target", "windows-x86_64"], False),
+        ]:
+            with self.subTest(flags=flags), tempfile.TemporaryDirectory() as directory:
+                args = ["fetch", "--output-directory", directory, *flags]
+                with mock.patch.object(MODULE, "fetch") as fetch, mock.patch("sys.argv", args):
+                    MODULE.main()
+                names = [call.args[1]["filename"] for call in fetch.call_args_list]
+                self.assertEqual(names.count("RF-FM1.rfplugin"), int(expected))
+                self.assertEqual(names.count("RF-8.rfplugin"), 1)
+
     def test_default_is_carried_once_outside_the_other_packages(self):
         default = {"filename": "Piano.rfplugin", "plugin_id": "piano", "default": True}
         other = {"filename": "Other.rfplugin", "plugin_id": "other", "browser_demo": False}

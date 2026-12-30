@@ -112,6 +112,10 @@ Standard builds include:
   and RackForge parameter mapping.
 - **RF-5**, a five-voice programmable polyphonic synthesizer.
 - **RF-7**, a six-operator FM instrument with a voice editor and cartridge reader.
+- **RF-8**, an eight-voice synthesizer inspired by the Roland Jupiter-8, with
+  two oscillators per voice, 96 programs and a clocked arpeggiator.
+- **RF-FM1** (Windows Desktop x64 and Raspberry Pi ARM64), an FM-1 emulator
+  with Felucca 1.8.5, a live LCD and support for local firmware.
 - **RF-D**, a virtual-analog synthesizer inspired by the Minimoog Model D,
   with three oscillators, mono and poly modes, and 40 factory programs.
 - **RF-Organ**, a physically modelled tonewheel organ: two drawbar manuals and
@@ -143,6 +147,8 @@ Instrument repositories and guides:
 - [RF-106 source and releases](https://github.com/kalexis1994/rackforge-plugin-rf-106)
 - [RF-5 source and releases](https://github.com/kalexis1994/rackforge-plugin-rf-5)
 - [RF-7 source and releases](https://github.com/kalexis1994/RF-7)
+- [RF-8 source and releases](https://github.com/kalexis1994/RF-8)
+- [RF-FM1 source and releases](https://github.com/kalexis1994/RF-FM1)
 - [RF-D source and releases](https://github.com/kalexis1994/rackforge-plugin-rf-d)
 - [RF-Organ source and releases](https://github.com/kalexis1994/RF-Organ)
 - [RF-Tines source and releases](https://github.com/kalexis1994/RF-Tines)

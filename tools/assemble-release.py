@@ -97,14 +97,19 @@ def check_pins_against_artifact(pins: tuple, assets: str) -> None:
     checks their install against. So it is written from the pins and then
     read back out of the package the build actually produced.
 
-    One Standard archive is enough. Every platform bundles the packages the
-    same fetch produced, and CI has already verified that each archive holds
-    the pinned set by name; what is missing from that check, and what this
-    adds, is the version inside each package.
+    Linux carries the portable set. The Pi archive also contains the native
+    bundle shared with Windows Desktop. CI checks the names in each artifact.
     """
-    archive = os.path.join(assets, "RackForge-Linux-x86_64.tar.gz")
+    portable = tuple(p for p in pins if "native_binaries" not in p)
+    check_archive_versions(portable, assets, "Linux-x86_64")
+    if len(portable) != len(pins):
+        check_archive_versions(pins, assets, "RaspberryPi-arm64")
+
+
+def check_archive_versions(pins: tuple, assets: str, platform: str) -> None:
+    archive = os.path.join(assets, f"RackForge-{platform}.tar.gz")
     if not os.path.isfile(archive):
-        raise SystemExit("--notes-header needs the Standard Linux archive to check against")
+        raise SystemExit(f"--notes-header needs the Standard {platform.split('-')[0]} archive to check against")
     packaged = packaged_plugins(archive)
     for plugin in pins:
         name, pinned = str(plugin["filename"]), str(plugin["version"])
@@ -133,23 +138,25 @@ def run_commit(run_id: str) -> str:
 
 
 def notes_header(pins: tuple, tag: str, commit: str) -> str:
-    bundled = [
-        f"[{str(plugin['filename']).removesuffix('.rfplugin')} {plugin['version']}]"
-        f"({upstream_repository(str(plugin['url']))})"
-        for plugin in pins
-    ]
+    def link(plugin):
+        return (f"[{str(plugin['filename']).removesuffix('.rfplugin')} {plugin['version']}]"
+                f"({upstream_repository(str(plugin['url']))})")
+
+    bundled = [link(p) for p in pins if "native_binaries" not in p]
+    native = [link(p) for p in pins if "native_binaries" in p]
     return "\n".join(
         [
             f"RackForge {tag} Preview, built and verified by GitHub Actions from commit `{commit}`.",
             "",
-            "The release carries Concert Grand and every officially pinned plugin on"
-            " all five platforms — see `docs/RELEASE_EDITIONS.md`.",
+            "See `docs/RELEASE_EDITIONS.md` for platform support.",
             "",
-            "Bundled in Standard: "
+            "Bundled in every Standard build: "
             + ", ".join(bundled[:-1])
             + f" and {bundled[-1]}."
             " Each is pinned by version, URL and SHA-256 and verified inside the generated"
             " Android, Linux and Raspberry Pi distributions.",
+            *(["", "Windows Desktop and Raspberry Pi also include " + ", ".join(native) + "."]
+              if native else []),
             "",
         ]
     )

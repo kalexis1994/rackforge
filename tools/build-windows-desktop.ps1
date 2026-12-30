@@ -75,9 +75,9 @@ if (-not (Test-Path -LiteralPath $clang) -or -not (Test-Path -LiteralPath $libcl
 }
 
 if ($Edition -eq "Standard") {
-    $officialPlugins = Join-Path $repository "dist/bundled-plugins/official"
+    $officialPlugins = Join-Path $repository "dist/bundled-plugins/official-windows-x86_64"
     & python (Join-Path $repository "tools/fetch-official-plugins.py") `
-        --output-directory $officialPlugins
+        --target windows-x86_64 --output-directory $officialPlugins
     if ($LASTEXITCODE -ne 0) {
         throw "RackForge official plugin download failed."
     }

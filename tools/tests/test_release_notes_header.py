@@ -148,6 +148,23 @@ class PinCheckTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "needs the Standard Linux archive"):
                 MODULE.check_pins_against_artifact(PINS, directory)
 
+    def test_native_bundle_version_is_checked_in_the_pi_archive(self):
+        native = dict(pin("Synth.rfplugin", "2.0", "https://github.com/test/synth/releases/download/v2.0/Synth.rfplugin"),
+                      native_binaries={"linux-aarch64": "lib/synth.so", "windows-x86_64": "lib/synth.dll"})
+        pins = (*PINS, native)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            pi = root / "RackForge-RaspberryPi-arm64.tar.gz"
+            standard_archive(root, {**MATCHING, "Synth.rfplugin": "1.0"}).rename(pi)
+            standard_archive(root, MATCHING)
+            with self.assertRaisesRegex(SystemExit, "Synth.rfplugin is 1.0"):
+                MODULE.check_pins_against_artifact(pins, directory)
+            standard_archive(root, {**MATCHING, "Synth.rfplugin": "2.0"}).replace(pi)
+            standard_archive(root, MATCHING)
+            MODULE.check_pins_against_artifact(pins, directory)
+        self.assertIn("Windows Desktop and Raspberry Pi also include [Synth 2.0]",
+                      MODULE.notes_header(pins, "v1", "abc"))
+
 
 class NotesHeaderTests(unittest.TestCase):
     def test_the_header_names_the_tag_the_commit_and_every_pin(self):

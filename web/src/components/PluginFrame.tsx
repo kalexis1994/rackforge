@@ -902,7 +902,7 @@ export function PluginFrame({
           );
       } else if (
         event.data.method === "plugin.resource_entries" &&
-        surface === "config" &&
+        (surface === "config" || (surface === "play" && params.parent_id === "zip-banks")) &&
         typeof params.grant_id === "string" &&
         (params.parent_id === null || params.parent_id === undefined ||
           typeof params.parent_id === "string")

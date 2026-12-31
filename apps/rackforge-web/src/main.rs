@@ -25,7 +25,7 @@ use rackforge_repository::{
 use rackforge_resource_api::{
     BindResourceRequest, BindSelectionRequest, BrowseGrantRequest, ClearInstalledResourceRequest,
     ListGrantsRequest, LoadGrantedResourceRequest, MAX_CLIENT_UPLOAD_BYTES, ResourceBrowser,
-    ResourceBundleKind, ResourceEntryKind, ResourceError, SelectHostEntryRequest,
+    ResourceEntryKind, ResourceError, SelectHostEntryRequest,
 };
 use rackforge_resource_host::NativeResourceBrowser;
 use semver::Version;
@@ -2643,49 +2643,21 @@ async fn load_granted_resource(
             "target is not a declared file resource".into(),
         ));
     }
-    let bundled;
-    let path = match request.bundle {
-        Some(ResourceBundleKind::NkiDependencies) => {
-            match state.resource_browser.bundle_granted_nki(
-                &request.plugin_id,
-                &request.grant_id,
-                request.entry_id.as_deref(),
-            ) {
-                Ok(staged) => {
-                    let path = staged.path().to_path_buf();
-                    bundled = Some(staged);
-                    path
-                }
-                Err(error) => return resource_error(error),
-            }
-        }
-        Some(ResourceBundleKind::SfzDependencies) => {
-            match state.resource_browser.bundle_granted_sfz(
-                &request.plugin_id,
-                &request.grant_id,
-                request.entry_id.as_deref(),
-            ) {
-                Ok(staged) => {
-                    let path = staged.path().to_path_buf();
-                    bundled = Some(staged);
-                    path
-                }
-                Err(error) => return resource_error(error),
-            }
-        }
-        None => match state.resource_browser.resolve_granted_file(
-            &request.plugin_id,
-            &request.grant_id,
-            request.entry_id.as_deref(),
-        ) {
-            Ok(path) => {
-                bundled = None;
-                path
-            }
-            Err(error) => return resource_error(error),
-        },
-    };
-    let uploaded_grant = (request.persist || request.preview)
+    let browser = state.resource_browser.clone();
+    let selection = request.clone();
+    let bundled =
+        match tokio::task::spawn_blocking(move || browser.prepare_resource(&selection)).await {
+            Ok(Ok(file)) => file,
+            Ok(Err(error)) => return resource_error(error),
+            Err(error) => return resource_error(ResourceError::Backend(error.to_string())),
+        };
+    let path = bundled.path().to_path_buf();
+    // An uploaded collection remains the backing store for all its siblings.
+    let archive_member = request
+        .entry_id
+        .as_deref()
+        .is_some_and(|id| id.starts_with("zip-bank-"));
+    let uploaded_grant = ((request.persist || request.preview) && !archive_member)
         .then(|| (request.plugin_id.clone(), request.grant_id.clone()));
     let control = json!({
         "op": "load_plugin_resource",
